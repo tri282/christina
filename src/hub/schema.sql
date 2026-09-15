@@ -1,0 +1,183 @@
+-- hub.db schema, version 1. See docs/04-data-model.md.
+-- ingest_section, citation, author and embedding tables are out of scope by decision, not omission.
+
+PRAGMA user_version = 1;
+
+-- ---------------------------------------------------------------- spine
+
+CREATE TABLE paper (
+    id            INTEGER PRIMARY KEY,
+    source        TEXT    NOT NULL,
+    source_id     TEXT    NOT NULL,
+    source_format TEXT    NOT NULL CHECK (source_format IN ('html', 'latex', 'pdf')),
+    title         TEXT    NOT NULL,
+    year          INTEGER,
+    sha256        TEXT    NOT NULL UNIQUE,          -- ingest idempotency key
+    ingested_at   TEXT    NOT NULL,
+    status        TEXT    NOT NULL CHECK (status IN ('complete', 'partial'))
+);
+
+-- Written once at persist, never re-derived (D21).
+CREATE TABLE doc_text (
+    paper_id          INTEGER PRIMARY KEY REFERENCES paper(id) ON DELETE CASCADE,
+    text              TEXT    NOT NULL,
+    extractor         TEXT    NOT NULL,
+    extractor_version TEXT    NOT NULL,
+    chars             INTEGER NOT NULL CHECK (chars = length(text))
+);
+
+-- locator/locator_kind are presentational; char_start/char_end are authoritative (D21).
+-- The length CHECK is the schema-level half of doc_text.text[char_start:char_end] == span.text;
+-- the full equality is asserted by the span resolver.
+CREATE TABLE span (
+    id           INTEGER PRIMARY KEY,
+    paper_id     INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    locator_kind TEXT    NOT NULL CHECK (locator_kind IN ('page', 'section', 'element')),
+    locator      TEXT    NOT NULL,
+    char_start   INTEGER NOT NULL CHECK (char_start >= 0),
+    char_end     INTEGER NOT NULL,
+    text         TEXT    NOT NULL,
+    CHECK (char_end > char_start),
+    CHECK (length(text) = char_end - char_start)
+);
+CREATE INDEX span_paper_idx ON span(paper_id);
+
+CREATE TABLE claim (
+    id       INTEGER PRIMARY KEY,
+    paper_id INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    text     TEXT    NOT NULL,
+    kind     TEXT    NOT NULL CHECK (kind IN ('result', 'assertion', 'limitation')),
+    span_id  INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE
+);
+CREATE INDEX claim_paper_idx ON claim(paper_id);
+
+CREATE TABLE method (
+    id          INTEGER PRIMARY KEY,
+    paper_id    INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    name        TEXT    NOT NULL,
+    description TEXT    NOT NULL,
+    span_id     INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE
+);
+CREATE INDEX method_paper_idx ON method(paper_id);
+
+-- The only cross-paper key; ingests converge here via ON CONFLICT DO NOTHING at persist (D7).
+CREATE TABLE entity (
+    id             INTEGER PRIMARY KEY,
+    canonical_name TEXT    NOT NULL,
+    kind           TEXT    NOT NULL CHECK (kind IN ('model', 'dataset', 'metric', 'technique')),
+    UNIQUE (canonical_name, kind)
+);
+
+CREATE TABLE mention (
+    entity_id INTEGER NOT NULL REFERENCES entity(id),
+    paper_id  INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    span_id   INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE,
+    surface   TEXT    NOT NULL,
+    PRIMARY KEY (entity_id, paper_id, span_id)
+);
+CREATE INDEX mention_paper_idx ON mention(paper_id);
+
+CREATE TABLE prose (
+    paper_id INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    section  TEXT    NOT NULL,
+    markdown TEXT    NOT NULL,
+    PRIMARY KEY (paper_id, section)
+);
+
+-- ---------------------------------------------------------------- search
+--
+-- One plain FTS5 table over all three sources: the Retriever (D23) ranks them against one query.
+-- No sync triggers -- persist writes spine_fts in the same transaction and --replace deletes it.
+-- The tokenizer is answer-affecting and part of what `retriever` stamps.
+CREATE VIRTUAL TABLE spine_fts USING fts5(
+    text,
+    kind     UNINDEXED,   -- claim | method | prose
+    ref_id   UNINDEXED,   -- claim.id | method.id | prose.section
+    paper_id UNINDEXED,
+    tokenize = 'porter unicode61 remove_diacritics 2'
+);
+
+-- ---------------------------------------------------------------- operational
+
+-- The extraction-quality metric; run_id gives it a denominator across re-ingests.
+CREATE TABLE rejects (
+    id           INTEGER PRIMARY KEY,
+    paper_id     INTEGER REFERENCES paper(id) ON DELETE CASCADE,  -- null before any paper committed
+    run_id       TEXT    NOT NULL REFERENCES run(id),
+    node         TEXT    NOT NULL,
+    kind         TEXT    NOT NULL CHECK (kind IN ('unresolvable_span', 'schema_invalid',
+                                                  'empty_extraction', 'duplicate_claim')),
+    payload_json TEXT    NOT NULL,
+    reason       TEXT    NOT NULL,
+    created_at   TEXT    NOT NULL
+);
+CREATE INDEX rejects_run_idx ON rejects(run_id);
+
+-- One row per (span, rule) hit; a span may have several.
+CREATE TABLE suspect_span (
+    span_id      INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE,
+    run_id       TEXT    NOT NULL REFERENCES run(id),
+    rule         TEXT    NOT NULL,
+    matched_text TEXT    NOT NULL,
+    severity     TEXT    NOT NULL,
+    created_at   TEXT    NOT NULL,
+    PRIMARY KEY (span_id, rule)
+);
+
+-- Tokens are split by tier and never pooled. usd_notional_unpriced disambiguates a NULL
+-- usd_notional from "not yet written".
+CREATE TABLE run (
+    id                       TEXT    PRIMARY KEY,
+    kind                     TEXT    NOT NULL CHECK (kind IN ('ingest', 'consult', 'eval')),
+    target                   TEXT    NOT NULL,
+    started_at               TEXT    NOT NULL,
+    ended_at                 TEXT,
+    status                   TEXT    NOT NULL,
+    steps                    INTEGER NOT NULL DEFAULT 0,
+    cheap_prompt_tokens      INTEGER NOT NULL DEFAULT 0,
+    cheap_completion_tokens  INTEGER NOT NULL DEFAULT 0,
+    deep_prompt_tokens       INTEGER NOT NULL DEFAULT 0,
+    deep_completion_tokens   INTEGER NOT NULL DEFAULT 0,
+    usd_actual               REAL,
+    usd_notional             REAL,
+    usd_notional_unpriced    INTEGER NOT NULL DEFAULT 0 CHECK (usd_notional_unpriced IN (0, 1)),
+    rate_card                TEXT,
+    config_version           TEXT    NOT NULL,
+    prompt_set_version       TEXT    NOT NULL,
+    code_rev                 TEXT    NOT NULL,
+    retriever                TEXT,
+    degradation_rung         TEXT,
+    partial                  INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0, 1)),
+    resumed_from             TEXT    REFERENCES run(id),
+    eval_arm                 TEXT,
+    output_json              TEXT
+);
+
+-- A model call is a step too (tool='model.complete'). decide_version/checks_applied stamp which
+-- decide() steps were live (D24).
+CREATE TABLE run_step (
+    run_id              TEXT    NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    seq                 INTEGER NOT NULL,
+    node                TEXT    NOT NULL,
+    tool                TEXT    NOT NULL,
+    args_hash           TEXT    NOT NULL,
+    decision            TEXT    NOT NULL CHECK (
+                            decision IN ('allow', 'allow:memo', 'needs_approval', 'approved', 'rejected')
+                            OR decision LIKE 'deny:%'),
+    decide_version      TEXT    NOT NULL,
+    checks_applied      TEXT    NOT NULL,
+    tier                TEXT,
+    model               TEXT,
+    prompt_id           TEXT,
+    prompt_version      TEXT,
+    prompt_tokens       INTEGER,
+    completion_tokens   INTEGER,
+    usage_estimated     INTEGER NOT NULL DEFAULT 0 CHECK (usage_estimated IN (0, 1)),
+    usd_actual          REAL,
+    usd_notional        REAL,
+    degraded_capability TEXT,
+    latency_ms          INTEGER,
+    error               TEXT,
+    created_at          TEXT    NOT NULL,
+    PRIMARY KEY (run_id, seq)
+);
