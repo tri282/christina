@@ -1,0 +1,208 @@
+"""Turning a file into one `doc_text` plus spans that slice it exactly.
+
+Three settled rules: dehyphenation by document evidence then wordlist (D32), HTML math keeps the
+LaTeX and drops the rendered form (D33), and the document is truncated at the first references
+heading (D34). All pure, all before any model call exists in the graph — deliberately not tool use.
+
+Extractors are bound: pypdfium2 for PDF (D30), beautifulsoup4+lxml for HTML (D22).
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from src.hub.models import SpanInput
+
+logger = logging.getLogger(__name__)
+
+#: pypdfium2 emits U+FFFE at a line-break hyphen (P-1-F9); pymupdf emits "- ". Both are the same
+#: ambiguity and both are repaired by D32.
+HYPHEN_BREAK = re.compile(r"(\w+)(?:￾|-\s*\n\s*|-\s{1,2})(\w+)")
+
+#: D34: first heading matching this ends the document. The number is optional (P-1-F31).
+REFERENCES_HEADING = re.compile(r"^\s*(?:\d+\.?\s+)?(references|bibliography)\s*$", re.IGNORECASE | re.MULTILINE)
+
+#: D26: a numbered heading opens a section on the PDF path.
+NUMBERED_HEADING = re.compile(r"^\s*(\d{1,2})(?:\.\d+)*\.?\s+([A-Z][^\n]{2,80})\s*$", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class ParsedDocument:
+    doc_text: str
+    spans: list[SpanInput]
+    extractor: str
+    extractor_version: str
+    title: str
+
+
+def dehyphenate(text: str, wordlist: frozenset[str] | None = None) -> tuple[str, int]:
+    """Repair line-break hyphens. Returns the repaired text and how many breaks were seen.
+
+    First match wins (D32): joined form elsewhere in the document, hyphenated form elsewhere in the
+    document, joined form in the wordlist, both halves in the wordlist, else concatenate. Document
+    evidence resolves ~69% on its own and needs no wordlist, which is why it is asked first.
+    """
+    breaks = HYPHEN_BREAK.findall(text)
+    if not breaks:
+        return text, 0
+
+    # Evidence is read from the text with the breaks still in it, so a repair never becomes its own
+    # evidence for the next one.
+    haystack = text.lower()
+
+    def resolve(match: re.Match[str]) -> str:
+        left, right = match.group(1), match.group(2)
+        joined, dashed = f"{left}{right}", f"{left}-{right}"
+        if joined.lower() in haystack:
+            return joined
+        if dashed.lower() in haystack:
+            return dashed
+        if wordlist is not None:
+            if joined.lower() in wordlist:
+                return joined
+            if left.lower() in wordlist and right.lower() in wordlist:
+                return dashed
+        return joined
+
+    return HYPHEN_BREAK.sub(resolve, text), len(breaks)
+
+
+def truncate_at_references(text: str) -> tuple[str, int | None]:
+    """Cut the document at the first references/bibliography heading (D34).
+
+    Accepted cost: an appendix sitting after the references goes with it (attention's `Attention
+    Visualizations`). Recorded as open in D34; revisit if a corpus paper puts method detail there.
+    """
+    match = REFERENCES_HEADING.search(text)
+    if match is None:
+        return text, None
+    return text[: match.start()].rstrip(), match.start()
+
+
+def parse_pdf(path: Path, *, wordlist: frozenset[str] | None = None) -> ParsedDocument:
+    """One page-anchored span per page, offsets into the assembled `doc_text`."""
+    import pypdfium2
+
+    pdf = pypdfium2.PdfDocument(str(path))
+    try:
+        pages = [pdf[i].get_textpage().get_text_range() for i in range(len(pdf))]
+    finally:
+        pdf.close()
+
+    spans: list[SpanInput] = []
+    parts: list[str] = []
+    cursor = 0
+    for number, raw in enumerate(pages, start=1):
+        repaired, _ = dehyphenate(raw, wordlist)
+        parts.append(repaired)
+        spans.append(
+            SpanInput(
+                locator_kind="page",
+                locator=f"p. {number}",
+                char_start=cursor,
+                char_end=cursor + len(repaired),
+                text=repaired,
+            )
+        )
+        # A newline between pages: without it the last word of one page glues to the first of the
+        # next, which corrupts both the text and every heading that lands on a page boundary.
+        cursor += len(repaired) + 1
+
+    doc_text = "\n".join(parts)
+    doc_text, cut_at = truncate_at_references(doc_text)
+    spans = _clamp(spans, len(doc_text), doc_text)
+    if cut_at is not None:
+        logger.info("truncated at the references heading, %d chars kept", len(doc_text))
+
+    return ParsedDocument(
+        doc_text=doc_text,
+        spans=spans,
+        extractor="pypdfium2",
+        extractor_version=_version("pypdfium2"),
+        title=path.stem,
+    )
+
+
+def parse_html(path: Path, *, wordlist: frozenset[str] | None = None) -> ParsedDocument:
+    """One span per top-level section. Math keeps its LaTeX and drops the rendered form (D33)."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(path.read_text(encoding="utf-8"), "lxml")
+
+    for math in soup.find_all("math"):
+        latex = math.get("alttext")
+        math.replace_with(f" {latex} " if latex else " ")
+
+    title_tag = soup.find("title") or soup.find("h1")
+    title = title_tag.get_text(strip=True) if title_tag else path.stem
+
+    # LaTeXML nests subsections, so only top-level sections become spans (P-1-F11); a naive find_all
+    # would make the fan-out 3x too wide and send the same span to two workers.
+    sections = [s for s in soup.find_all("section") if not s.find_parent("section")]
+    if not sections:
+        sections = [soup.body or soup]
+
+    spans: list[SpanInput] = []
+    parts: list[str] = []
+    cursor = 0
+    for index, section in enumerate(sections, start=1):
+        heading = section.find(["h1", "h2", "h3"])
+        name = heading.get_text(strip=True) if heading else f"section {index}"
+        raw = section.get_text(" ", strip=True)
+        repaired, _ = dehyphenate(raw, wordlist)
+        parts.append(repaired)
+        spans.append(
+            SpanInput(
+                locator_kind="section",
+                locator=f"§{name}",
+                char_start=cursor,
+                char_end=cursor + len(repaired),
+                text=repaired,
+            )
+        )
+        cursor += len(repaired)
+
+    doc_text = "".join(parts)
+    doc_text, _ = truncate_at_references(doc_text)
+    spans = _clamp(spans, len(doc_text), doc_text)
+
+    return ParsedDocument(
+        doc_text=doc_text,
+        spans=spans,
+        extractor="beautifulsoup4+lxml",
+        extractor_version=_version("beautifulsoup4"),
+        title=title,
+    )
+
+
+def _clamp(spans: list[SpanInput], length: int, doc_text: str) -> list[SpanInput]:
+    """Drop or shorten spans past the truncation point, keeping every span an exact slice."""
+    kept: list[SpanInput] = []
+    for span in spans:
+        if span.char_start >= length:
+            continue
+        end = min(span.char_end, length)
+        if end <= span.char_start:
+            continue
+        kept.append(
+            SpanInput(
+                locator_kind=span.locator_kind,
+                locator=span.locator,
+                char_start=span.char_start,
+                char_end=end,
+                text=doc_text[span.char_start : end],
+            )
+        )
+    return kept
+
+
+def _version(package: str) -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version(package)
+    except PackageNotFoundError:
+        return "unknown"

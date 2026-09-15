@@ -18,8 +18,13 @@ from typing import Any
 from src.hub.models import RunStep
 from src.mediation.budget import BudgetExceeded, BudgetLedger
 from src.mediation.decide import CallContext, Decision, decide
-from src.providers.contract import ModelProvider, Request, Response
-from src.telemetry import current_run_id
+from src.providers.contract import (
+    Message,
+    ModelProvider,
+    ProviderError,
+    Request,
+    Response,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +50,10 @@ class ToolProxy:
 
 @dataclass
 class Executor:
+    """One per run. `run_id` is a field, not read from the logging ContextVar: a trace row's identity
+    must not depend on an ambient value a caller can forget to set."""
+
+    run_id: str
     providers: dict[str, ModelProvider]
     ledger: BudgetLedger
     capabilities: dict[str, frozenset[str]] = field(default_factory=lambda: dict(CAPABILITIES))
@@ -77,7 +86,12 @@ class Executor:
     async def _model_call(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> Response:
         tier = tool.partition(":")[2] or "cheap"
         provider = self.providers[tier]
-        req: Request = args["request"]
+        req = Request(
+            messages=[Message(role=role, content=content) for role, content in args["messages"]],
+            max_output_tokens=args["max_output_tokens"],
+            temperature=args["temperature"],
+            output_schema=args.get("output_schema"),
+        )
 
         estimated_tokens = _estimate(req)
         try:
@@ -89,14 +103,14 @@ class Executor:
         started = time.monotonic()
         try:
             response = await provider.complete(req)
-        except Exception as exc:
+        except ProviderError as exc:
             self.ledger.settle_at_reservation(lease)
             self._row(
                 node, tool, args, verdict, tier=tier, model=provider.model,
                 latency_ms=int((time.monotonic() - started) * 1000), error=str(exc),
                 usage_estimated=True,
             )
-            raise
+            raise CallFailed(str(exc)) from exc
 
         self.ledger.settle(
             lease,
@@ -118,7 +132,7 @@ class Executor:
     def _row(self, node: str, tool: str, args: dict[str, Any], verdict: Decision, **extra: Any) -> None:
         self.steps.append(
             RunStep(
-                run_id=current_run_id(),
+                run_id=self.run_id,
                 seq=len(self.steps) + 1,
                 node=node,
                 tool=tool,
@@ -129,6 +143,11 @@ class Executor:
                 **extra,
             )
         )
+
+
+class CallFailed(RuntimeError):
+    """The provider failed. Raised in place of a provider-package exception so callers — the ingest
+    nodes especially — never import `src/providers/` to handle one (invariant 1)."""
 
 
 class Denied(RuntimeError):

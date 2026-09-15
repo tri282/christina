@@ -13,5 +13,7 @@ pytest==9.1.1
 ruff==0.16.7
 mypy==2.3.1
 
-# No HTTP client: probes and the arXiv fetch use stdlib urllib (D19).
-# langgraph lands with the ingest nodes (phase-0 step 5), not before.
+# orchestration (D28); pulls httpx and langchain-core as transitive deps
+langgraph==1.2.11
+
+# No HTTP client of our own: probes and the arXiv fetch use stdlib urllib (D19).

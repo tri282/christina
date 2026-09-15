@@ -1,0 +1,109 @@
+"""The state the ingest graph threads through its nodes.
+
+One mutable object rather than eleven signatures: LangGraph nodes take and return state, and the
+node list is fixed by the design's §V.1. Ids in here originate from the run, never from a model
+(docs/03-security-model.md §V) — a node proposes a span *index*, and `persist` maps it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from src.hub.models import (
+    ClaimInput,
+    DocTextInput,
+    MentionInput,
+    MethodInput,
+    PaperInput,
+    ProseInput,
+    SpanInput,
+)
+
+
+@dataclass
+class Section:
+    idx: int
+    name: str
+    char_start: int
+    char_end: int
+
+    @property
+    def chars(self) -> int:
+        return self.char_end - self.char_start
+
+
+@dataclass
+class Reject:
+    """A proposed row that did not survive validation. The extraction-quality metric's numerator."""
+
+    node: str
+    kind: str
+    payload: dict[str, Any]
+    reason: str
+
+
+@dataclass
+class SuspectSpan:
+    span_index: int
+    rule: str
+    matched_text: str
+    severity: str
+
+
+@dataclass
+class RunState:
+    """Everything one ingest knows. `proposed` counts rows the model offered, not rows that survived
+    — the reject rate's denominator (§V.1 node 10)."""
+
+    run_id: str
+    target: str
+    source: str
+    source_format: str
+    sha256: str = ""
+    title: str = ""
+    year: int | None = None
+
+    doc_text: str = ""
+    extractor: str = ""
+    extractor_version: str = ""
+    spans: list[SpanInput] = field(default_factory=list)
+    sections: list[Section] = field(default_factory=list)
+    split_strategy: str = ""
+
+    claims: list[ClaimInput] = field(default_factory=list)
+    methods: list[MethodInput] = field(default_factory=list)
+    mentions: list[MentionInput] = field(default_factory=list)
+    prose: list[ProseInput] = field(default_factory=list)
+
+    proposed: dict[str, int] = field(default_factory=dict)
+    rejects: list[Reject] = field(default_factory=list)
+    suspect_spans: list[SuspectSpan] = field(default_factory=list)
+
+    holes: list[int] = field(default_factory=list)
+    already_committed: bool = False
+    paper_id: int | None = None
+    status: str = "complete"
+    error: str | None = None
+
+    def count_proposed(self, kind: str, n: int = 1) -> None:
+        self.proposed[kind] = self.proposed.get(kind, 0) + n
+
+    def reject(self, node: str, kind: str, payload: dict[str, Any], reason: str) -> None:
+        self.rejects.append(Reject(node=node, kind=kind, payload=payload, reason=reason))
+
+    def paper_input(self) -> PaperInput:
+        return PaperInput(
+            source=self.source,
+            source_id=self.target,
+            source_format=self.source_format,
+            title=self.title or self.target,
+            year=self.year,
+            sha256=self.sha256,
+            status="partial" if self.holes else "complete",
+        )
+
+    def doc_text_input(self) -> DocTextInput:
+        return DocTextInput(
+            text=self.doc_text, extractor=self.extractor, extractor_version=self.extractor_version
+        )

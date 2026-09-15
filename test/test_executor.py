@@ -7,12 +7,12 @@ import asyncio
 import pytest
 
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
-from src.mediation.executor import CAPABILITIES, Denied, Executor
+from src.mediation.executor import CAPABILITIES, CallFailed, Denied, Executor
 from src.providers.contract import (
     FREE,
     UNPRICED,
     Capabilities,
-    Message,
+    ProviderError,
     Request,
     Response,
     Usage,
@@ -58,16 +58,17 @@ def executor(provider: FakeProvider | None = None, **budget_overrides) -> tuple[
     budget = TrajectoryBudget(
         **({"max_steps": 10, "max_wall_s": 60.0, "max_tokens": 10_000, "max_usd": None} | budget_overrides)
     )
-    return Executor(providers={"cheap": p, "deep": p}, ledger=BudgetLedger(budget)), p
+    return Executor(run_id="run-1", providers={"cheap": p, "deep": p}, ledger=BudgetLedger(budget)), p
 
 
-def request() -> Request:
-    return Request(messages=[Message("user", "hello")], max_output_tokens=64, temperature=0.0)
+#: What a node passes: a description of the call, never a provider Request. The executor shapes it,
+#: so nothing outside mediation imports the providers package (invariant 1).
+CALL_ARGS = {"messages": [("user", "hello")], "max_output_tokens": 64, "temperature": 0.0}
 
 
 def call(ex: Executor, node="extract", tool="model.complete:cheap", **args):
     with scope(run_id="run-1", node=node):
-        return asyncio.run(ex.call(node, tool, {"request": request(), **args}))
+        return asyncio.run(ex.call(node, tool, CALL_ARGS | args))
 
 
 def test_a_model_call_leaves_exactly_one_row():
@@ -105,8 +106,8 @@ def test_every_row_carries_the_decide_stamps():
 
 
 def test_a_provider_failure_settles_at_the_reservation_and_marks_the_usage_estimated():
-    ex, _ = executor(FakeProvider(fail=RuntimeError("boom")))
-    with pytest.raises(RuntimeError, match="boom"):
+    ex, _ = executor(FakeProvider(fail=ProviderError("boom")))
+    with pytest.raises(CallFailed, match="boom"):
         call(ex)
     row = ex.steps[0]
     assert row.error == "boom"
@@ -130,12 +131,12 @@ def test_the_proxy_carries_node_identity_and_does_not_filter():
     ex, _ = executor()
     proxy = ex.proxy("extract")
     with scope(run_id="run-1"):
-        asyncio.run(proxy.call("model.complete:cheap", request=request()))
+        asyncio.run(proxy.call("model.complete:cheap", **CALL_ARGS))
     assert ex.steps[0].node == "extract"
 
     denied = ex.proxy("summarize")
     with pytest.raises(Denied), scope(run_id="run-1"):
-        asyncio.run(denied.call("model.complete:deep", request=request()))
+        asyncio.run(denied.call("model.complete:deep", **CALL_ARGS))
 
 
 def test_capabilities_are_declared_per_node():
