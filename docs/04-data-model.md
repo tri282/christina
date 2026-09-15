@@ -67,12 +67,12 @@ run(id, kind, target, started_at, ended_at, status, steps,
     cheap_prompt_tokens, cheap_completion_tokens,
     deep_prompt_tokens, deep_completion_tokens,
     usd_actual, usd_notional, usd_notional_unpriced, rate_card,
-    config_version, prompt_set_version, code_rev,
+    config_version, prompt_set_version, code_rev, retriever,
     degradation_rung, partial, resumed_from, eval_arm, output_json)
    -- kind: ingest | consult | eval
-run_step(run_id, seq, node, tool, args_hash, decision, tier, model,
-         prompt_id, prompt_version, prompt_tokens, completion_tokens,
-         usd_actual, usd_notional, degraded_capability,
+run_step(run_id, seq, node, tool, args_hash, decision, decide_version, checks_applied,
+         tier, model, prompt_id, prompt_version, prompt_tokens, completion_tokens,
+         usage_estimated, usd_actual, usd_notional, degraded_capability,
          latency_ms, error, created_at)
    -- decision: allow | allow:memo | deny:<reason> | needs_approval | approved | rejected
    -- a model call is a step too (tool='model.complete')
@@ -90,8 +90,12 @@ ingest_section(run_id, paper_id, idx, name, status, checkpoint_ref, created_at)
   number. Tokens are split by tier, never pooled, because cheap vs. deep is the trade the routing
   decision makes. `usd_notional_unpriced` is a boolean companion to `usd_notional` so the poisoning rule
   survives a round trip through SQLite, where `NULL` alone is ambiguous with "not yet written."
-  `config_version`, `prompt_set_version`, `code_rev` on the run, `prompt_id`/`prompt_version` on the
-  step — see §III. `run.output_json` holds the final synthesized answer in its tagged assertion/citation
+  `config_version`, `prompt_set_version`, `code_rev` and `retriever` on the run,
+  `prompt_id`/`prompt_version` on the step — see §III. `decide_version` and `checks_applied` are on
+  every step because a P0 `allow` was taken under fewer live `decide()` steps than a P3 `allow` and
+  the two must not pool (`D24`); `usage_estimated` marks a step whose usage settled at its
+  reservation rather than at a returned count, which is what a cancelled in-flight call records
+  (`D13`). `run.output_json` holds the final synthesized answer in its tagged assertion/citation
   shape for **both** arms of the baseline A/B, because Claude Code's own final text never passes through
   the server and citation validity would otherwise be uncomputable for that arm.
 * `ingest_section` is the resume unit's *queryable* face — the LangGraph checkpointer already stores
