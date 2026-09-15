@@ -1,0 +1,181 @@
+"""One OpenAI-compatible adapter. Groq is the P0 binding (D35).
+
+stdlib `urllib` in a worker thread rather than an HTTP dependency: the P-1 probes established the
+surface on urllib and D19 keeps the arXiv fetch there too, so a client library would be a dependency
+carrying no new capability. Groq sits behind Cloudflare and answers 403 to urllib's default agent, so
+the User-Agent is explicit (P-1-F22).
+
+The rate limiter is acquired before every call, on a free key and a paid one alike (D37).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import urllib.error
+import urllib.request
+from typing import Any
+
+from src.providers.contract import (
+    Capabilities,
+    Message,
+    Request,
+    Response,
+    TransportError,
+    Usage,
+)
+from src.providers.limits import RateLimiter
+from src.providers.pricing import RateCard
+
+logger = logging.getLogger(__name__)
+
+#: Rough chars-per-token for the pre-call reservation. The limiter is trued up with the real count
+#: once usage comes back, so this only has to be close enough to schedule.
+_CHARS_PER_TOKEN = 4
+
+
+class OpenAICompatProvider:
+    """Speaks `/chat/completions`. Structural match for `ModelProvider`, no base class."""
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        model: str,
+        base_url: str,
+        api_key: str,
+        caps: Capabilities,
+        limiter: RateLimiter,
+        rate_card: RateCard,
+        user_agent: str,
+        timeout_s: float,
+        metered: bool,
+    ) -> None:
+        self.name = name
+        self.model = model
+        self.caps = caps
+        self._base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self._limiter = limiter
+        self._rate_card = rate_card
+        self._user_agent = user_agent
+        self._timeout_s = timeout_s
+        self._metered = metered
+
+    async def complete(self, req: Request) -> Response:
+        messages, degraded = self._shape_messages(req.messages)
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": req.max_output_tokens,
+            "temperature": req.temperature,
+        }
+        if req.output_schema is not None:
+            if self.caps.structured_output == "native":
+                payload["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {"name": "output", "schema": req.output_schema, "strict": True},
+                }
+            elif self.caps.structured_output == "emulated":
+                degraded.append("emulated_structured_output")
+            else:
+                raise TransportError(f"{self.name}/{self.model} cannot produce structured output")
+        if req.tools is not None:
+            payload["tools"] = req.tools
+
+        estimated_tokens = self._estimate_tokens(messages) + req.max_output_tokens
+        await self._limiter.acquire(estimated_tokens)
+
+        body = await asyncio.to_thread(self._post, "/chat/completions", payload)
+        usage = self._usage(body)
+        self._limiter.true_up(usage.total_tokens)
+
+        choice = body["choices"][0]
+        text = choice["message"].get("content") or ""
+        parsed = None
+        if req.output_schema is not None and text:
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise TransportError(f"structured output was not valid JSON: {exc}") from exc
+
+        return Response(
+            text=text,
+            usage=usage,
+            finish_reason=choice.get("finish_reason", "unknown"),
+            parsed=parsed,
+            tool_calls=choice["message"].get("tool_calls") or [],
+            degraded_capabilities=degraded,
+        )
+
+    def _shape_messages(self, messages: list[Message]) -> tuple[list[dict[str, str]], list[str]]:
+        """Fold the system turn into the first user turn when the endpoint has no system role.
+
+        Degrades rather than refusing to boot (docs/02-provider-seam.md §IV); the weakening is
+        stamped on the step and attack-success is reported separately for degraded bindings.
+        """
+        if self.caps.supports_system_role:
+            return [{"role": m.role, "content": m.content} for m in messages], []
+
+        system = "\n\n".join(m.content for m in messages if m.role == "system")
+        rest = [m for m in messages if m.role != "system"]
+        if not system:
+            return [{"role": m.role, "content": m.content} for m in rest], []
+
+        folded: list[dict[str, str]] = []
+        injected = False
+        for message in rest:
+            if message.role == "user" and not injected:
+                folded.append({"role": "user", "content": f"{system}\n\n{message.content}"})
+                injected = True
+            else:
+                folded.append({"role": message.role, "content": message.content})
+        if not injected:
+            folded.insert(0, {"role": "user", "content": system})
+        return folded, ["no_system_role"]
+
+    def _estimate_tokens(self, messages: list[dict[str, str]]) -> int:
+        return sum(len(m["content"]) for m in messages) // _CHARS_PER_TOKEN
+
+    def _usage(self, body: dict[str, Any]) -> Usage:
+        raw = body.get("usage") or {}
+        prompt_tokens = int(raw.get("prompt_tokens", 0))
+        completion_tokens = int(raw.get("completion_tokens", 0))
+        return Usage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            model=self.model,
+            cost=self._rate_card.cost(
+                provider=self.name,
+                model=self.model,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                metered=self._metered,
+            ),
+            estimated=not raw,
+        )
+
+    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        request = urllib.request.Request(
+            f"{self._base_url}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self._api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": self._user_agent,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            retry_after = exc.headers.get("retry-after") if exc.headers else None
+            raise TransportError(
+                f"{self.name} returned HTTP {exc.code}",
+                status=exc.code,
+                retry_after=float(retry_after) if retry_after else None,
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise TransportError(f"{self.name} unreachable: {exc.reason}") from exc

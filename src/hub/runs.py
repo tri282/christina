@@ -1,0 +1,140 @@
+"""Writing and reading the trace: one `run` row per run, one `run_step` per node and model call.
+
+Short transactions, not one long-held write lock: a run row is inserted at the start, steps are
+appended as they happen, and totals land at the end, so a crashed run leaves a `running` row rather
+than nothing (docs/05-failure-and-recovery.md). `persist()` in write.py is the one place that holds a
+transaction across many inserts.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Iterable
+from datetime import UTC, datetime
+
+from src.hub.models import RunStep, RunTotals
+
+logger = logging.getLogger(__name__)
+
+
+def start_run(
+    conn: sqlite3.Connection,
+    *,
+    run_id: str,
+    kind: str,
+    target: str,
+    config_version: str,
+    prompt_set_version: str,
+    code_rev: str,
+    retriever: str | None = None,
+    rate_card: str | None = None,
+    eval_arm: str | None = None,
+    resumed_from: str | None = None,
+) -> None:
+    """Open a run. The four version ids are required: a row without them is not comparable."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "INSERT INTO run (id, kind, target, started_at, status, config_version, prompt_set_version, "
+            "code_rev, retriever, rate_card, eval_arm, resumed_from) "
+            "VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id,
+                kind,
+                target,
+                datetime.now(UTC).isoformat(timespec="seconds"),
+                config_version,
+                prompt_set_version,
+                code_rev,
+                retriever,
+                rate_card,
+                eval_arm,
+                resumed_from,
+            ),
+        )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+def append_steps(conn: sqlite3.Connection, steps: Iterable[RunStep]) -> int:
+    """Append trace rows. Returns how many were written."""
+    rows = [
+        (
+            s.run_id, s.seq, s.node, s.tool, s.args_hash, s.decision, s.decide_version, s.checks_applied,
+            s.tier, s.model, s.prompt_id, s.prompt_version, s.prompt_tokens, s.completion_tokens,
+            int(s.usage_estimated), s.usd_actual, s.usd_notional, s.degraded_capability, s.latency_ms,
+            s.error, datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+        for s in steps
+    ]
+    if not rows:
+        return 0
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.executemany(
+            "INSERT INTO run_step (run_id, seq, node, tool, args_hash, decision, decide_version, "
+            "checks_applied, tier, model, prompt_id, prompt_version, prompt_tokens, completion_tokens, "
+            "usage_estimated, usd_actual, usd_notional, degraded_capability, latency_ms, error, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return len(rows)
+
+
+def finish_run(
+    conn: sqlite3.Connection,
+    run_id: str,
+    *,
+    status: str,
+    totals: RunTotals,
+    partial: bool,
+    output_json: str | None = None,
+) -> None:
+    """Close a run with its totals. `usd_notional_unpriced` survives the round trip as its own
+    column, because a NULL `usd_notional` is otherwise ambiguous with "not yet written"."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "UPDATE run SET ended_at = ?, status = ?, steps = ?, "
+            "cheap_prompt_tokens = ?, cheap_completion_tokens = ?, "
+            "deep_prompt_tokens = ?, deep_completion_tokens = ?, "
+            "usd_actual = ?, usd_notional = ?, usd_notional_unpriced = ?, "
+            "degradation_rung = ?, partial = ?, output_json = ? WHERE id = ?",
+            (
+                datetime.now(UTC).isoformat(timespec="seconds"),
+                status,
+                totals.steps,
+                totals.cheap_prompt_tokens,
+                totals.cheap_completion_tokens,
+                totals.deep_prompt_tokens,
+                totals.deep_completion_tokens,
+                totals.usd_actual,
+                totals.usd_notional,
+                int(totals.usd_notional_unpriced),
+                totals.degradation_rung,
+                int(partial),
+                output_json,
+                run_id,
+            ),
+        )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    logger.info("run %s finished: %s, %d steps", run_id, status, totals.steps)
+
+
+def get_run(conn: sqlite3.Connection, run_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM run WHERE id = ?", (run_id,)).fetchone()
+
+
+def get_steps(conn: sqlite3.Connection, run_id: str) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM run_step WHERE run_id = ? ORDER BY seq", (run_id,)).fetchall()

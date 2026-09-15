@@ -1,0 +1,22 @@
+{
+  "rate_card": "2026-09-15",
+  "read_date": "2026-09-15",
+  "rows": [
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-20b",
+      "usd_per_1k_prompt": 0.000075,
+      "usd_per_1k_completion": 0.0003,
+      "source_url": "https://groq.com/pricing",
+      "note": "P-1-F3, read by hand 2026-09-14; free-tier key so usd_actual is 0.0"
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "usd_per_1k_prompt": 0.00015,
+      "usd_per_1k_completion": 0.0006,
+      "source_url": "https://groq.com/pricing",
+      "note": "P-1-F3, read by hand 2026-09-14; free-tier key so usd_actual is 0.0"
+    }
+  ]
+}

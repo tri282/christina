@@ -1,0 +1,143 @@
+"""The executor: no spend without a row, denials are recorded, a budget trip degrades."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.executor import CAPABILITIES, Denied, Executor
+from src.providers.contract import (
+    FREE,
+    UNPRICED,
+    Capabilities,
+    Message,
+    Request,
+    Response,
+    Usage,
+)
+from src.telemetry import scope
+
+CAPS = Capabilities(
+    structured_output="native",
+    tool_calling="native",
+    streaming=False,
+    max_context_tokens=131_072,
+    max_output_tokens=32_768,
+    supports_system_role=True,
+    rate_limit_signal="reset_header",
+)
+
+
+class FakeProvider:
+    name = "fake"
+    model = "fake-1"
+    caps = CAPS
+
+    def __init__(self, *, fail: Exception | None = None, cost=FREE, degraded=()) -> None:
+        self.calls = 0
+        self._fail = fail
+        self._cost = cost
+        self._degraded = list(degraded)
+
+    async def complete(self, req: Request) -> Response:
+        self.calls += 1
+        if self._fail:
+            raise self._fail
+        return Response(
+            text="ok",
+            usage=Usage(prompt_tokens=10, completion_tokens=5, model=self.model, cost=self._cost),
+            finish_reason="stop",
+            degraded_capabilities=self._degraded,
+        )
+
+
+def executor(provider: FakeProvider | None = None, **budget_overrides) -> tuple[Executor, FakeProvider]:
+    p = provider or FakeProvider()
+    budget = TrajectoryBudget(
+        **({"max_steps": 10, "max_wall_s": 60.0, "max_tokens": 10_000, "max_usd": None} | budget_overrides)
+    )
+    return Executor(providers={"cheap": p, "deep": p}, ledger=BudgetLedger(budget)), p
+
+
+def request() -> Request:
+    return Request(messages=[Message("user", "hello")], max_output_tokens=64, temperature=0.0)
+
+
+def call(ex: Executor, node="extract", tool="model.complete:cheap", **args):
+    with scope(run_id="run-1", node=node):
+        return asyncio.run(ex.call(node, tool, {"request": request(), **args}))
+
+
+def test_a_model_call_leaves_exactly_one_row():
+    ex, provider = executor()
+    call(ex)
+    assert provider.calls == 1
+    assert len(ex.steps) == 1
+    row = ex.steps[0]
+    assert (row.decision, row.tool, row.node) == ("allow", "model.complete:cheap", "extract")
+    assert (row.prompt_tokens, row.completion_tokens) == (10, 5)
+    assert row.run_id == "run-1"
+
+
+def test_a_denied_call_never_reaches_the_provider_but_still_leaves_a_row():
+    ex, provider = executor()
+    with pytest.raises(Denied):
+        call(ex, tool="model.complete:deep")
+    assert provider.calls == 0
+    assert ex.steps[0].decision == "deny:capability"
+
+
+def test_a_budget_trip_denies_and_records_the_ceiling():
+    ex, provider = executor(max_tokens=1)
+    with pytest.raises(Denied):
+        call(ex)
+    assert provider.calls == 0
+    assert ex.steps[0].decision == "deny:budget:tokens"
+
+
+def test_every_row_carries_the_decide_stamps():
+    ex, _ = executor()
+    call(ex)
+    row = ex.steps[0]
+    assert row.decide_version and row.checks_applied == "capability,budget"
+
+
+def test_a_provider_failure_settles_at_the_reservation_and_marks_the_usage_estimated():
+    ex, _ = executor(FakeProvider(fail=RuntimeError("boom")))
+    with pytest.raises(RuntimeError, match="boom"):
+        call(ex)
+    row = ex.steps[0]
+    assert row.error == "boom"
+    assert row.usage_estimated is True
+    assert ex.ledger.tokens > 0
+
+
+def test_an_unpriced_call_reports_no_notional_rather_than_zero():
+    ex, _ = executor(FakeProvider(cost=UNPRICED))
+    call(ex)
+    assert ex.steps[0].usd_notional is None
+
+
+def test_a_degradation_is_stamped_on_the_row():
+    ex, _ = executor(FakeProvider(degraded=["no_system_role"]))
+    call(ex)
+    assert ex.steps[0].degraded_capability == "no_system_role"
+
+
+def test_the_proxy_carries_node_identity_and_does_not_filter():
+    ex, _ = executor()
+    proxy = ex.proxy("extract")
+    with scope(run_id="run-1"):
+        asyncio.run(proxy.call("model.complete:cheap", request=request()))
+    assert ex.steps[0].node == "extract"
+
+    denied = ex.proxy("summarize")
+    with pytest.raises(Denied), scope(run_id="run-1"):
+        asyncio.run(denied.call("model.complete:deep", request=request()))
+
+
+def test_capabilities_are_declared_per_node():
+    assert CAPABILITIES["extract"] == frozenset({"model.complete:cheap"})
+    assert "model.complete:deep" not in CAPABILITIES["extract"]

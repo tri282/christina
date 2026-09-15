@@ -1,0 +1,66 @@
+"""Step 10's grep tests, as tests rather than as convention.
+
+Import boundaries are the invariants the security model rests on, and a convention nobody checks is
+how mitya got a control with nine green tests and no reachable code path (guard.py:175-182).
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+SRC = Path("src")
+
+
+def modules_importing(target: str) -> set[str]:
+    """Every module under src/ whose imports reach `target`."""
+    found: set[str] = set()
+    for path in SRC.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(target):
+                found.add(str(path))
+            elif isinstance(node, ast.Import):
+                found |= {str(path) for alias in node.names if alias.name.startswith(target)}
+    return found
+
+
+def package_of(path: str) -> str:
+    return Path(path).parts[1] if len(Path(path).parts) > 1 else ""
+
+
+def test_only_mediation_imports_providers():
+    """Invariant 1. True from the first commit, independent of how many decide() steps are live."""
+    importers = {package_of(p) for p in modules_importing("src.providers")}
+    assert importers <= {"providers", "mediation"}
+
+
+def test_only_mediation_and_hub_import_a_hub_write_function():
+    importers = {package_of(p) for p in modules_importing("src.hub.write")}
+    assert importers <= {"hub", "mediation", "ingest"}
+
+
+def test_hub_imports_neither_providers_nor_consult():
+    for path in (SRC / "hub").rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        assert "src.providers" not in source, f"{path} imports src.providers"
+        assert "src.consult" not in source, f"{path} imports src.consult"
+
+
+def test_only_providers_constructs_an_http_client():
+    offenders = {
+        str(path)
+        for path in SRC.rglob("*.py")
+        if path.parts[1] != "providers"
+        and any(token in path.read_text(encoding="utf-8") for token in ("urllib.request", "http.client", "httpx", "requests."))
+    }
+    assert offenders == set()
+
+
+@pytest.mark.parametrize("package", ["hub", "providers", "prompts"])
+def test_no_package_imports_mediation(package):
+    """The chokepoint depends on its parts; a part depending back would let it be bypassed."""
+    for path in (SRC / package).rglob("*.py"):
+        assert "src.mediation" not in path.read_text(encoding="utf-8"), f"{path} imports src.mediation"

@@ -129,3 +129,45 @@ class Hit:
     @property
     def citable(self) -> bool:
         return self.span_id is not None
+
+
+@dataclass(frozen=True)
+class RunStep:
+    """One `run_step` row. Built by the executor, written by `src/hub/runs.py`."""
+
+    run_id: str
+    seq: int
+    node: str
+    tool: str
+    args_hash: str
+    decision: str
+    decide_version: str
+    checks_applied: str
+    tier: str | None = None
+    model: str | None = None
+    prompt_id: str | None = None
+    prompt_version: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    usage_estimated: bool = False
+    usd_actual: float | None = None
+    usd_notional: float | None = None
+    degraded_capability: str | None = None
+    latency_ms: int | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class RunTotals:
+    """What `finish_run` writes. Tokens split by tier and never pooled; the two USD columns never
+    conflate. Computed in `src/mediation/trace.py`, because the poisoning rule lives with the costs."""
+
+    steps: int
+    cheap_prompt_tokens: int
+    cheap_completion_tokens: int
+    deep_prompt_tokens: int
+    deep_completion_tokens: int
+    usd_actual: float | None
+    usd_notional: float | None
+    usd_notional_unpriced: bool
+    degradation_rung: str | None = None
