@@ -10,3 +10,8 @@ hub.db-wal
 hub.db-shm
 data/
 out/
+/plans/
+/status/
+/commits/
+/CLAUDE.md
+/docs/
