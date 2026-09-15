@@ -87,7 +87,6 @@ CREATE TABLE prose (
 -- ---------------------------------------------------------------- search
 --
 -- One plain FTS5 table over all three sources: the Retriever (D23) ranks them against one query.
--- No sync triggers -- persist writes spine_fts in the same transaction and --replace deletes it.
 -- The tokenizer is answer-affecting and part of what `retriever` stamps.
 CREATE VIRTUAL TABLE spine_fts USING fts5(
     text,
@@ -96,6 +95,48 @@ CREATE VIRTUAL TABLE spine_fts USING fts5(
     paper_id UNINDEXED,
     tokenize = 'porter unicode61 remove_diacritics 2'
 );
+
+-- Triggers, not writes in persist: ON DELETE CASCADE fires DELETE triggers regardless of
+-- recursive_triggers (P0-F4), so --replace stays one delete and no path can leave a stale row.
+CREATE TRIGGER claim_ai AFTER INSERT ON claim BEGIN
+    INSERT INTO spine_fts (text, kind, ref_id, paper_id)
+    VALUES (new.text, 'claim', new.id, new.paper_id);
+END;
+CREATE TRIGGER claim_ad AFTER DELETE ON claim BEGIN
+    DELETE FROM spine_fts WHERE kind = 'claim' AND ref_id = old.id AND paper_id = old.paper_id;
+END;
+CREATE TRIGGER claim_au AFTER UPDATE ON claim BEGIN
+    DELETE FROM spine_fts WHERE kind = 'claim' AND ref_id = old.id AND paper_id = old.paper_id;
+    INSERT INTO spine_fts (text, kind, ref_id, paper_id)
+    VALUES (new.text, 'claim', new.id, new.paper_id);
+END;
+
+CREATE TRIGGER method_ai AFTER INSERT ON method BEGIN
+    INSERT INTO spine_fts (text, kind, ref_id, paper_id)
+    VALUES (new.description, 'method', new.id, new.paper_id);
+END;
+CREATE TRIGGER method_ad AFTER DELETE ON method BEGIN
+    DELETE FROM spine_fts WHERE kind = 'method' AND ref_id = old.id AND paper_id = old.paper_id;
+END;
+CREATE TRIGGER method_au AFTER UPDATE ON method BEGIN
+    DELETE FROM spine_fts WHERE kind = 'method' AND ref_id = old.id AND paper_id = old.paper_id;
+    INSERT INTO spine_fts (text, kind, ref_id, paper_id)
+    VALUES (new.description, 'method', new.id, new.paper_id);
+END;
+
+-- prose.ref_id is the section name, unique only within a paper, so every clause carries paper_id.
+CREATE TRIGGER prose_ai AFTER INSERT ON prose BEGIN
+    INSERT INTO spine_fts (text, kind, ref_id, paper_id)
+    VALUES (new.markdown, 'prose', new.section, new.paper_id);
+END;
+CREATE TRIGGER prose_ad AFTER DELETE ON prose BEGIN
+    DELETE FROM spine_fts WHERE kind = 'prose' AND ref_id = old.section AND paper_id = old.paper_id;
+END;
+CREATE TRIGGER prose_au AFTER UPDATE ON prose BEGIN
+    DELETE FROM spine_fts WHERE kind = 'prose' AND ref_id = old.section AND paper_id = old.paper_id;
+    INSERT INTO spine_fts (text, kind, ref_id, paper_id)
+    VALUES (new.markdown, 'prose', new.section, new.paper_id);
+END;
 
 -- ---------------------------------------------------------------- operational
 

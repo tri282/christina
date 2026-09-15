@@ -1,0 +1,88 @@
+"""Runtime configuration, and the answer-affecting split `config_version` is hashed from.
+
+Every field is in exactly one of ANSWER_AFFECTING or OPERATIONAL, asserted by a test (D11). That
+catches the failure a versioned-config facade would exist to prevent — a knob added later and never
+classified — without building the facade. A plain pydantic BaseModel with from_env(); no
+pydantic-settings dependency (D17). See docs/04-data-model.md §III.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from typing import Any
+
+from pydantic import BaseModel, Field, SecretStr
+
+#: Knobs that can change an answer. Hashed into `config_version` and stamped on every run.
+ANSWER_AFFECTING = frozenset(
+    {
+        "tier_cheap_model",
+        "tier_deep_model",
+        "provider_base_url",
+        "temperature",
+        "max_output_tokens",
+        "section_char_floor",
+        "section_char_ceiling",
+        "retriever_limit",
+    }
+)
+
+#: Knobs that cannot. Excluded from `config_version` so an operational change never splits a metric.
+OPERATIONAL = frozenset(
+    {
+        "hub_path",
+        "busy_timeout_ms",
+        "api_key",
+        "user_agent",
+        "log_level",
+        "rate_card_path",
+    }
+)
+
+
+class Settings(BaseModel):
+    """Answer-affecting fields first, operational second; the split is the point of the class."""
+
+    model_config = {"frozen": True}
+
+    tier_cheap_model: str
+    tier_deep_model: str
+    provider_base_url: str
+    temperature: float
+    max_output_tokens: int
+    section_char_floor: int
+    section_char_ceiling: int
+    retriever_limit: int
+
+    hub_path: str
+    busy_timeout_ms: int
+    api_key: SecretStr = Field(repr=False)
+    user_agent: str
+    log_level: str
+    rate_card_path: str
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> Settings:
+        """Build from the environment. Every value is required; no convenient defaults."""
+        source = os.environ if env is None else env
+        missing = [name for name in cls.model_fields if _env_name(name) not in source]
+        if missing:
+            raise ValueError(f"missing environment variables: {', '.join(_env_name(m) for m in missing)}")
+        return cls.model_validate({name: source[_env_name(name)] for name in cls.model_fields})
+
+    def answer_affecting(self) -> dict[str, Any]:
+        return {name: getattr(self, name) for name in sorted(ANSWER_AFFECTING)}
+
+    def config_version(self) -> str:
+        """A stable hash over the answer-affecting fields only.
+
+        Sorted keys and a separator-fixed dump, so the id moves only when a value moves.
+        """
+        payload = json.dumps(self.answer_affecting(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _env_name(field: str) -> str:
+    return f"CHRISTINA_{field.upper()}"
