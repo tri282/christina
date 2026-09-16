@@ -172,8 +172,14 @@ class OpenAICompatProvider:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             retry_after = exc.headers.get("retry-after") if exc.headers else None
+            # The body carries the reason -- a 400 naming an unsupported field is unactionable
+            # without it, and a 429 body is what P1's rate-limit work reads.
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")[:600]
+            except OSError:
+                detail = "<body unavailable>"
             raise TransportError(
-                f"{self.name} returned HTTP {exc.code}",
+                f"{self.name} returned HTTP {exc.code}: {detail}",
                 status=exc.code,
                 retry_after=float(retry_after) if retry_after else None,
             ) from exc

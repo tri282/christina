@@ -25,13 +25,16 @@ from src.providers.contract import (
     Request,
     Response,
 )
+from src.providers.limits import LimitError, QuotaExhausted
 
 logger = logging.getLogger(__name__)
 
 #: Which tools each node may call. Declared per node and enforced here; the model never picks from a
 #: global pool. P0's ingest nodes make model calls and nothing else.
 CAPABILITIES: dict[str, frozenset[str]] = {
-    "extract": frozenset({"model.complete:cheap"}),
+    # extract holds deep, not cheap (D39): under prompt v2 the cheap model cannot produce valid
+    # strict-schema JSON, while the deep model found 5 of 5 target concepts (P0-F29).
+    "extract": frozenset({"model.complete:deep"}),
     "summarize": frozenset({"model.complete:cheap"}),
     "synthesize": frozenset({"model.complete:deep"}),
 }
@@ -97,20 +100,28 @@ class Executor:
         try:
             lease = await self.ledger.reserve(tokens=estimated_tokens, usd_notional=args.get("usd_estimate"))
         except BudgetExceeded as exc:
-            self._row(node, tool, args, _budget_denial(verdict, exc), tier=tier, model=provider.model)
+            self._row(
+                node, tool, args, _budget_denial(verdict, exc), tier=tier, model=provider.model,
+                prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
+            )
             raise Denied(_budget_denial(verdict, exc)) from exc
 
         started = time.monotonic()
         try:
             response = await provider.complete(req)
-        except ProviderError as exc:
+        except (ProviderError, LimitError) as exc:
+            # LimitError included deliberately: a reservation larger than the whole per-minute
+            # ceiling can never be scheduled, and it must leave a row like any other failed call.
             self.ledger.settle_at_reservation(lease)
             self._row(
                 node, tool, args, verdict, tier=tier, model=provider.model,
+                prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
                 latency_ms=int((time.monotonic() - started) * 1000), error=str(exc),
                 usage_estimated=True,
             )
-            raise CallFailed(str(exc)) from exc
+            failure = CallFailed(str(exc), status=getattr(exc, "status", None))
+            failure.unschedulable = isinstance(exc, LimitError | QuotaExhausted)
+            raise failure from exc
 
         self.ledger.settle(
             lease,
@@ -119,6 +130,7 @@ class Executor:
         )
         self._row(
             node, tool, args, verdict, tier=tier, model=provider.model,
+            prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
             prompt_tokens=response.usage.prompt_tokens,
             completion_tokens=response.usage.completion_tokens,
             usage_estimated=response.usage.estimated,
@@ -147,7 +159,26 @@ class Executor:
 
 class CallFailed(RuntimeError):
     """The provider failed. Raised in place of a provider-package exception so callers — the ingest
-    nodes especially — never import `src/providers/` to handle one (invariant 1)."""
+    nodes especially — never import `src/providers/` to handle one (invariant 1).
+
+    `fatal` marks a failure no retry and no other unit of work can survive: a bad key fails every
+    call identically, so holding each section in turn spends the rate limiter and the wall clock to
+    learn one fact.
+    """
+
+    #: HTTP statuses that are a property of the run, not of the unit of work.
+    FATAL_STATUSES = frozenset({401, 403})
+
+    #: Set when the failure cannot be retried at all: an unschedulable reservation or spent quota.
+    unschedulable: bool = False
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+    @property
+    def fatal(self) -> bool:
+        return self.unschedulable or self.status in self.FATAL_STATUSES
 
 
 class Denied(RuntimeError):

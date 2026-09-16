@@ -22,7 +22,9 @@ FAKE_CAPS = Capabilities(
     rate_limit_signal="none",
 )
 
-_SECTION = re.compile(r"Section text:\s*(.*)\Z", re.DOTALL)
+#: The prompt fences untrusted text between explicit markers; the fake reads the same fence
+#: rather than a prose heading, so a prompt reword does not silently empty its output.
+_SECTION = re.compile(r"<<<SECTION\s*(.*?)\s*^SECTION", re.DOTALL | re.MULTILINE)
 
 #: Split on sentence punctuation followed by whitespace, so a decimal ("28.4 BLEU") does not end a
 #: sentence. A character-class rule cannot express that and silently returns nothing on real text.

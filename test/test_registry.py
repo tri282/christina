@@ -10,7 +10,7 @@ from src.prompts.registry import get, load_all, prompt_set_version
 def test_both_p0_prompts_load():
     prompts = load_all()
     assert set(prompts) == {"extract", "summarize"}
-    assert all(p.tier == "cheap" for p in prompts.values())
+    assert {p.prompt_id: p.tier for p in prompts.values()} == {"extract": "deep", "summarize": "cheap"}
 
 
 def test_prompt_set_version_is_stable():
@@ -52,3 +52,24 @@ def test_prompt_set_version_is_identical_across_processes():
         for seed in ("0", "12345")
     ]
     assert out[0] == out[1] == prompt_set_version()
+
+
+def test_a_prompt_carries_its_id_and_version_for_stamping():
+    """§IV.4: every run_step records which prompt produced it, so two prompt versions never pool."""
+    extract = get("extract")
+    assert (extract.prompt_id, extract.prompt_version) == ("extract", "4")
+    assert extract.tier == "deep"  # D39
+
+
+def test_a_prompt_may_contain_json_examples():
+    """`str.format` would read {"text": ...} as a field; prompts must be able to show JSON."""
+    from src.prompts.registry import Prompt
+
+    prompt = Prompt(prompt_id="x", prompt_version="1", tier="cheap",
+                    template='Return {"text": "..."} for {section_text}')
+    assert prompt.render(section_text="the body") == 'Return {"text": "..."} for the body'
+
+
+def test_rendering_leaves_no_placeholder_behind():
+    rendered = get("extract").render(spans="[0] p. 1: x", section_text="body text")
+    assert "{spans}" not in rendered and "{section_text}" not in rendered

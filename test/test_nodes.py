@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.hub.db import open_hub
-from src.hub.models import ClaimInput, MentionInput, SpanInput
+from src.hub.models import ClaimInput, MentionInput, MethodInput, SpanInput
 from src.hub.read import verify_hub
 from src.hub.runs import start_run
 from src.ingest import nodes
@@ -205,3 +205,114 @@ def test_a_worker_records_what_it_proposed_and_anchors_it():
     assert s.proposed["claim"] >= 1
     assert all(0 <= c.span_index < len(s.spans) for c in s.claims)
     assert s.prose and not s.holes
+
+
+# --- anchoring (P0-F34) ---------------------------------------------------
+
+def collected(parsed: dict, doc: str = "Alpha beta gamma. The system reaches 28.4 BLEU on WMT.", *, split_at: int | None = None) -> RunState:
+    s = state()
+    s.doc_text = doc
+    half = len(doc) // 2 if split_at is None else split_at
+    s.spans = [
+        SpanInput("page", "p. 1", 0, half, doc[:half]),
+        SpanInput("page", "p. 2", half, len(doc), doc[half:]),
+    ]
+    s.sections = [Section(idx=0, name="1 Body", char_start=0, char_end=len(doc))]
+    nodes._collect(s, s.sections[0], parsed)
+    return s
+
+
+def test_a_claim_is_anchored_to_the_span_that_contains_its_quote():
+    s = collected({"claims": [{"text": "reaches 28.4 BLEU on WMT", "kind": "result", "span": 0}]})
+    assert len(s.claims) == 1
+    span = s.spans[s.claims[0].span_index]
+    assert "28.4 BLEU" in span.text
+
+
+def test_a_quote_crossing_a_span_boundary_is_rejected_not_mis_anchored():
+    """Anchoring to the span a quote merely starts in yields a citation missing half its sentence."""
+    s = collected({"claims": [{"text": "Alpha beta gamma. The system reaches 28.4 BLEU", "kind": "result", "span": 0}]})
+    assert s.claims == []
+    assert [r.reason for r in s.rejects] == ["quote resolves outside every span"]
+
+
+def test_a_quote_that_is_not_in_the_document_is_rejected():
+    """The whole point: an invented claim can no longer be anchored by naming a valid span index."""
+    s = collected({"claims": [{"text": "The system reaches 99.9 BLEU", "kind": "result", "span": 0}]})
+    assert s.claims == []
+    assert [r.kind for r in s.rejects] == ["unresolvable_span"]
+    assert s.proposed["claim"] == 1
+
+
+def test_a_quote_broken_across_a_line_break_still_anchors():
+    """PDF text wraps mid-sentence; an exact substring test would reject text quoted correctly."""
+    s = collected({"claims": [{"text": "The system reaches 28.4 BLEU", "kind": "result", "span": 0}]},
+                  doc="Alpha beta gamma.\nThe system reaches\n28.4 BLEU on WMT.", split_at=18)
+    assert len(s.claims) == 1
+    assert s.rejects == []
+
+
+def test_the_model_cannot_choose_its_own_anchor():
+    """The proposed `span` field is ignored; the anchor is derived from where the quote actually is."""
+    s = collected({"claims": [{"text": "reaches 28.4 BLEU on WMT", "kind": "result", "span": 0}]})
+    assert s.claims[0].span_index == 1  # the quote lives in the second span, not the one proposed
+
+
+# --- method dedupe --------------------------------------------------------
+
+def test_methods_dedupe_on_the_normalized_name():
+    s = anchored()
+    s.methods = [
+        MethodInput("PALIMPZEST", "a declarative system", 0),
+        MethodInput("Palimpzest system", "the same thing again", 0),
+        MethodInput("palimpzest-system", "and again", 0),
+        MethodInput("Plan Executor", "runs sentinel plans", 0),
+    ]
+    nodes.reduce(s)
+    # normalize() folds case and separators, so "Palimpzest system" and "palimpzest-system" are one.
+    # It does NOT fold "Palimpzest system" into "PALIMPZEST": merging two distinct canonicals is an
+    # action this system deliberately does not have (§VII.6), for methods as for entities.
+    assert [m.name for m in s.methods] == ["PALIMPZEST", "Palimpzest system", "Plan Executor"]
+    assert sum(r.kind == "duplicate_claim" for r in s.rejects) == 1
+
+
+def test_a_method_with_no_name_is_rejected():
+    s = anchored()
+    s.methods = [MethodInput("  ", "description only", 0)]
+    nodes.reduce(s)
+    assert s.methods == []
+    assert [r.kind for r in s.rejects] == ["schema_invalid"]
+
+
+def test_a_quote_missing_a_stray_closing_paren_still_anchors():
+    """The document reads `future work).`; a model quoting `future work.` is quoting correctly."""
+    s = collected({"claims": [{"text": "left this to future work.", "kind": "limitation", "span": 0}]},
+                  doc="We have left this to future work). Given these estimates, the optimizer runs.",
+                  split_at=40)
+    assert len(s.claims) == 1
+    assert s.rejects == []
+
+
+def test_edge_trimming_does_not_admit_a_paraphrase():
+    s = collected({"claims": [{"text": "left this to future research.", "kind": "limitation", "span": 0}]},
+                  doc="We have left this to future work). Given these estimates, the optimizer runs.",
+                  split_at=40)
+    assert s.claims == []
+    assert [r.kind for r in s.rejects] == ["unresolvable_span"]
+
+
+def test_a_quote_starting_mid_word_is_rejected():
+    """`zations can be added` is a verbatim substring of `optimizations can be added`, and is not a
+    citation anyone can quote (P0-F37)."""
+    s = collected({"claims": [{"text": "zations can be easily added", "kind": "assertion", "span": 0}]},
+                  doc="New optimizations can be easily added in the future. The system ships.",
+                  split_at=55)
+    assert s.claims == []
+    assert [r.kind for r in s.rejects] == ["unresolvable_span"]
+
+
+def test_a_quote_at_a_word_boundary_still_anchors():
+    s = collected({"claims": [{"text": "optimizations can be easily added", "kind": "assertion", "span": 0}]},
+                  doc="New optimizations can be easily added in the future. The system ships.",
+                  split_at=55)
+    assert len(s.claims) == 1

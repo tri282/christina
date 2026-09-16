@@ -1,0 +1,9 @@
+{
+  "wordlist_version": "7fa78ab036bc",
+  "entries": 415787,
+  "source": "/usr/share/dict/linux.words (Fedora package words-3.0-63.fc44)",
+  "license": "LicenseRef-Fedora-Public-Domain",
+  "vendored_on": "2026-09-15",
+  "filter": "lowercased, [a-z]{2,24} only, deduplicated, sorted",
+  "why": "D32 tiers 3-4. Vendored rather than read from /usr/share/dict so the same input gives the same output on another machine; versioned into extractor_version."
+}

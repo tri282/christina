@@ -22,7 +22,16 @@ class Prompt:
     template: str
 
     def render(self, **values: object) -> str:
-        return self.template.format(**values)
+        """Substitute only the declared placeholders.
+
+        Not `str.format`: a prompt that shows the model a JSON example contains `{"text": ...}`,
+        which `format` reads as a field and rejects. Explicit replacement keeps the prompt writable
+        in the language the model must answer in.
+        """
+        rendered = self.template
+        for name, value in values.items():
+            rendered = rendered.replace("{" + name + "}", str(value))
+        return rendered
 
 
 def _parse(path: Path) -> Prompt:

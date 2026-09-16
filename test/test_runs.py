@@ -30,8 +30,9 @@ def step(seq: int, **overrides) -> RunStep:
     return RunStep(**(base | overrides))
 
 
-def open_a_run(conn, **overrides) -> str:
-    start_run(conn, run_id="r1", kind="ingest", target="paper.pdf", rate_card="2026-09-15", **(VERSIONS | overrides))
+def open_a_run(conn, *, retriever: str | None = None, **overrides) -> str:
+    start_run(conn, run_id="r1", kind="ingest", target="paper.pdf", rate_card="2026-09-15",
+              retriever=retriever, **(VERSIONS | overrides))
     return "r1"
 
 
@@ -132,3 +133,15 @@ def test_a_partial_run_records_the_flag_and_the_rung(conn):
     finish_run(conn, "r1", status="partial", totals=totals_from_steps(steps, degradation_rung="marked_holes"), partial=True)
     row = get_run(conn, "r1")
     assert (row["status"], row["partial"], row["degradation_rung"]) == ("partial", 1, "marked_holes")
+
+
+def test_a_run_carries_every_answer_affecting_version_id(conn):
+    """§IV.4: prompt set, config, code rev, rate card and retriever, all on the row they produced.
+
+    Kept as separate ids rather than folded into one hash, mitya's shape: `config_version` moving
+    must not look like a prompt edit, and a metric that pooled the two could not say which changed.
+    """
+    open_a_run(conn, retriever="fts5")
+    row = get_run(conn, "r1")
+    for column in ("config_version", "prompt_set_version", "code_rev", "rate_card", "retriever"):
+        assert row[column], f"{column} is not stamped"

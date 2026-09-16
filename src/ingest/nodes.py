@@ -14,6 +14,7 @@ from pathlib import Path
 
 from src.hub.models import ClaimInput, MentionInput, MethodInput, ProseInput
 from src.hub.read import get_paper_by_sha256
+from src.ingest.anchor import locate, normalize_with_map, span_containing
 from src.ingest.names import normalize
 from src.ingest.parse import parse_html, parse_pdf
 from src.ingest.split import split as split_sections
@@ -24,26 +25,56 @@ from src.telemetry import scope
 
 logger = logging.getLogger(__name__)
 
+#: Groq's strict json_schema mode requires `additionalProperties: false` on **every** object and
+#: every property listed in `required` (P0-F23) — a bare {"type": "object"} is rejected with HTTP 400.
 EXTRACT_SCHEMA = {
     "type": "object",
+    "additionalProperties": False,
     "properties": {
         "claims": {
             "type": "array",
             "items": {
                 "type": "object",
+                "additionalProperties": False,
                 "properties": {
                     "text": {"type": "string"},
-                    "kind": {"enum": ["result", "assertion", "limitation"]},
+                    "kind": {"type": "string", "enum": ["result", "assertion", "limitation"]},
                     "span": {"type": "integer"},
                 },
                 "required": ["text", "kind", "span"],
             },
         },
-        "methods": {"type": "array", "items": {"type": "object"}},
-        "mentions": {"type": "array", "items": {"type": "object"}},
+        "methods": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "name": {"type": "string"},
+                    "description": {"type": "string"},
+                    "span": {"type": "integer"},
+                },
+                "required": ["name", "description", "span"],
+            },
+        },
+        "mentions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "canonical_name": {"type": "string"},
+                    "kind": {"type": "string", "enum": ["model", "dataset", "metric", "technique"]},
+                    "surface": {"type": "string"},
+                    "span": {"type": "integer"},
+                },
+                "required": ["canonical_name", "kind", "surface", "span"],
+            },
+        },
     },
-    "required": ["claims"],
+    "required": ["claims", "methods", "mentions"],
 }
+
 
 #: Mechanical injection rules (§VII.3). One row per (span, rule) hit.
 SCAN_RULES = {
@@ -122,18 +153,23 @@ async def extract_and_summarize(state: RunState, executor: Executor, *, temperat
             try:
                 response = await executor.call(
                     "extract",
-                    "model.complete:cheap",
+                    "model.complete:deep",  # D39
                     {
                         "messages": [("user", extract_prompt.render(spans=span_menu, section_text=section_text))],
                         "max_output_tokens": max_output_tokens,
                         "temperature": temperature,
                         "output_schema": EXTRACT_SCHEMA,
+                        "prompt_id": extract_prompt.prompt_id,
+                        "prompt_version": extract_prompt.prompt_version,
                     },
                 )
                 _collect(state, section, response.parsed)
             except (Denied, CallFailed) as exc:
                 # A denial or a provider failure holds this section. Anything else is a bug in the
                 # graph and must crash the run rather than become a quiet hole.
+                if isinstance(exc, CallFailed) and exc.fatal:
+                    logger.error("aborting run: %s", exc)
+                    raise
                 logger.warning("section %d held on extract: %s", section.idx, exc)
                 state.holes.append(section.idx)
                 continue
@@ -147,10 +183,15 @@ async def extract_and_summarize(state: RunState, executor: Executor, *, temperat
                         "messages": [("user", summarize_prompt.render(section_text=section_text))],
                         "max_output_tokens": max_output_tokens,
                         "temperature": temperature,
+                        "prompt_id": summarize_prompt.prompt_id,
+                        "prompt_version": summarize_prompt.prompt_version,
                     },
                 )
                 state.prose.append(ProseInput(section=section.name, markdown=summary.text))
             except (Denied, CallFailed) as exc:
+                if isinstance(exc, CallFailed) and exc.fatal:
+                    logger.error("aborting run: %s", exc)
+                    raise
                 logger.warning("section %d held on summarize: %s", section.idx, exc)
                 state.holes.append(section.idx)
 
@@ -168,31 +209,68 @@ def _span_menu(state: RunState, section) -> str:
 
 
 def _collect(state: RunState, section, parsed: dict | None) -> None:
-    """Turn one worker's proposal into state rows, counting what was proposed (§V.1 node 10)."""
+    """Turn one worker's proposal into state rows, counting what was proposed (§V.1 node 10).
+
+    Every row's anchor is **derived from its own quote** (P0-F34): the text is located in `doc_text`
+    and the containing span is looked up. A quote that is not in the document is rejected here, which
+    is what lets the reject rate measure anything — an assigned span index always resolved.
+    """
     if not parsed:
         state.count_proposed("claim", 0)
         state.reject("extract", "empty_extraction", {"section": section.idx}, "model returned nothing")
         return
 
-    span_index = _first_span_in(state, section)
+    normalized, offsets = _doc_index(state)
+    fallback = _first_span_in(state, section)
+
+    def anchor_for(node: str, quote: str, payload: dict[str, object]) -> int | None:
+        found = locate(quote, state.doc_text, offsets, normalized)
+        if found is None:
+            state.reject(node, "unresolvable_span", payload, "quote is not in doc_text")
+            return None
+        index = span_containing(state.spans, *found)
+        if index is None:
+            state.reject(node, "unresolvable_span", payload, "quote resolves outside every span")
+            return None
+        return index
+
     for claim in parsed.get("claims", []):
         state.count_proposed("claim")
-        state.claims.append(ClaimInput(text=claim.get("text", ""), kind=claim.get("kind", "assertion"), span_index=span_index))
+        text = claim.get("text", "")
+        index = anchor_for("validate", text, {"claim": text[:200]})
+        if index is not None:
+            state.claims.append(ClaimInput(text=text, kind=claim.get("kind", "assertion"), span_index=index))
+
     for method in parsed.get("methods", []):
         state.count_proposed("method")
-        state.methods.append(
-            MethodInput(name=method.get("name", ""), description=method.get("description", ""), span_index=span_index)
-        )
+        description = method.get("description", "")
+        # A method is anchored by its description, which is the part quoted from the paper; its name
+        # is often the model's own label and need not appear verbatim.
+        index = anchor_for("validate", description, {"method": method.get("name", "")[:120]})
+        if index is not None:
+            state.methods.append(
+                MethodInput(name=method.get("name", ""), description=description, span_index=index)
+            )
+
     for mention in parsed.get("mentions", []):
         state.count_proposed("mention")
+        surface = mention.get("surface", "")
+        index = anchor_for("validate", surface, {"mention": mention.get("canonical_name", "")[:120]})
         state.mentions.append(
             MentionInput(
                 canonical_name=mention.get("canonical_name", ""),
                 entity_kind=mention.get("kind", "technique"),
-                surface=mention.get("surface", ""),
-                span_index=span_index,
+                surface=surface,
+                # A surface form is a word, not a sentence; when it cannot be located the mention
+                # still belongs to the section it was read from.
+                span_index=fallback if index is None else index,
             )
         )
+
+
+def _doc_index(state: RunState) -> tuple[str, list[int]]:
+    normalized, offsets = normalize_with_map(state.doc_text)
+    return normalized, offsets
 
 
 def _first_span_in(state: RunState, section) -> int:
@@ -204,17 +282,37 @@ def _first_span_in(state: RunState, section) -> int:
 
 # 7 -----------------------------------------------------------------------
 def reduce(state: RunState) -> RunState:
-    """Pure. Within-paper dedupe by normalized text, ties to the lowest span index (D9)."""
-    seen: dict[str, int] = {}
-    kept: list[ClaimInput] = []
+    """Pure. Within-paper dedupe on normalized keys, ties to the first occurrence (D9).
+
+    Claims dedupe on their text, methods on their **name** — one paper describing `PALIMPZEST`,
+    `Palimpzest system` and `PALIMPZEST prototype` in three sections is one method under three
+    labels, and exact matching keeps all three. Normalization is the same fold entity linking uses,
+    so the two paths cannot disagree about what "the same name" means.
+    """
+    seen_claims: set[str] = set()
+    kept_claims: list[ClaimInput] = []
     for claim in state.claims:
         key = normalize(claim.text)
-        if key in seen:
-            state.reject("reduce", "duplicate_claim", {"text": claim.text}, "same normalized text already kept")
+        if key in seen_claims:
+            state.reject("reduce", "duplicate_claim", {"text": claim.text[:200]}, "same normalized text already kept")
             continue
-        seen[key] = claim.span_index
-        kept.append(claim)
-    state.claims = kept
+        seen_claims.add(key)
+        kept_claims.append(claim)
+    state.claims = kept_claims
+
+    seen_methods: set[str] = set()
+    kept_methods: list[MethodInput] = []
+    for method in state.methods:
+        key = normalize(method.name)
+        if not key:
+            state.reject("reduce", "schema_invalid", {"method": method.description[:120]}, "method has no name")
+            continue
+        if key in seen_methods:
+            state.reject("reduce", "duplicate_claim", {"method": method.name}, "same normalized method name already kept")
+            continue
+        seen_methods.add(key)
+        kept_methods.append(method)
+    state.methods = kept_methods
     return state
 
 
@@ -270,6 +368,9 @@ def validate(state: RunState) -> RunState:
         span = state.spans[claim.span_index]
         if state.doc_text[span.char_start : span.char_end] != span.text:
             state.reject("validate", "unresolvable_span", {"span_index": claim.span_index}, "span does not slice doc_text")
+            continue
+        if normalize_with_map(claim.text)[0].strip() not in normalize_with_map(span.text)[0]:
+            state.reject("validate", "unresolvable_span", {"claim": claim.text[:200]}, "claim is not inside its span")
             continue
         kept_claims.append(claim)
     state.claims = kept_claims

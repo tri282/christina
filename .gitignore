@@ -8,7 +8,7 @@ __pycache__/
 hub.db
 hub.db-wal
 hub.db-shm
-data/
+/data/
 out/
 /plans/
 /status/

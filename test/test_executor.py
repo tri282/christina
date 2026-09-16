@@ -66,7 +66,7 @@ def executor(provider: FakeProvider | None = None, **budget_overrides) -> tuple[
 CALL_ARGS = {"messages": [("user", "hello")], "max_output_tokens": 64, "temperature": 0.0}
 
 
-def call(ex: Executor, node="extract", tool="model.complete:cheap", **args):
+def call(ex: Executor, node="extract", tool="model.complete:deep", **args):
     with scope(run_id="run-1", node=node):
         return asyncio.run(ex.call(node, tool, CALL_ARGS | args))
 
@@ -77,7 +77,7 @@ def test_a_model_call_leaves_exactly_one_row():
     assert provider.calls == 1
     assert len(ex.steps) == 1
     row = ex.steps[0]
-    assert (row.decision, row.tool, row.node) == ("allow", "model.complete:cheap", "extract")
+    assert (row.decision, row.tool, row.node) == ("allow", "model.complete:deep", "extract")
     assert (row.prompt_tokens, row.completion_tokens) == (10, 5)
     assert row.run_id == "run-1"
 
@@ -85,7 +85,7 @@ def test_a_model_call_leaves_exactly_one_row():
 def test_a_denied_call_never_reaches_the_provider_but_still_leaves_a_row():
     ex, provider = executor()
     with pytest.raises(Denied):
-        call(ex, tool="model.complete:deep")
+        call(ex, tool="model.complete:cheap")  # extract holds deep only (D39)
     assert provider.calls == 0
     assert ex.steps[0].decision == "deny:capability"
 
@@ -131,14 +131,46 @@ def test_the_proxy_carries_node_identity_and_does_not_filter():
     ex, _ = executor()
     proxy = ex.proxy("extract")
     with scope(run_id="run-1"):
-        asyncio.run(proxy.call("model.complete:cheap", **CALL_ARGS))
+        asyncio.run(proxy.call("model.complete:deep", **CALL_ARGS))
     assert ex.steps[0].node == "extract"
 
     denied = ex.proxy("summarize")
     with pytest.raises(Denied), scope(run_id="run-1"):
-        asyncio.run(denied.call("model.complete:deep", **CALL_ARGS))
+        asyncio.run(denied.call("model.complete:deep", **CALL_ARGS))  # summarize holds cheap only
 
 
 def test_capabilities_are_declared_per_node():
-    assert CAPABILITIES["extract"] == frozenset({"model.complete:cheap"})
-    assert "model.complete:deep" not in CAPABILITIES["extract"]
+    assert CAPABILITIES["extract"] == frozenset({"model.complete:deep"})
+    assert "model.complete:cheap" not in CAPABILITIES["extract"]
+
+
+def test_an_auth_failure_is_fatal_not_a_per_unit_failure():
+    """A bad key fails every call identically; holding each section in turn learns one fact slowly."""
+    ex, _ = executor(FakeProvider(fail=ProviderError("Invalid API Key", status=401)))
+    with pytest.raises(CallFailed) as exc:
+        call(ex)
+    assert exc.value.fatal is True
+
+
+def test_an_ordinary_provider_failure_is_not_fatal():
+    ex, _ = executor(FakeProvider(fail=ProviderError("upstream hiccup", status=503)))
+    with pytest.raises(CallFailed) as exc:
+        call(ex)
+    assert exc.value.fatal is False
+
+
+def test_an_unschedulable_reservation_leaves_a_row_and_is_fatal():
+    """A request bigger than the whole per-minute ceiling can never be scheduled.
+
+    It must still leave a run_step: a failure visible only in stdout is a failure the hub cannot
+    account for.
+    """
+    from src.providers.limits import LimitError
+
+    ex, _ = executor(FakeProvider(fail=LimitError("single request needs ~8950 tokens")))
+    with pytest.raises(CallFailed) as exc:
+        call(ex)
+    assert exc.value.fatal is True
+    assert exc.value.unschedulable is True
+    assert len(ex.steps) == 1
+    assert "8950" in (ex.steps[0].error or "")

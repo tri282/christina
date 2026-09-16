@@ -109,3 +109,75 @@ def test_html_keeps_the_latex_and_drops_the_rendered_math():
     doc = parse_html(HTML)
     assert "\\" in doc.doc_text
     assert "⁡" not in doc.doc_text
+
+
+# --- the vendored wordlist -------------------------------------------------
+
+def test_the_wordlist_is_vendored_and_versioned():
+    """D32: same input, same output on another machine — never /usr/share/dict."""
+    from src.ingest.parse import WORDLIST_META, load_wordlist
+
+    words = load_wordlist()
+    assert len(words) == WORDLIST_META["entries"]
+    assert "understanding" in words and "well" in words
+    assert WORDLIST_META["license"] and WORDLIST_META["source"]
+
+
+def test_the_extractor_version_carries_the_wordlist():
+    """The wordlist changes doc_text, so it is answer-affecting and travels with the extractor id."""
+    from src.ingest.parse import WORDLIST_META
+
+    doc = parse_pdf(PDF)
+    assert doc.extractor_version.startswith("pypdfium2 ")
+    assert WORDLIST_META["wordlist_version"] in doc.extractor_version
+
+
+def test_parse_uses_the_vendored_list_without_being_asked():
+    """A caller that forgets the wordlist must not silently get D32 at tiers 1, 2 and 5 only."""
+    from src.ingest.parse import load_wordlist
+
+    assert dehyphenate("under￾standing", load_wordlist())[0] == "understanding"
+    assert dehyphenate("under￾standing")[0] == "understanding"
+
+
+# --- D40: running headers and footers -------------------------------------
+
+def test_running_headers_are_stripped():
+    """A venue line on every page gets spliced into any sentence crossing a page break (P0-F36)."""
+    from src.ingest.parse import strip_running_lines
+
+    pages = [f"CIDR'25, Amsterdam\nbody of page {n}\n{n}" for n in range(1, 7)]
+    cleaned, removed = strip_running_lines(pages)
+    assert all("CIDR" not in page for page in cleaned)
+    assert all(f"body of page {n}" in cleaned[n - 1] for n in range(1, 7))
+    assert len(removed) == 12  # header and numbered footer on each of six pages
+
+
+def test_a_line_appearing_once_is_not_a_running_line():
+    """attention.pdf's arXiv stamp is on page 1 only; stripping it would lose real text."""
+    from src.ingest.parse import strip_running_lines
+
+    pages = ["arXiv:1706.03762v7\nfirst page body", "second page body", "third page body", "fourth"]
+    cleaned, removed = strip_running_lines(pages)
+    assert "arXiv:1706.03762v7" in cleaned[0]
+    assert removed == []
+
+
+def test_a_short_document_is_left_alone():
+    from src.ingest.parse import strip_running_lines
+
+    pages = ["header\nbody one", "header\nbody two"]
+    cleaned, _ = strip_running_lines(pages)
+    assert cleaned == pages
+
+
+def test_the_parse_rules_version_travels_in_the_extractor_version():
+    from src.ingest.parse import PARSE_RULES_VERSION
+
+    assert f"+pr{PARSE_RULES_VERSION}" in parse_pdf(PDF).extractor_version
+
+
+def test_the_corpus_has_no_venue_line_spliced_into_a_sentence():
+    doc = parse_pdf(Path("data/probe/palimpzest.pdf"))
+    normalized = " ".join(doc.doc_text.split()).lower()
+    assert "this method’s applicability is limited in scenarios without clear schemas" in normalized

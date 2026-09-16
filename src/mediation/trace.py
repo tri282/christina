@@ -21,8 +21,8 @@ def totals_from_steps(steps: Sequence[RunStep], *, degradation_rung: str | None 
     spent = [s for s in steps if s.prompt_tokens is not None or s.completion_tokens is not None]
 
     notional_unpriced = any(s.usd_notional is None for s in spent)
-    usd_notional = None if notional_unpriced else sum(s.usd_notional or 0.0 for s in spent)
-    usd_actual = None if any(s.usd_actual is None for s in spent) else sum(s.usd_actual or 0.0 for s in spent)
+    usd_notional = None if notional_unpriced else float(sum(s.usd_notional or 0.0 for s in spent))
+    usd_actual = None if any(s.usd_actual is None for s in spent) else float(sum(s.usd_actual or 0.0 for s in spent))
 
     return RunTotals(
         steps=len(steps),

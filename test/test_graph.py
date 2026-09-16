@@ -75,7 +75,7 @@ def test_every_model_call_left_a_step_row(conn):
     state, executor = ingest(conn)
     rows = get_steps(conn, RUN_ID)
     assert len(rows) == len(executor.steps) == 2 * len(state.sections)
-    assert {r["tool"] for r in rows} == {"model.complete:cheap"}
+    assert {r["tool"] for r in rows} == {"model.complete:deep", "model.complete:cheap"}
     assert all(r["checks_applied"] == "capability,budget" for r in rows)
 
 
@@ -120,3 +120,11 @@ def test_a_denied_call_never_reached_the_provider(conn):
     denied = [s for s in executor.steps if s.decision.startswith("deny")]
     assert denied
     assert all(s.prompt_tokens is None for s in denied)
+
+
+def test_every_model_step_records_which_prompt_produced_it(conn):
+    """§IV.4: a metric taken under two prompt versions is two experiments wearing one name."""
+    ingest(conn)
+    rows = get_steps(conn, RUN_ID)
+    assert {(r["prompt_id"], r["prompt_version"]) for r in rows} == {("extract", "4"), ("summarize", "1")}
+    assert all(r["prompt_id"] is not None for r in rows)
