@@ -121,9 +121,12 @@ class RateLimiter:
                 self._sleep(delay)
 
     def true_up(self, actual_tokens: int) -> None:
-        """Replace the last estimate with the real count once usage comes back."""
+        """Raise the last reservation to the real count; never lower it (D43).
+
+        Groq bills the window on `prompt + max_tokens`, so lowering drifts optimistic against it.
+        """
         if self._window:
-            self._window[-1][1] = float(actual_tokens)
+            self._window[-1][1] = max(self._window[-1][1], float(actual_tokens))
 
     def remaining_today(self) -> int:
         return max(0, self.rpd - self.requests_today)

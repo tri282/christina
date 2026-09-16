@@ -88,3 +88,22 @@ def test_true_up_replaces_the_estimate():
 def test_quota_scope_is_per_provider_and_model():
     assert quota_scope("groq", "openai/gpt-oss-20b") != quota_scope("groq", "openai/gpt-oss-120b")
     assert quota_scope("groq", "x") != quota_scope("x", "groq")
+
+
+def test_true_up_never_lowers_a_reservation():
+    """Groq bills the TPM window by `prompt + max_tokens`, not by tokens used (P0-F39).
+
+    Lowering the reservation to actual usage makes the local window drift optimistic against the
+    provider's, and the drift accumulates until every call 429s.
+    """
+    rl, _ = limiter(tpm=10_000)
+    asyncio.run(rl.acquire(5_000))
+    rl.true_up(1_200)
+    assert rl._tokens_in_window() == 5_000
+
+
+def test_true_up_still_raises_when_the_call_used_more():
+    rl, _ = limiter(tpm=10_000)
+    asyncio.run(rl.acquire(5_000))
+    rl.true_up(6_400)
+    assert rl._tokens_in_window() == 6_400

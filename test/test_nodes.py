@@ -293,6 +293,22 @@ def test_a_quote_missing_a_stray_closing_paren_still_anchors():
     assert s.rejects == []
 
 
+def test_validate_applies_the_same_edge_trim_as_anchoring():
+    """The document reads `nearly 10%, po...`; a model ending the quote with `.` located fine and
+    must not be rejected a step later as outside its own span."""
+    s = collected({"claims": [{"text": "reduced perplexity by nearly 10%.", "kind": "result", "span": 0}]},
+                  doc="Each layer reduced perplexity by nearly 10%, possibly more. The system ships.",
+                  split_at=59)
+    nodes.validate(s)
+    assert len(s.claims) == 1
+    assert s.rejects == []
+
+
+def test_a_rejected_method_keeps_its_description_for_review():
+    s = collected({"methods": [{"name": "Mind-Map agent", "description": "a graph nobody wrote"}]})
+    assert s.rejects[0].payload == {"method": "Mind-Map agent", "description": "a graph nobody wrote"}
+
+
 def test_edge_trimming_does_not_admit_a_paraphrase():
     s = collected({"claims": [{"text": "left this to future research.", "kind": "limitation", "span": 0}]},
                   doc="We have left this to future work). Given these estimates, the optimizer runs.",

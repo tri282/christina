@@ -246,7 +246,9 @@ def _collect(state: RunState, section, parsed: dict | None) -> None:
         description = method.get("description", "")
         # A method is anchored by its description, which is the part quoted from the paper; its name
         # is often the model's own label and need not appear verbatim.
-        index = anchor_for("validate", description, {"method": method.get("name", "")[:120]})
+        index = anchor_for(
+            "validate", description, {"method": method.get("name", "")[:120], "description": description[:200]}
+        )
         if index is not None:
             state.methods.append(
                 MethodInput(name=method.get("name", ""), description=description, span_index=index)
@@ -369,7 +371,8 @@ def validate(state: RunState) -> RunState:
         if state.doc_text[span.char_start : span.char_end] != span.text:
             state.reject("validate", "unresolvable_span", {"span_index": claim.span_index}, "span does not slice doc_text")
             continue
-        if normalize_with_map(claim.text)[0].strip() not in normalize_with_map(span.text)[0]:
+        span_normalized, span_offsets = normalize_with_map(span.text)
+        if locate(claim.text, span.text, span_offsets, span_normalized) is None:
             state.reject("validate", "unresolvable_span", {"claim": claim.text[:200]}, "claim is not inside its span")
             continue
         kept_claims.append(claim)

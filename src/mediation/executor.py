@@ -62,6 +62,8 @@ class Executor:
     capabilities: dict[str, frozenset[str]] = field(default_factory=lambda: dict(CAPABILITIES))
     steps: list[RunStep] = field(default_factory=list)
     operator_target: str | None = None
+    #: Called with each row as it is built, so a killed run still leaves its trace.
+    on_step: Callable[[RunStep], None] | None = None
 
     def proxy(self, node: str) -> ToolProxy:
         return ToolProxy(node=node, executor=self)
@@ -142,19 +144,20 @@ class Executor:
         return response
 
     def _row(self, node: str, tool: str, args: dict[str, Any], verdict: Decision, **extra: Any) -> None:
-        self.steps.append(
-            RunStep(
-                run_id=self.run_id,
-                seq=len(self.steps) + 1,
-                node=node,
-                tool=tool,
-                args_hash=_args_hash(args),
-                decision=verdict.decision,
-                decide_version=verdict.decide_version,
-                checks_applied=verdict.checks_applied,
-                **extra,
-            )
+        row = RunStep(
+            run_id=self.run_id,
+            seq=len(self.steps) + 1,
+            node=node,
+            tool=tool,
+            args_hash=_args_hash(args),
+            decision=verdict.decision,
+            decide_version=verdict.decide_version,
+            checks_applied=verdict.checks_applied,
+            **extra,
         )
+        self.steps.append(row)
+        if self.on_step is not None:
+            self.on_step(row)
 
 
 class CallFailed(RuntimeError):

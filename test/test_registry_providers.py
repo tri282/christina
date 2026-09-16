@@ -29,7 +29,7 @@ CHEAP = Binding(
 
 
 def provider(binding: Binding = CHEAP):
-    return build_provider(binding, api_key="k", rate_card=CARD, user_agent="christina/0.1", timeout_s=30.0)
+    return build_provider(binding, api_key="k", rate_card=CARD, user_agent="christina/0.1", timeout_s=30.0, max_attempts=3)
 
 
 @pytest.mark.parametrize("missing", ["rpm", "tpm", "rpd"])

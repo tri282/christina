@@ -128,3 +128,25 @@ def test_every_model_step_records_which_prompt_produced_it(conn):
     rows = get_steps(conn, RUN_ID)
     assert {(r["prompt_id"], r["prompt_version"]) for r in rows} == {("extract", "4"), ("summarize", "1")}
     assert all(r["prompt_id"] is not None for r in rows)
+
+
+def test_each_step_is_persisted_as_it_happens(conn):
+    """A killed run must leave the trace it paid for: writing the list at the end loses everything."""
+    seen: list[int] = []
+    provider = FakeProvider()
+    executor = Executor(
+        run_id="run-live",
+        providers={"cheap": provider, "deep": provider},
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=200, max_wall_s=120.0, max_tokens=200_000, max_usd=None)),
+    )
+    start_run(conn, run_id="run-live", kind="ingest", target=str(PDF), config_version="c1",
+              prompt_set_version="p1", code_rev="abc")
+    executor.on_step = lambda row: (append_steps(conn, [row]), seen.append(row.seq))[0] and None
+
+    state = RunState(run_id="run-live", target=str(PDF), source="local", source_format="pdf")
+    asyncio.run(run_ingest(state, conn, executor, path=PDF, char_floor=500, char_ceiling=12_000,
+                           temperature=0.0, max_output_tokens=512, replace=False))
+
+    rows = get_steps(conn, "run-live")
+    assert len(rows) == len(executor.steps) > 0
+    assert seen == [r["seq"] for r in rows]

@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from src.hub.db import open_hub
+from src.hub.models import RunStep
 from src.hub.runs import append_steps, finish_run, start_run
 from src.ingest.graph import run_ingest
 from src.ingest.state import RunState
@@ -70,6 +71,10 @@ def ingest(args: argparse.Namespace) -> int:
             code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5",
             eval_arm="dry-run" if args.dry_run else None,
         )
+        def persist_step(row: RunStep) -> None:
+            append_steps(conn, [row])
+
+        executor.on_step = persist_step
         try:
             state = asyncio.run(
                 run_ingest(
@@ -85,7 +90,6 @@ def ingest(args: argparse.Namespace) -> int:
             state.error = str(exc)
             status = "failed"
         finally:
-            append_steps(conn, executor.steps)
             finish_run(
                 conn, run_id, status=status, totals=totals_from_steps(executor.steps),
                 partial=bool(state.holes),

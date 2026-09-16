@@ -30,6 +30,9 @@ from src.providers.pricing import RateCard
 
 logger = logging.getLogger(__name__)
 
+#: Wait for a 429 that arrives without a `retry-after` header.
+_DEFAULT_429_WAIT = 10.0
+
 #: Rough chars-per-token for the pre-call reservation. The limiter is trued up with the real count
 #: once usage comes back, so this only has to be close enough to schedule.
 _CHARS_PER_TOKEN = 4
@@ -51,6 +54,7 @@ class OpenAICompatProvider:
         user_agent: str,
         timeout_s: float,
         metered: bool,
+        max_attempts: int,
     ) -> None:
         self.name = name
         self.model = model
@@ -62,6 +66,9 @@ class OpenAICompatProvider:
         self._user_agent = user_agent
         self._timeout_s = timeout_s
         self._metered = metered
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+        self._max_attempts = max_attempts
 
     async def complete(self, req: Request) -> Response:
         messages, degraded = self._shape_messages(req.messages)
@@ -87,7 +94,7 @@ class OpenAICompatProvider:
         estimated_tokens = self._estimate_tokens(messages) + req.max_output_tokens
         await self._limiter.acquire(estimated_tokens)
 
-        body = await asyncio.to_thread(self._post, "/chat/completions", payload)
+        body = await self._post_with_retry(payload)
         usage = self._usage(body)
         self._limiter.true_up(usage.total_tokens)
 
@@ -108,6 +115,24 @@ class OpenAICompatProvider:
             tool_calls=choice["message"].get("tool_calls") or [],
             degraded_capabilities=degraded,
         )
+
+    async def _post_with_retry(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Retry only a 429, for the interval the provider names, up to `max_attempts` total (D43)."""
+        for attempt in range(1, self._max_attempts + 1):
+            try:
+                return await asyncio.to_thread(self._post, "/chat/completions", payload)
+            except TransportError as exc:
+                last = attempt == self._max_attempts
+                if exc.status != 429 or last:
+                    raise
+                delay = exc.retry_after if exc.retry_after is not None else _DEFAULT_429_WAIT
+                logger.warning(
+                    "%s/%s rate-limited, waiting %.1fs (attempt %d of %d)",
+                    self.name, self.model, delay, attempt, self._max_attempts,
+                )
+                # Sleep only: re-acquiring would reserve the same call twice in the window.
+                await asyncio.sleep(delay)
+        raise TransportError(f"{self.name} exhausted {self._max_attempts} attempts")
 
     def _shape_messages(self, messages: list[Message]) -> tuple[list[dict[str, str]], list[str]]:
         """Fold the system turn into the first user turn when the endpoint has no system role.

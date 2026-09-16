@@ -22,6 +22,9 @@ from src.providers.registry import GROQ_CAPS, Binding, build_provider
 #: ceilings (P-1-F20), stated here rather than defaulted anywhere.
 GROQ_RPM, GROQ_TPM, GROQ_RPD = 30, 8000, 1000
 
+#: Attempts per call, including the first.
+MAX_ATTEMPTS = 3
+
 
 @dataclass(frozen=True)
 class Wiring:
@@ -71,6 +74,7 @@ def build(
             rate_card=card,
             user_agent=user_agent,
             timeout_s=timeout_s,
+            max_attempts=MAX_ATTEMPTS,
         )
         for tier, model in (("cheap", tier_cheap_model), ("deep", tier_deep_model))
     }

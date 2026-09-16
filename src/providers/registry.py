@@ -56,6 +56,7 @@ def build_provider(
     rate_card: RateCard,
     user_agent: str,
     timeout_s: float,
+    max_attempts: int,
 ) -> ModelProvider:
     return OpenAICompatProvider(
         name=binding.provider,
@@ -68,6 +69,7 @@ def build_provider(
         user_agent=user_agent,
         timeout_s=timeout_s,
         metered=binding.metered,
+        max_attempts=max_attempts,
     )
 
 
