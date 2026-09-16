@@ -25,13 +25,16 @@ from src.providers.contract import (
     TransportError,
     Usage,
 )
-from src.providers.limits import RateLimiter
+from src.providers.limits import QuotaExhausted, RateLimiter
 from src.providers.pricing import RateCard
 
 logger = logging.getLogger(__name__)
 
 #: Wait for a 429 that arrives without a `retry-after` header.
 _DEFAULT_429_WAIT = 10.0
+
+#: A longer wait is a daily cap (Groq TPD, P0-F42), not a per-minute window: fail instead of sleeping.
+_MAX_429_WAIT = 60.0
 
 #: Rough chars-per-token for the pre-call reservation. The limiter is trued up with the real count
 #: once usage comes back, so this only has to be close enough to schedule.
@@ -126,6 +129,8 @@ class OpenAICompatProvider:
                 if exc.status != 429 or last:
                     raise
                 delay = exc.retry_after if exc.retry_after is not None else _DEFAULT_429_WAIT
+                if delay > _MAX_429_WAIT:
+                    raise QuotaExhausted(str(exc), status=429) from exc
                 logger.warning(
                     "%s/%s rate-limited, waiting %.1fs (attempt %d of %d)",
                     self.name, self.model, delay, attempt, self._max_attempts,

@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from src.providers.contract import Capabilities, Message, Request, TransportError
-from src.providers.limits import RateLimiter
+from src.providers.limits import QuotaExhausted, RateLimiter
 from src.providers.openai_compat import OpenAICompatProvider
 from src.providers.pricing import RateCard
 
@@ -75,6 +75,21 @@ def test_retries_are_bounded_and_the_last_failure_propagates(monkeypatch):
     with pytest.raises(TransportError):
         asyncio.run(p.complete(request()))
     assert len(calls) == 3
+
+
+def test_a_429_naming_a_daily_wait_fails_instead_of_sleeping(monkeypatch):
+    """Groq TPD answers `try again in 20m56s`; sleeping that out outlives the run's wall budget."""
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    p, calls = provider([TransportError("429 TPD", status=429, retry_after=1256.7), ok_body()])
+    with pytest.raises(QuotaExhausted):
+        asyncio.run(p.complete(request()))
+    assert len(calls) == 1
+    assert slept == []
 
 
 def test_a_400_is_not_retried():

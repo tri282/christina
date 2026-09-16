@@ -75,6 +75,7 @@ def ingest(args: argparse.Namespace) -> int:
             append_steps(conn, [row])
 
         executor.on_step = persist_step
+        status = "failed"
         try:
             state = asyncio.run(
                 run_ingest(
