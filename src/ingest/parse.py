@@ -48,7 +48,7 @@ REFERENCES_HEADING = re.compile(r"^\s*(?:\d+\.?\s+)?(references|bibliography)\s*
 #: Bumped when any rule in this module changes what `doc_text` contains: 1 = dehyphenation (D32) +
 #: references truncation (D34); 2 = running headers and footers stripped (D40). It travels in
 #: `extractor_version` because a changed rule changes every span offset in the document.
-PARSE_RULES_VERSION = "2"
+PARSE_RULES_VERSION = "3"
 
 #: A line is a running header/footer if it repeats at the top or bottom of at least this share of
 #: pages. Measured on the corpus: a real sentence never recurs on half the pages, a venue line does.
@@ -58,8 +58,9 @@ _RUNNING_LINE_SHARE = 0.5
 #: footer on the last line; two gives room for a page number on its own line.
 _EDGE_LINES = 2
 
-#: D26: a numbered heading opens a section on the PDF path.
-NUMBERED_HEADING = re.compile(r"^\s*(\d{1,2})(?:\.\d+)*\.?\s+([A-Z][^\n]{2,80})\s*$", re.MULTILINE)
+#: D26: a numbered heading opens a section on the PDF path. Number and title share a line; a figure
+#: tick label followed by an axis title (`7\nGeneration Budget`) is not a heading (P0-F51).
+NUMBERED_HEADING = re.compile(r"^[ \t]*(\d{1,2})(?:\.\d+)*\.?[ \t]+([A-Z][^\n]{2,80})[ \t]*$", re.MULTILINE)
 
 
 @dataclass(frozen=True)

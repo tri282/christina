@@ -42,6 +42,13 @@ def test_numeric_table_cells_do_not_become_sections():
     assert all("Petrov" not in s.name for s in sections)
 
 
+def test_a_figure_tick_label_is_not_a_heading():
+    doc = ("1. Introduction\n" + "a" * 600 + "\n7\nGeneration Budget\n20\n" + "b" * 600
+           + "\n2. Method\n" + "c" * 600)
+    sections, _ = split(doc, [], source_format="pdf", char_floor=10, char_ceiling=10_000)
+    assert [s.name for s in sections] == ["1. Introduction", "2. Method"]
+
+
 def test_a_document_with_no_headings_falls_back_to_whole_document():
     sections, strategy = split("no headings here", [], source_format="pdf", char_floor=FLOOR, char_ceiling=CEILING)
     assert strategy == "whole_document"

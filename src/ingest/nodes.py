@@ -237,7 +237,7 @@ def _collect(state: RunState, section, parsed: dict | None) -> None:
     for claim in parsed.get("claims", []):
         state.count_proposed("claim")
         text = claim.get("text", "")
-        index = anchor_for("validate", text, {"claim": text[:200]})
+        index = anchor_for("validate", text, {"claim": text})
         if index is not None:
             state.claims.append(ClaimInput(text=text, kind=claim.get("kind", "assertion"), span_index=index))
 
@@ -247,7 +247,7 @@ def _collect(state: RunState, section, parsed: dict | None) -> None:
         # A method is anchored by its description, which is the part quoted from the paper; its name
         # is often the model's own label and need not appear verbatim.
         index = anchor_for(
-            "validate", description, {"method": method.get("name", "")[:120], "description": description[:200]}
+            "validate", description, {"method": method.get("name", "")[:120], "description": description}
         )
         if index is not None:
             state.methods.append(
@@ -296,7 +296,7 @@ def reduce(state: RunState) -> RunState:
     for claim in state.claims:
         key = normalize(claim.text)
         if key in seen_claims:
-            state.reject("reduce", "duplicate_claim", {"text": claim.text[:200]}, "same normalized text already kept")
+            state.reject("reduce", "duplicate_claim", {"text": claim.text}, "same normalized text already kept")
             continue
         seen_claims.add(key)
         kept_claims.append(claim)
@@ -373,7 +373,7 @@ def validate(state: RunState) -> RunState:
             continue
         span_normalized, span_offsets = normalize_with_map(span.text)
         if locate(claim.text, span.text, span_offsets, span_normalized) is None:
-            state.reject("validate", "unresolvable_span", {"claim": claim.text[:200]}, "claim is not inside its span")
+            state.reject("validate", "unresolvable_span", {"claim": claim.text}, "claim is not inside its span")
             continue
         kept_claims.append(claim)
     state.claims = kept_claims
