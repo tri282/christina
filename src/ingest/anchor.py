@@ -17,6 +17,9 @@ from src.hub.models import SpanInput
 
 _WHITESPACE = re.compile(r"\s+")
 
+#: Models emit typographic hyphens (U+2011 from gpt-oss) where the PDF has ASCII `-` (P0-F47).
+_HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2212": "-"})
+
 
 def normalize_with_map(text: str) -> tuple[str, list[int]]:
     """Whitespace-collapsed text, plus the original offset of each character kept.
@@ -34,7 +37,7 @@ def normalize_with_map(text: str) -> tuple[str, list[int]]:
             offsets.append(index)
             previous_was_space = True
         else:
-            out.append(char.lower())
+            out.append(char.lower().translate(_HYPHENS))
             offsets.append(index)
             previous_was_space = False
     return "".join(out), offsets

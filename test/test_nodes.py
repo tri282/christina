@@ -309,6 +309,14 @@ def test_a_rejected_method_keeps_its_description_for_review():
     assert s.rejects[0].payload == {"method": "Mind-Map agent", "description": "a graph nobody wrote"}
 
 
+def test_a_quote_with_a_non_breaking_hyphen_still_anchors():
+    s = collected({"claims": [{"text": "decompose high\u2011level programs", "kind": "assertion", "span": 0}]},
+                  doc="PALIMPZEST can decompose high-level programs into smaller operations.", split_at=60)
+    nodes.validate(s)
+    assert len(s.claims) == 1
+    assert s.rejects == []
+
+
 def test_edge_trimming_does_not_admit_a_paraphrase():
     s = collected({"claims": [{"text": "left this to future research.", "kind": "limitation", "span": 0}]},
                   doc="We have left this to future work). Given these estimates, the optimizer runs.",
