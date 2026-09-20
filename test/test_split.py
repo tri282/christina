@@ -32,7 +32,8 @@ def test_a_run_may_start_at_any_number():
     text = body("arXiv:1706.03762v7 [cs.CL] 2 Aug 20231 Introduction", "x" * 900, "2 Background", "y" * 900, "3 Method", "z" * 900)
     sections, strategy = split(text, [], source_format="pdf", char_floor=FLOOR, char_ceiling=CEILING)
     assert strategy == "numbered_headings"
-    assert [s.name for s in sections] == ["2 Background", "3 Method"]
+    # The unmatched heading 1 and its body now land in front matter rather than being dropped (P0-D1).
+    assert [s.name for s in sections] == ["front matter", "2 Background", "3 Method"]
 
 
 def test_numeric_table_cells_do_not_become_sections():
@@ -91,6 +92,25 @@ def test_the_real_paper_splits_into_its_top_level_sections():
     sections, strategy = split(doc.doc_text, doc.spans, source_format="pdf", char_floor=FLOOR, char_ceiling=CEILING)
     assert strategy == "numbered_headings"
     assert [s.name for s in sections] == [
-        "1 Introduction", "2 Background", "3 Model Architecture", "4 Why Self-Attention",
-        "5 Training", "6 Results", "7 Conclusion",
+        "front matter", "1 Introduction", "2 Background", "3 Model Architecture",
+        "4 Why Self-Attention", "5 Training", "6 Results", "7 Conclusion",
     ]
+    # P0-D1: the title and abstract are the front-matter section, and it starts at the document start.
+    assert sections[0].char_start == 0
+    assert "Abstract" in doc.doc_text[sections[0].char_start : sections[0].char_end]
+
+
+def test_front_matter_under_the_floor_is_absorbed_rather_than_given_a_slot():
+    """A short preamble is not worth a fan-out slot and its own two model calls (P0-D1)."""
+    text = body("preamble", "1 Introduction", "x" * 900, "2 Background", "y" * 900)
+    sections, _ = split(text, [], source_format="pdf", char_floor=FLOOR, char_ceiling=CEILING)
+    assert [s.name for s in sections] == ["1 Introduction", "2 Background"]
+    assert sections[0].char_start == 0
+
+
+def test_front_matter_over_the_floor_becomes_section_zero():
+    text = body("t" * 900, "1 Introduction", "x" * 900, "2 Background", "y" * 900)
+    sections, _ = split(text, [], source_format="pdf", char_floor=FLOOR, char_ceiling=CEILING)
+    assert [s.name for s in sections] == ["front matter", "1 Introduction", "2 Background"]
+    # 900 chars plus the newline `body` joins on; front matter ends where the heading starts.
+    assert (sections[0].char_start, sections[0].char_end) == (0, 901)

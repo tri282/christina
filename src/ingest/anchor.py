@@ -12,6 +12,7 @@ exact substring test fails on text the model quoted correctly.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from src.hub.models import SpanInput
 
@@ -30,16 +31,20 @@ def normalize_with_map(text: str) -> tuple[str, list[int]]:
     offsets: list[int] = []
     previous_was_space = False
     for index, char in enumerate(text):
-        if char.isspace():
-            if previous_was_space or not out:
-                continue
-            out.append(" ")
-            offsets.append(index)
-            previous_was_space = True
-        else:
-            out.append(char.lower().translate(_HYPHENS))
-            offsets.append(index)
-            previous_was_space = False
+        # NFKC folds the math italics a PDF uses for variables, ligatures and full-width forms
+        # (P0-F56). One source character can expand to several, and every piece maps back to that
+        # one original offset, which is what keeps the map usable for real doc_text spans.
+        for piece in unicodedata.normalize("NFKC", char).lower().translate(_HYPHENS):
+            if piece.isspace():
+                if previous_was_space or not out:
+                    continue
+                out.append(" ")
+                offsets.append(index)
+                previous_was_space = True
+            else:
+                out.append(piece)
+                offsets.append(index)
+                previous_was_space = False
     return "".join(out), offsets
 
 

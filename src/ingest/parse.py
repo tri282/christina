@@ -48,7 +48,7 @@ REFERENCES_HEADING = re.compile(r"^\s*(?:\d+\.?\s+)?(references|bibliography)\s*
 #: Bumped when any rule in this module changes what `doc_text` contains: 1 = dehyphenation (D32) +
 #: references truncation (D34); 2 = running headers and footers stripped (D40). It travels in
 #: `extractor_version` because a changed rule changes every span offset in the document.
-PARSE_RULES_VERSION = "3"
+PARSE_RULES_VERSION = "4"
 
 #: A line is a running header/footer if it repeats at the top or bottom of at least this share of
 #: pages. Measured on the corpus: a real sentence never recurs on half the pages, a venue line does.

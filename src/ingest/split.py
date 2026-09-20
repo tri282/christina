@@ -38,6 +38,7 @@ def split(
         sections = [Section(idx=0, name="whole document", char_start=0, char_end=len(doc_text))]
         strategy = "whole_document"
 
+    sections = _front_matter(sections, char_floor)
     sections = _merge_small(sections, char_floor)
     sections = _split_large(sections, doc_text, char_ceiling)
     for index, section in enumerate(sections):
@@ -81,6 +82,23 @@ def _numbered_headings(doc_text: str) -> tuple[list[Section], str]:
         end = kept[index + 1][0] if index + 1 < len(kept) else len(doc_text)
         sections.append(Section(idx=index, name=name, char_start=start, char_end=end))
     return sections, "numbered_headings"
+
+
+def _front_matter(sections: list[Section], char_floor: int) -> list[Section]:
+    """Give the text before the first section a home, so the abstract is extracted (P0-D1).
+
+    Both paths start at their first heading or first `<section>`, which left the title and abstract
+    unread on every P0 paper (P0-F57) — the abstract is where a paper states its headline claim. Over
+    the floor it becomes section 0; under it, the first section simply starts at 0, because a 40-char
+    preamble is not worth a fan-out slot and its own pair of model calls.
+    """
+    if not sections or sections[0].char_start == 0:
+        return sections
+    if sections[0].char_start >= char_floor:
+        front = Section(idx=0, name="front matter", char_start=0, char_end=sections[0].char_start)
+        return [front, *sections]
+    sections[0].char_start = 0
+    return sections
 
 
 def _merge_small(sections: list[Section], char_floor: int) -> list[Section]:
