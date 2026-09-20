@@ -16,11 +16,22 @@ from src.mediation.executor import Executor
 from src.providers.contract import ModelProvider
 from src.providers.fake import FakeProvider
 from src.providers.pricing import RateCard
-from src.providers.registry import GROQ_CAPS, Binding, build_provider
+from src.providers.registry import (
+    BASETEN_CAPS,
+    GROQ_CAPS,
+    Binding,
+    baseten_limits,
+    build_provider,
+)
 
 #: P0's bindings. Groq won C2 on all three criteria (D35); the limits are Groq's measured free-tier
 #: ceilings (P-1-F20), stated here rather than defaulted anywhere.
 GROQ_RPM, GROQ_TPM, GROQ_RPD = 30, 8000, 1000
+
+#: Baseten publishes no daily cap, so `rpd` is an operator-set spend ceiling wearing a request
+#: count (`limits.py`): 500/day is ~$0.73 on gpt-oss-120b at P0's per-call averages. Operator
+#: ruling 2026-09-20; raise it deliberately, never to make a run fit.
+BASETEN_RPD = 500
 
 #: Attempts per call, including the first.
 MAX_ATTEMPTS = 3
@@ -33,9 +44,28 @@ class Wiring:
     provider_name: str
 
 
+def _binding(provider: str, model: str, base_url: str) -> Binding:
+    """One tier's binding. Unknown provider is a build-time refusal, never a default."""
+    if provider == "groq":
+        return Binding(
+            provider=provider, model=model, base_url=base_url, caps=GROQ_CAPS,
+            rpm=GROQ_RPM, tpm=GROQ_TPM, rpd=GROQ_RPD, metered=False,
+            bills_reservation=True,
+        )
+    if provider == "baseten":
+        rpm, tpm = baseten_limits(model)
+        return Binding(
+            provider=provider, model=model, base_url=base_url, caps=BASETEN_CAPS,
+            rpm=rpm, tpm=tpm, rpd=BASETEN_RPD, metered=True,
+            bills_reservation=False,
+        )
+    raise ValueError(f"no binding for provider {provider!r}: state its caps and limits first (D37)")
+
+
 def build(
     *,
     run_id: str,
+    provider: str,
     tier_cheap_model: str,
     tier_deep_model: str,
     base_url: str,
@@ -60,16 +90,7 @@ def build(
 
     providers = {
         tier: build_provider(
-            Binding(
-                provider="groq",
-                model=model,
-                base_url=base_url,
-                caps=GROQ_CAPS,
-                rpm=GROQ_RPM,
-                tpm=GROQ_TPM,
-                rpd=GROQ_RPD,
-                metered=False,
-            ),
+            _binding(provider, model, base_url),
             api_key=api_key,
             rate_card=card,
             user_agent=user_agent,
@@ -81,5 +102,5 @@ def build(
     return Wiring(
         executor=Executor(run_id=run_id, providers=providers, ledger=ledger),
         rate_card=card.rate_card,
-        provider_name="groq",
+        provider_name=provider,
     )

@@ -7,6 +7,7 @@ import pytest
 from src.settings import ANSWER_AFFECTING, OPERATIONAL, Settings
 
 ENV = {
+    "CHRISTINA_PROVIDER": "groq",
     "CHRISTINA_TIER_CHEAP_MODEL": "openai/gpt-oss-20b",
     "CHRISTINA_TIER_DEEP_MODEL": "openai/gpt-oss-120b",
     "CHRISTINA_PROVIDER_BASE_URL": "https://api.groq.com/openai/v1",

@@ -31,8 +31,42 @@ GROQ_CAPS = Capabilities(
 )
 
 
+#: Baseten Model API. `rate_limit_signal` is `reset_header`: x-ratelimit-limit/remaining-{requests,
+#: tokens} are documented, `retry-after` is not, so the adapter's fixed 429 wait is the normal path
+#: here rather than the exception. Every field marked PENDING is verified by
+#: `plans/christina/04-plan/phase-1/probe_baseten.py` before anything is bound on it.
+BASETEN_CAPS = Capabilities(
+    structured_output="native",  # PENDING: strict json_schema conformance unread in their docs
+    tool_calling="native",  # PENDING
+    streaming=True,
+    max_context_tokens=128_072,  # console table, read 2026-09-20
+    max_output_tokens=32_768,  # PENDING
+    supports_system_role=True,  # PENDING
+    rate_limit_signal="reset_header",
+)
+
+#: Per-model (rpm, tpm) from the Baseten console table, read 2026-09-20. A model absent here cannot
+#: be bound: the limits are stated per binding, never defaulted (D37), and guessing them is how one
+#: caller spends another's quota.
+BASETEN_LIMITS: dict[str, tuple[int, int]] = {
+    "openai/gpt-oss-120b": (15, 100_000),
+    "deepseek-ai/DeepSeek-V4-Flash-0731": (120, 500_000),
+}
+
+
 class CapabilityMismatch(RuntimeError):
     """A node needs something the bound adapter cannot do. Raised at build time, never mid-run."""
+
+
+def baseten_limits(model: str) -> tuple[int, int]:
+    """(rpm, tpm) for a Baseten model, or a refusal naming what has to be read first."""
+    try:
+        return BASETEN_LIMITS[model]
+    except KeyError:
+        raise CapabilityMismatch(
+            f"no published rpm/tpm for baseten model {model!r}; read the console table and add a row "
+            "to BASETEN_LIMITS before binding it"
+        ) from None
 
 
 @dataclass(frozen=True)
@@ -47,6 +81,9 @@ class Binding:
     tpm: int
     rpd: int
     metered: bool
+    #: Does the provider's token window charge `prompt + max_tokens` (Groq, D43) or the tokens the
+    #: call really used (Baseten, P1-F8)? No default: it changes how much concurrency is reachable.
+    bills_reservation: bool
 
 
 def build_provider(
@@ -64,7 +101,10 @@ def build_provider(
         base_url=binding.base_url,
         api_key=api_key,
         caps=binding.caps,
-        limiter=RateLimiter(rpm=binding.rpm, tpm=binding.tpm, rpd=binding.rpd),
+        limiter=RateLimiter(
+            rpm=binding.rpm, tpm=binding.tpm, rpd=binding.rpd,
+            bills_reservation=binding.bills_reservation,
+        ),
         rate_card=rate_card,
         user_agent=user_agent,
         timeout_s=timeout_s,

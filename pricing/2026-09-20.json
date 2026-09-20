@@ -1,0 +1,38 @@
+{
+  "rate_card": "2026-09-20",
+  "read_date": "2026-09-20",
+  "rows": [
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-20b",
+      "usd_per_1k_prompt": 0.000075,
+      "usd_per_1k_completion": 0.0003,
+      "source_url": "https://groq.com/pricing",
+      "note": "P-1-F3, read by hand 2026-09-14; free-tier key so usd_actual is 0.0"
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "usd_per_1k_prompt": 0.00015,
+      "usd_per_1k_completion": 0.0006,
+      "source_url": "https://groq.com/pricing",
+      "note": "P-1-F3, read by hand 2026-09-14; free-tier key so usd_actual is 0.0"
+    },
+    {
+      "provider": "baseten",
+      "model": "openai/gpt-oss-120b",
+      "usd_per_1k_prompt": 0.0001,
+      "usd_per_1k_completion": 0.0005,
+      "source_url": "https://www.baseten.co/pricing/",
+      "note": "read 2026-09-20; paid key, metered, so usd_actual is real. gpt-oss-20b is absent from the Model API entirely (P1-F1, HTTP 404): dedicated deployment only, so no per-token rate exists."
+    },
+    {
+      "provider": "baseten",
+      "model": "deepseek-ai/DeepSeek-V4-Flash-0731",
+      "usd_per_1k_prompt": 0.00013,
+      "usd_per_1k_completion": 0.00026,
+      "source_url": "https://www.baseten.co/pricing/",
+      "note": "read 2026-09-20; cheap tier (summarize only, which sends no schema). Replaces P0's gpt-oss-20b, which this provider does not serve."
+    }
+  ]
+}

@@ -51,6 +51,7 @@ def ingest(args: argparse.Namespace) -> int:
     run_id = new_run_id()
     wiring = build_wiring(
         run_id=run_id,
+        provider=settings.provider,
         tier_cheap_model=settings.tier_cheap_model,
         tier_deep_model=settings.tier_deep_model,
         base_url=settings.provider_base_url,
@@ -93,7 +94,7 @@ def ingest(args: argparse.Namespace) -> int:
         finally:
             finish_run(
                 conn, run_id, status=status, totals=totals_from_steps(executor.steps),
-                partial=bool(state.holes),
+                partial=bool(state.holes), proposed=state.proposed,
             )
 
     _report(state, executor, run_id, status)

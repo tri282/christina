@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, SecretStr
 #: Knobs that can change an answer. Hashed into `config_version` and stamped on every run.
 ANSWER_AFFECTING = frozenset(
     {
+        "provider",
         "tier_cheap_model",
         "tier_deep_model",
         "provider_base_url",
@@ -47,6 +48,7 @@ class Settings(BaseModel):
 
     model_config = {"frozen": True}
 
+    provider: str
     tier_cheap_model: str
     tier_deep_model: str
     provider_base_url: str
