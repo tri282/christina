@@ -25,6 +25,7 @@ CHEAP = Binding(
     tpm=8000,
     rpd=1000,
     metered=False,
+    bills_reservation=True,
 )
 
 

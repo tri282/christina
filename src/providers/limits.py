@@ -56,6 +56,7 @@ class RateLimiter:
         rpm: int,
         tpm: int,
         rpd: int,
+        bills_reservation: bool,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], object] | None = None,
     ) -> None:
@@ -63,6 +64,7 @@ class RateLimiter:
             if value <= 0:
                 raise ValueError(f"{name} must be positive, got {value}")
         self.rpm, self.tpm, self.rpd = rpm, tpm, rpd
+        self.bills_reservation = bills_reservation
         self._clock = clock
         self._sleep = sleep
         self._window: deque[list[float]] = deque()
@@ -121,12 +123,20 @@ class RateLimiter:
                 self._sleep(delay)
 
     def true_up(self, actual_tokens: int) -> None:
-        """Raise the last reservation to the real count; never lower it (D43).
+        """Settle the last reservation against what the call really used.
 
-        Groq bills the window on `prompt + max_tokens`, so lowering drifts optimistic against it.
+        Where the provider bills the window on `prompt + max_tokens` this may only raise: lowering it
+        drifts optimistic against the provider's window and the drift accumulates until every call
+        429s (Groq, `D43`, `P0-F39`). Where the provider bills actual usage, holding the ceiling
+        throttles for nothing and costs concurrency (Baseten, `P1-F8`). Which one it is comes from the
+        binding, because `D43` says to revisit it per binding rather than globally.
         """
-        if self._window:
-            self._window[-1][1] = max(self._window[-1][1], float(actual_tokens))
+        if not self._window:
+            return
+        reserved = self._window[-1][1]
+        self._window[-1][1] = (
+            max(reserved, float(actual_tokens)) if self.bills_reservation else float(actual_tokens)
+        )
 
     def remaining_today(self) -> int:
         return max(0, self.rpd - self.requests_today)

@@ -24,7 +24,7 @@ def provider(responses, *, max_attempts: int = 3) -> tuple[OpenAICompatProvider,
     calls: list[dict] = []
     p = OpenAICompatProvider(
         name="groq", model="openai/gpt-oss-120b", base_url="https://example.invalid/v1",
-        api_key="k", caps=CAPS, limiter=RateLimiter(rpm=30, tpm=8000, rpd=1000),
+        api_key="k", caps=CAPS, limiter=RateLimiter(rpm=30, tpm=8000, rpd=1000, bills_reservation=True),
         rate_card=CARD, user_agent="christina/0.1", timeout_s=5.0, metered=False,
         max_attempts=max_attempts,
     )
@@ -104,13 +104,13 @@ def test_max_attempts_is_required_and_must_be_positive():
     with pytest.raises(TypeError):
         OpenAICompatProvider(
             name="groq", model="m", base_url="u", api_key="k", caps=CAPS,
-            limiter=RateLimiter(rpm=1, tpm=1000, rpd=1), rate_card=CARD,
+            limiter=RateLimiter(rpm=1, tpm=1000, rpd=1, bills_reservation=True), rate_card=CARD,
             user_agent="ua", timeout_s=1.0, metered=False,
         )  # type: ignore[call-arg]
     with pytest.raises(ValueError, match="max_attempts"):
         OpenAICompatProvider(
             name="groq", model="m", base_url="u", api_key="k", caps=CAPS,
-            limiter=RateLimiter(rpm=1, tpm=1000, rpd=1), rate_card=CARD,
+            limiter=RateLimiter(rpm=1, tpm=1000, rpd=1, bills_reservation=True), rate_card=CARD,
             user_agent="ua", timeout_s=1.0, metered=False, max_attempts=0,
         )
 
