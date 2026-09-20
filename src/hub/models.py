@@ -28,6 +28,8 @@ class ClaimInput:
     text: str
     kind: str
     span_index: int
+    char_start: int | None = None
+    char_end: int | None = None
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,8 @@ class MethodInput:
     name: str
     description: str
     span_index: int
+    char_start: int | None = None
+    char_end: int | None = None
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,8 @@ class MentionInput:
     entity_kind: str
     surface: str
     span_index: int
+    char_start: int | None = None
+    char_end: int | None = None
 
 
 @dataclass(frozen=True)

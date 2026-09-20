@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 
 import pytest
 
@@ -45,9 +46,9 @@ def record(*, sha256: str = "a" * 64, doc: str = DOC, claim_text: str | None = N
         ),
         doc_text=DocTextInput(text=doc, extractor="pypdfium2", extractor_version="5.13.0"),
         spans=[SpanInput("page", "p. 1", 0, len(span_text), span_text)],
-        claims=[ClaimInput(claim_text or "Attention suffices.", "assertion", 0)],
-        methods=[MethodInput("Transformer", "An attention-based sequence model.", 0)],
-        mentions=[MentionInput("Transformer", "model", "the Transformer", 0)],
+        claims=[ClaimInput(claim_text or "Attention suffices.", "assertion", 0, 0, 26)],
+        methods=[MethodInput("Transformer", "An attention-based sequence model.", 0, 5, 20)],
+        mentions=[MentionInput("Transformer", "model", "the Transformer", 0, 5, 12)],
         prose=[ProseInput("summary", "A summary of the paper.")],
     )
 
@@ -69,6 +70,31 @@ def test_a_span_that_does_not_slice_doc_text_is_refused_before_any_write(conn):
         spans=[SpanInput("page", "p. 1", 0, 5, "WRONG")],
     )
     with pytest.raises(KeystoneViolation):
+        persist(conn, bad)
+    assert conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] == 0
+
+
+def test_a_rows_own_extent_is_stored_next_to_its_span(conn):
+    """P1-F7: a page-sized span cannot locate a sentence, so each row carries its own extent."""
+    persist(conn, record())
+    row = conn.execute("SELECT char_start, char_end FROM claim").fetchone()
+    assert (row["char_start"], row["char_end"]) == (0, 26)
+    mention = conn.execute("SELECT char_start, char_end FROM mention").fetchone()
+    assert (mention["char_start"], mention["char_end"]) == (5, 12)
+
+
+def test_a_mention_that_never_anchored_keeps_a_null_extent(conn):
+    """A surface form that cannot be located still belongs to its section, with no extent."""
+    unanchored = replace(record(), mentions=[MentionInput("Transformer", "model", "the Transformer", 0)])
+    persist(conn, unanchored)
+    row = conn.execute("SELECT char_start, char_end FROM mention").fetchone()
+    assert (row["char_start"], row["char_end"]) == (None, None)
+
+
+def test_an_extent_outside_its_span_is_refused_before_any_write(conn):
+    """The extent must sit inside the span it cites, or the citation is to the wrong place."""
+    bad = replace(record(), claims=[ClaimInput("Attention suffices.", "assertion", 0, 20, 60)])
+    with pytest.raises(KeystoneViolation, match="not inside its span"):
         persist(conn, bad)
     assert conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] == 0
 

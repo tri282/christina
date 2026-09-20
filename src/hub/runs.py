@@ -97,9 +97,16 @@ def finish_run(
     totals: RunTotals,
     partial: bool,
     output_json: str | None = None,
+    proposed: dict[str, int] | None = None,
 ) -> None:
     """Close a run with its totals. `usd_notional_unpriced` survives the round trip as its own
-    column, because a NULL `usd_notional` is otherwise ambiguous with "not yet written"."""
+    column, because a NULL `usd_notional` is otherwise ambiguous with "not yet written".
+
+    `proposed` is the per-kind count of rows the model offered, the reject rate's denominator
+    (P0-D5). Absent, the columns stay 0, which reads as "this run counted nothing", not as "nothing
+    was proposed" — an ingest always passes it.
+    """
+    offered = proposed or {}
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
@@ -107,7 +114,8 @@ def finish_run(
             "cheap_prompt_tokens = ?, cheap_completion_tokens = ?, "
             "deep_prompt_tokens = ?, deep_completion_tokens = ?, "
             "usd_actual = ?, usd_notional = ?, usd_notional_unpriced = ?, "
-            "degradation_rung = ?, partial = ?, output_json = ? WHERE id = ?",
+            "degradation_rung = ?, partial = ?, output_json = ?, "
+            "proposed_claims = ?, proposed_methods = ?, proposed_mentions = ? WHERE id = ?",
             (
                 datetime.now(UTC).isoformat(timespec="seconds"),
                 status,
@@ -122,6 +130,9 @@ def finish_run(
                 totals.degradation_rung,
                 int(partial),
                 output_json,
+                offered.get("claim", 0),
+                offered.get("method", 0),
+                offered.get("mention", 0),
                 run_id,
             ),
         )

@@ -42,12 +42,18 @@ CREATE TABLE span (
 );
 CREATE INDEX span_paper_idx ON span(paper_id);
 
+-- char_start/char_end are the row's OWN extent in doc_text, from locate() (P1-F7). A span is
+-- page-sized, so "the cited span contains the assertion" is nearly free; the extent is what makes a
+-- citation resolve to the sentence and what lets recall be scored on position.
 CREATE TABLE claim (
-    id       INTEGER PRIMARY KEY,
-    paper_id INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
-    text     TEXT    NOT NULL,
-    kind     TEXT    NOT NULL CHECK (kind IN ('result', 'assertion', 'limitation')),
-    span_id  INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE
+    id         INTEGER PRIMARY KEY,
+    paper_id   INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    text       TEXT    NOT NULL,
+    kind       TEXT    NOT NULL CHECK (kind IN ('result', 'assertion', 'limitation')),
+    span_id    INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE,
+    char_start INTEGER,
+    char_end   INTEGER,
+    CHECK (char_start IS NULL OR char_end > char_start)
 );
 CREATE INDEX claim_paper_idx ON claim(paper_id);
 
@@ -56,7 +62,10 @@ CREATE TABLE method (
     paper_id    INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
     name        TEXT    NOT NULL,
     description TEXT    NOT NULL,
-    span_id     INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE
+    span_id     INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE,
+    char_start  INTEGER,
+    char_end    INTEGER,
+    CHECK (char_start IS NULL OR char_end > char_start)
 );
 CREATE INDEX method_paper_idx ON method(paper_id);
 
@@ -68,12 +77,17 @@ CREATE TABLE entity (
     UNIQUE (canonical_name, kind)
 );
 
+-- A mention's extent is NULL when its surface form could not be located: unlike a claim, a mention
+-- that does not anchor still belongs to the section it was read from, so the row survives (nodes.py).
 CREATE TABLE mention (
-    entity_id INTEGER NOT NULL REFERENCES entity(id),
-    paper_id  INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
-    span_id   INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE,
-    surface   TEXT    NOT NULL,
-    PRIMARY KEY (entity_id, paper_id, span_id)
+    entity_id  INTEGER NOT NULL REFERENCES entity(id),
+    paper_id   INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    span_id    INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE,
+    surface    TEXT    NOT NULL,
+    char_start INTEGER,
+    char_end   INTEGER,
+    PRIMARY KEY (entity_id, paper_id, span_id),
+    CHECK (char_start IS NULL OR char_end > char_start)
 );
 CREATE INDEX mention_paper_idx ON mention(paper_id);
 
@@ -175,6 +189,11 @@ CREATE TABLE run (
     ended_at                 TEXT,
     status                   TEXT    NOT NULL,
     steps                    INTEGER NOT NULL DEFAULT 0,
+    -- Rows the model offered, per kind: the reject rate's denominator, which P0 had to reconstruct
+    -- as a lower bound because it was logged and never stored (P0-D5).
+    proposed_claims          INTEGER NOT NULL DEFAULT 0,
+    proposed_methods         INTEGER NOT NULL DEFAULT 0,
+    proposed_mentions        INTEGER NOT NULL DEFAULT 0,
     cheap_prompt_tokens      INTEGER NOT NULL DEFAULT 0,
     cheap_completion_tokens  INTEGER NOT NULL DEFAULT 0,
     deep_prompt_tokens       INTEGER NOT NULL DEFAULT 0,

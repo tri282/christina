@@ -31,6 +31,22 @@ def _check_keystone(record: IngestRecord) -> None:
                 f"span {i} ({span.locator_kind} {span.locator}) does not slice doc_text"
             )
 
+    # A row's own extent must sit inside the span it cites. Without this, a page-sized span makes
+    # "the cited span contains the assertion" true by construction (P1-F7).
+    rows: list[tuple[str, int | None, int | None, int]] = [
+        *(("claim", c.char_start, c.char_end, c.span_index) for c in record.claims),
+        *(("method", m.char_start, m.char_end, m.span_index) for m in record.methods),
+        *(("mention", n.char_start, n.char_end, n.span_index) for n in record.mentions),
+    ]
+    for kind, start, end, span_index in rows:
+        if start is None or end is None:
+            continue
+        span = record.spans[span_index]
+        if start < span.char_start or end > span.char_end:
+            raise KeystoneViolation(
+                f"{kind} extent [{start}, {end}) is not inside its span [{span.char_start}, {span.char_end})"
+            )
+
 
 def persist(conn: sqlite3.Connection, record: IngestRecord, *, replace: bool = False) -> int:
     """Write one paper and its spine in a single transaction. Returns the new paper id.
@@ -79,21 +95,27 @@ def persist(conn: sqlite3.Connection, record: IngestRecord, *, replace: bool = F
 
         for claim in record.claims:
             conn.execute(
-                "INSERT INTO claim (paper_id, text, kind, span_id) VALUES (?, ?, ?, ?)",
-                (paper_id, claim.text, claim.kind, span_ids[claim.span_index]),
+                "INSERT INTO claim (paper_id, text, kind, span_id, char_start, char_end) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (paper_id, claim.text, claim.kind, span_ids[claim.span_index],
+                 claim.char_start, claim.char_end),
             )
 
         for method in record.methods:
             conn.execute(
-                "INSERT INTO method (paper_id, name, description, span_id) VALUES (?, ?, ?, ?)",
-                (paper_id, method.name, method.description, span_ids[method.span_index]),
+                "INSERT INTO method (paper_id, name, description, span_id, char_start, char_end) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (paper_id, method.name, method.description, span_ids[method.span_index],
+                 method.char_start, method.char_end),
             )
 
         for mention in record.mentions:
             entity_id = _upsert_entity(conn, mention.canonical_name, mention.entity_kind)
             conn.execute(
-                "INSERT OR IGNORE INTO mention (entity_id, paper_id, span_id, surface) VALUES (?, ?, ?, ?)",
-                (entity_id, paper_id, span_ids[mention.span_index], mention.surface),
+                "INSERT OR IGNORE INTO mention (entity_id, paper_id, span_id, surface, "
+                "char_start, char_end) VALUES (?, ?, ?, ?, ?, ?)",
+                (entity_id, paper_id, span_ids[mention.span_index], mention.surface,
+                 mention.char_start, mention.char_end),
             )
 
         for prose in record.prose:

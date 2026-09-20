@@ -223,7 +223,11 @@ def _collect(state: RunState, section, parsed: dict | None) -> None:
     normalized, offsets = _doc_index(state)
     fallback = _first_span_in(state, section)
 
-    def anchor_for(node: str, quote: str, payload: dict[str, object]) -> int | None:
+    # The extent is returned alongside the span index because it is the row's own position, and a
+    # page-sized span cannot stand in for it (P1-F7).
+    def anchor_for(
+        node: str, quote: str, payload: dict[str, object]
+    ) -> tuple[int, tuple[int, int]] | None:
         found = locate(quote, state.doc_text, offsets, normalized)
         if found is None:
             state.reject(node, "unresolvable_span", payload, "quote is not in doc_text")
@@ -232,40 +236,59 @@ def _collect(state: RunState, section, parsed: dict | None) -> None:
         if index is None:
             state.reject(node, "unresolvable_span", payload, "quote resolves outside every span")
             return None
-        return index
+        return index, found
 
     for claim in parsed.get("claims", []):
         state.count_proposed("claim")
         text = claim.get("text", "")
-        index = anchor_for("validate", text, {"claim": text})
-        if index is not None:
-            state.claims.append(ClaimInput(text=text, kind=claim.get("kind", "assertion"), span_index=index))
+        anchored = anchor_for("validate", text, {"claim": text})
+        if anchored is not None:
+            index, (start, end) = anchored
+            state.claims.append(
+                ClaimInput(
+                    text=text,
+                    kind=claim.get("kind", "assertion"),
+                    span_index=index,
+                    char_start=start,
+                    char_end=end,
+                )
+            )
 
     for method in parsed.get("methods", []):
         state.count_proposed("method")
         description = method.get("description", "")
         # A method is anchored by its description, which is the part quoted from the paper; its name
         # is often the model's own label and need not appear verbatim.
-        index = anchor_for(
+        anchored = anchor_for(
             "validate", description, {"method": method.get("name", "")[:120], "description": description}
         )
-        if index is not None:
+        if anchored is not None:
+            index, (start, end) = anchored
             state.methods.append(
-                MethodInput(name=method.get("name", ""), description=description, span_index=index)
+                MethodInput(
+                    name=method.get("name", ""),
+                    description=description,
+                    span_index=index,
+                    char_start=start,
+                    char_end=end,
+                )
             )
 
     for mention in parsed.get("mentions", []):
         state.count_proposed("mention")
         surface = mention.get("surface", "")
-        index = anchor_for("validate", surface, {"mention": mention.get("canonical_name", "")[:120]})
+        anchored = anchor_for("validate", surface, {"mention": mention.get("canonical_name", "")[:120]})
+        index, extent = (fallback, None) if anchored is None else anchored
         state.mentions.append(
             MentionInput(
                 canonical_name=mention.get("canonical_name", ""),
                 entity_kind=mention.get("kind", "technique"),
                 surface=surface,
                 # A surface form is a word, not a sentence; when it cannot be located the mention
-                # still belongs to the section it was read from.
-                span_index=fallback if index is None else index,
+                # still belongs to the section it was read from, and its extent stays NULL.
+                span_index=index,
+                char_start=None if extent is None else extent[0],
+                char_end=None if extent is None else extent[1],
             )
         )
 
