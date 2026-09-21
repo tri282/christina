@@ -19,7 +19,7 @@ from src.ingest.anchor import locate, normalize_with_map, span_containing
 from src.ingest.names import normalize
 from src.ingest.parse import parse_html, parse_pdf
 from src.ingest.split import split as split_sections
-from src.ingest.state import RunState, SuspectSpan
+from src.ingest.state import RunState, SectionResult, SuspectSpan
 from src.mediation.executor import CallFailed, Denied, Executor
 from src.prompts.registry import get as get_prompt
 from src.telemetry import scope
@@ -164,66 +164,88 @@ def split(state: RunState, *, char_floor: int, char_ceiling: int) -> RunState:
 
 
 # 5 + 6 -------------------------------------------------------------------
-async def extract_and_summarize(state: RunState, executor: Executor, *, temperature: float, max_output_tokens: int) -> RunState:
-    """One worker per section, two model calls, one unit of resumable work (§V.1).
+def section_jobs(state: RunState, *, temperature: float, max_output_tokens: int) -> list[dict[str, Any]]:
+    """The fan-out payloads, one per section (§V.1, P-1-F32).
 
-    Sequential at P0; P1 replaces the loop with dynamic dispatch and the node signatures do not
-    change (D28). A section that fails either call becomes a marked hole, not a failed run.
+    A `Send` arg replaces the worker's input entirely, so everything a worker needs is rendered here
+    and carried in the payload: the worker never reads the parent state, which is what keeps it from
+    writing to it.
     """
     extract_prompt = get_prompt("extract")
     summarize_prompt = get_prompt("summarize")
-
+    jobs = []
     for section in state.sections:
         section_text = state.doc_text[section.char_start : section.char_end]
-        span_menu = _span_menu(state, section)
+        jobs.append(
+            {
+                "idx": section.idx,
+                "extract_message": extract_prompt.render(
+                    spans=_span_menu(state, section), section_text=section_text
+                ),
+                "extract_prompt_id": extract_prompt.prompt_id,
+                "extract_prompt_version": extract_prompt.prompt_version,
+                "summarize_message": summarize_prompt.render(section_text=section_text),
+                "summarize_prompt_id": summarize_prompt.prompt_id,
+                "summarize_prompt_version": summarize_prompt.prompt_version,
+                "temperature": temperature,
+                "max_output_tokens": max_output_tokens,
+            }
+        )
+    return jobs
 
-        with scope(node="extract", worker_idx=section.idx):
-            try:
-                response = await executor.call(
-                    "extract",
-                    "model.complete:deep",  # D39
-                    {
-                        "messages": [("user", extract_prompt.render(spans=span_menu, section_text=section_text))],
-                        "max_output_tokens": max_output_tokens,
-                        "temperature": temperature,
-                        "output_schema": EXTRACT_SCHEMA,
-                        "prompt_id": extract_prompt.prompt_id,
-                        "prompt_version": extract_prompt.prompt_version,
-                    },
-                )
-                _collect(state, section, response.parsed)
-            except (Denied, CallFailed) as exc:
-                # A denial or a provider failure holds this section. Anything else is a bug in the
-                # graph and must crash the run rather than become a quiet hole.
-                if isinstance(exc, CallFailed) and exc.fatal:
-                    logger.error("aborting run: %s", exc)
-                    raise
-                logger.warning("section %d held on extract: %s", section.idx, exc)
-                state.holes.append(section.idx)
-                continue
 
-        with scope(node="summarize", worker_idx=section.idx):
-            try:
-                summary = await executor.call(
-                    "summarize",
-                    "model.complete:cheap",
-                    {
-                        "messages": [("user", summarize_prompt.render(section_text=section_text))],
-                        "max_output_tokens": max_output_tokens,
-                        "temperature": temperature,
-                        "prompt_id": summarize_prompt.prompt_id,
-                        "prompt_version": summarize_prompt.prompt_version,
-                    },
-                )
-                state.prose.append(ProseInput(section=section.name, markdown=summary.text))
-            except (Denied, CallFailed) as exc:
-                if isinstance(exc, CallFailed) and exc.fatal:
-                    logger.error("aborting run: %s", exc)
-                    raise
-                logger.warning("section %d held on summarize: %s", section.idx, exc)
-                state.holes.append(section.idx)
+async def extract_section(job: dict[str, Any], executor: Executor) -> SectionResult:
+    """One section: two model calls, one unit of resumable work, model output only (D9).
 
-    return state
+    A section that fails either call becomes a marked hole, not a failed run. Nothing here touches
+    shared state — `reduce` applies the results in section order.
+    """
+    idx: int = job["idx"]
+    common = {"max_output_tokens": job["max_output_tokens"], "temperature": job["temperature"]}
+
+    with scope(node="extract", worker_idx=idx):
+        try:
+            response = await executor.call(
+                "extract",
+                "model.complete:deep",  # D39
+                {
+                    "messages": [("user", job["extract_message"])],
+                    "output_schema": EXTRACT_SCHEMA,
+                    "prompt_id": job["extract_prompt_id"],
+                    "prompt_version": job["extract_prompt_version"],
+                    **common,
+                },
+            )
+        except (Denied, CallFailed) as exc:
+            _hold_or_raise(exc, idx, "extract")
+            return SectionResult(idx=idx, held_on="extract")
+
+    with scope(node="summarize", worker_idx=idx):
+        try:
+            summary = await executor.call(
+                "summarize",
+                "model.complete:cheap",
+                {
+                    "messages": [("user", job["summarize_message"])],
+                    "prompt_id": job["summarize_prompt_id"],
+                    "prompt_version": job["summarize_prompt_version"],
+                    **common,
+                },
+            )
+        except (Denied, CallFailed) as exc:
+            _hold_or_raise(exc, idx, "summarize")
+            return SectionResult(idx=idx, parsed=response.parsed, held_on="summarize")
+
+    return SectionResult(idx=idx, parsed=response.parsed, summary=summary.text)
+
+
+def _hold_or_raise(exc: Denied | CallFailed, idx: int, call: str) -> None:
+    """A denial or a provider failure holds this section. Anything else is a bug in the graph and
+    must crash the run rather than become a quiet hole."""
+    if isinstance(exc, CallFailed) and exc.fatal:
+        logger.error("aborting run: %s", exc)
+        raise exc
+    logger.warning("section %d held on %s: %s", idx, call, exc)
 
 
 def _span_menu(state: RunState, section) -> str:
@@ -335,13 +357,29 @@ def _first_span_in(state: RunState, section) -> int:
 
 # 7 -----------------------------------------------------------------------
 def reduce(state: RunState) -> RunState:
-    """Pure. Within-paper dedupe on normalized keys, ties to the first occurrence (D9).
+    """Pure. Merge the fan-out in section order, then dedupe on normalized keys (D9).
+
+    The merge is sorted by section index and the dedupe keeps the first occurrence, so a tie goes to
+    the lowest section index whatever order the workers finished in. That ordering is the whole
+    determinism argument: the workers carry model output only, so nothing else can reach the answer.
 
     Claims dedupe on their text, methods on their **name** — one paper describing `PALIMPZEST`,
     `Palimpzest system` and `PALIMPZEST prototype` in three sections is one method under three
     labels, and exact matching keeps all three. Normalization is the same fold entity linking uses,
     so the two paths cannot disagree about what "the same name" means.
     """
+    by_idx = {section.idx: section for section in state.sections}
+    for result in sorted(state.section_results, key=lambda r: r.idx):
+        section = by_idx[result.idx]
+        if result.held_on == "extract":
+            state.holes.append(result.idx)
+            continue
+        _collect(state, section, result.parsed)
+        if result.summary is not None:
+            state.prose.append(ProseInput(section=section.name, markdown=result.summary))
+        if result.held_on == "summarize":
+            state.holes.append(result.idx)
+
     seen_claims: set[str] = set()
     kept_claims: list[ClaimInput] = []
     for claim in state.claims:

@@ -234,7 +234,9 @@ def test_a_worker_records_what_it_proposed_and_anchors_it():
         providers={"cheap": FakeProvider(), "deep": FakeProvider()},
         ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=30.0, max_tokens=100_000, max_usd=None)),
     )
-    asyncio.run(nodes.extract_and_summarize(s, ex, temperature=0.0, max_output_tokens=512))
+    jobs = nodes.section_jobs(s, temperature=0.0, max_output_tokens=512)
+    s.section_results = [asyncio.run(nodes.extract_section(job, ex)) for job in jobs]
+    nodes.reduce(s)
 
     assert s.proposed["claim"] >= 1
     assert all(0 <= c.span_index < len(s.spans) for c in s.claims)

@@ -1,24 +1,25 @@
-"""The ingest graph: the eleven nodes of §V.1 as a LangGraph `StateGraph` with linear edges (D28).
+"""The ingest graph: the nodes of §V.1 as a LangGraph `StateGraph`, with the section fan-out (D9).
 
-Sequential is not not-a-graph. P1 replaces the edges with dynamic dispatch instead of rewriting
-eleven node signatures, which is the whole reason the graph exists at P0.
+Surface verified against langgraph 1.2.11 (P0-F17, P-1-F32), not guessed: `StateGraph` takes a
+dataclass state, async nodes require `ainvoke`, **a linear node must return its state — mutating in
+place and returning `None` silently discards the change**, and `Send` carries a payload that
+replaces the target node's input.
 
-Surface verified against langgraph 1.2.11 (P0-F17), not guessed: `StateGraph` takes a dataclass
-state, async nodes require `ainvoke`, and **a node must return its state — mutating in place and
-returning `None` silently discards the change.** Every node here returns `RunState`.
-
-One conditional edge, not a fan-out: `dedupe` routes to `END` when the paper is already committed,
-which §VIII.3 requires. D28 forbids dynamic dispatch at P0, not a static two-way branch.
+The fan-out workers are the exception to that return rule: a branch running in parallel returns a
+partial dict naming only the reducer-annotated slot, because a full state from two branches at once
+is a concurrent update to every unannotated field.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Send
 
 from src.ingest import nodes
 from src.ingest.state import RunState
@@ -38,10 +39,17 @@ def build_graph(
     char_ceiling: int,
     temperature: float,
     max_output_tokens: int,
+    fanout_limit: int,
     replace: bool,
     wordlist: frozenset[str] | None,
 ) -> Any:
-    """Compile the ingest graph. Node extras are closed over; a node takes state and returns state."""
+    """Compile the ingest graph. Node extras are closed over; a node takes state and returns state.
+
+    `fanout_limit` has no default here or anywhere above it: a shared concurrency bound is stated by
+    its caller, never inherited from a convenient constant.
+    """
+    # One semaphore per compiled graph, i.e. per run.
+    fanout = asyncio.Semaphore(fanout_limit)
 
     def node(name: str, fn):
         # async, even though the work is synchronous: LangGraph runs a sync node in a worker thread,
@@ -61,18 +69,26 @@ def build_graph(
             await nodes.fetch(state, path=path, tools=executor.proxy("fetch"), cache_dir=cache_dir)
         return state
 
-    async def extract_node(state: RunState) -> RunState:
-        await nodes.extract_and_summarize(
-            state, executor, temperature=temperature, max_output_tokens=max_output_tokens
+    async def extract_section_node(job: dict[str, Any]) -> dict[str, Any]:
+        async with fanout:
+            result = await nodes.extract_section(job, executor)
+        return {"section_results": [result]}
+
+    def dispatch_sections(state: RunState) -> list[Send] | str:
+        jobs = nodes.section_jobs(
+            state, temperature=temperature, max_output_tokens=max_output_tokens
         )
-        return state
+        if not jobs:
+            return "reduce"
+        return [Send("extract_section", job) for job in jobs]
 
     graph = StateGraph(RunState)
     graph.add_node("fetch", fetch_node)
     graph.add_node("dedupe", node("dedupe", lambda s: nodes.dedupe(s, conn)))
     graph.add_node("parse", node("parse", lambda s: nodes.parse(s, path=Path(s.local_path), wordlist=wordlist)))
     graph.add_node("split", node("split", lambda s: nodes.split(s, char_floor=char_floor, char_ceiling=char_ceiling)))
-    graph.add_node("extract", extract_node)
+    # ignore: the worker's input is the Send payload, not the graph state add_node is typed against.
+    graph.add_node("extract_section", extract_section_node)  # type: ignore[arg-type]
     graph.add_node("reduce", node("reduce", nodes.reduce))
     graph.add_node("entity_link", node("entity_link", nodes.entity_link))
     graph.add_node("scan", node("scan", nodes.scan))
@@ -86,10 +102,14 @@ def build_graph(
         lambda s: END if (s.already_committed and not replace) else "parse",
         {END: END, "parse": "parse"},
     )
+    graph.add_conditional_edges(
+        "split",
+        dispatch_sections,
+        {"extract_section": "extract_section", "reduce": "reduce"},
+    )
     for source, target in (
         ("parse", "split"),
-        ("split", "extract"),
-        ("extract", "reduce"),
+        ("extract_section", "reduce"),
         ("reduce", "entity_link"),
         ("entity_link", "scan"),
         ("scan", "validate"),
@@ -112,6 +132,7 @@ async def run_ingest(
     char_ceiling: int,
     temperature: float,
     max_output_tokens: int,
+    fanout_limit: int,
     replace: bool = False,
     wordlist: frozenset[str] | None = None,
 ) -> RunState:
@@ -125,6 +146,7 @@ async def run_ingest(
         char_ceiling=char_ceiling,
         temperature=temperature,
         max_output_tokens=max_output_tokens,
+        fanout_limit=fanout_limit,
         replace=replace,
         wordlist=wordlist,
     )

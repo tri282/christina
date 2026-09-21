@@ -1,8 +1,9 @@
-"""The graph end to end on the fake adapter: anchored output, dedupe, and the budget trip."""
+"""The graph end to end on the fake adapter: anchored output, dedupe, the budget trip, the fan-out."""
 
 from __future__ import annotations
 
 import asyncio
+import random
 from pathlib import Path
 
 import pytest
@@ -14,9 +15,10 @@ from src.hub.runs import append_steps, finish_run, get_run, get_steps, start_run
 from src.ingest.graph import run_ingest
 from src.ingest.state import RunState
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
-from src.mediation.executor import Executor
+from src.mediation.executor import CallFailed, Executor
 from src.mediation.trace import totals_from_steps
-from src.providers.fake import FakeProvider
+from src.providers.contract import ProviderError
+from src.providers.fake import FAKE_CAPS, FakeProvider
 
 PDF = Path("data/probe/attention.pdf")
 RUN_ID = "run-1"
@@ -29,7 +31,8 @@ def conn(tmp_path):
     c.close()
 
 
-def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: str = RUN_ID) -> tuple[RunState, Executor]:
+def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: str = RUN_ID,
+           fanout_limit: int = 4) -> tuple[RunState, Executor]:
     provider = FakeProvider()
     executor = Executor(
         run_id=run_id,
@@ -42,7 +45,7 @@ def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: st
     # run_ingest returns a NEW state: LangGraph works on copies, so the object passed in stays stale.
     state = asyncio.run(
         run_ingest(state, conn, executor, path=PDF, char_floor=500, char_ceiling=12_000,
-                   temperature=0.0, max_output_tokens=512, replace=replace)
+                   temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, replace=replace)
     )
     append_steps(conn, executor.steps)
     finish_run(conn, run_id, status=state.status, totals=totals_from_steps(executor.steps), partial=bool(state.holes))
@@ -145,8 +148,141 @@ def test_each_step_is_persisted_as_it_happens(conn):
 
     state = RunState(run_id="run-live", target=str(PDF), source="local", source_format="pdf")
     asyncio.run(run_ingest(state, conn, executor, path=PDF, char_floor=500, char_ceiling=12_000,
-                           temperature=0.0, max_output_tokens=512, replace=False))
+                           temperature=0.0, max_output_tokens=512, fanout_limit=4, replace=False))
 
     rows = get_steps(conn, "run-live")
     assert len(rows) == len(executor.steps) > 0
     assert seen == [r["seq"] for r in rows]
+
+
+# --- fan-out (D9, P-1-F32) ------------------------------------------------
+
+SECTIONS = 6
+BUDGET = TrajectoryBudget(max_steps=200, max_wall_s=120.0, max_tokens=200_000, max_usd=None)
+
+
+def paper_html(tmp_path: Path) -> Path:
+    """Six top-level sections, each long enough to survive the char floor and yield fake claims."""
+    body = "".join(
+        f"<section><h2>{i} Section {i}</h2><p>"
+        + " ".join(
+            f"Section {i} sentence {j} reports a measured improvement of {i}.{j} points on the suite."
+            for j in range(6)
+        )
+        + "</p></section>"
+        for i in range(1, SECTIONS + 1)
+    )
+    path = tmp_path / "paper.html"
+    path.write_text(f"<html><head><title>Fanout</title></head><body>{body}</body></html>", encoding="utf-8")
+    return path
+
+
+class OrderedFake:
+    """`FakeProvider` with a per-call delay, so the workers finish in an order the test chose.
+
+    A shuffled *input* list would prove nothing: the claim under test is that completion order
+    cannot reach the answer, so completion order is what has to move.
+    """
+
+    name = "fake"
+    model = "fake-1"
+    caps = FAKE_CAPS
+
+    def __init__(self, delays: list[float], *, fail: dict[int, Exception] | None = None) -> None:
+        self._inner = FakeProvider()
+        self._delays = delays
+        self._fail = fail or {}
+        self.calls = 0
+        self.finished: list[str] = []
+        self.in_flight = 0
+        self.peak_in_flight = 0
+
+    def estimate_notional(self, req) -> float:
+        return 0.0
+
+    async def complete(self, req):
+        seq = self.calls
+        self.calls += 1
+        self.in_flight += 1
+        self.peak_in_flight = max(self.peak_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(self._delays[seq % len(self._delays)])
+            failure = next((e for idx, e in self._fail.items() if f"Section {idx} " in req.messages[0].content), None)
+            if failure is not None:
+                raise failure
+            response = await self._inner.complete(req)
+        finally:
+            self.in_flight -= 1
+        # Recorded after the await: this is the completion order, not the dispatch order.
+        self.finished.append(req.messages[0].content[:80])
+        return response
+
+
+def fanout_ingest(tmp_path: Path, provider: OrderedFake, *, run_id: str, fanout_limit: int) -> RunState:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    conn = open_hub(tmp_path / f"{run_id}.db", busy_timeout_ms=5_000)
+    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider}, ledger=BudgetLedger(BUDGET))
+    path = paper_html(tmp_path)
+    start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
+              prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15")
+    try:
+        return asyncio.run(
+            run_ingest(RunState(run_id=run_id, target=str(path), source="local", source_format="html"),
+                       conn, executor, path=path, char_floor=200, char_ceiling=5_000,
+                       temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit)
+        )
+    finally:
+        conn.close()
+
+
+def merged_record(state: RunState) -> tuple:
+    return (
+        [(c.text, c.kind, c.span_index, c.char_start, c.char_end) for c in state.claims],
+        [(m.name, m.description, m.span_index) for m in state.methods],
+        [(p.section, p.markdown) for p in state.prose],
+        list(state.holes),
+    )
+
+
+def test_reduce_is_deterministic_across_shuffled_completion_orders(tmp_path):
+    """C3, the gating check: fixed worker outputs, no model, ten completion orders, zero diffs (D9)."""
+    rng = random.Random(20260921)
+    base = [0.001 * i for i in range(2 * SECTIONS)]
+    records, orders = [], []
+    for run in range(10):
+        delays = base[:]
+        rng.shuffle(delays)
+        provider = OrderedFake(delays)
+        state = fanout_ingest(tmp_path / f"r{run}", provider, run_id=f"run-{run}", fanout_limit=SECTIONS)
+        records.append(merged_record(state))
+        orders.append(tuple(provider.finished))
+
+    assert len(set(orders)) > 1, "the workers never finished out of order; the test proves nothing"
+    assert records.count(records[0]) == 10
+    assert records[0][0] and records[0][2]
+
+
+def test_the_semaphore_bounds_the_number_of_workers_in_flight(tmp_path):
+    provider = OrderedFake([0.02] * (2 * SECTIONS))
+    state = fanout_ingest(tmp_path, provider, run_id="run-bound", fanout_limit=2)
+    assert len(state.sections) == SECTIONS
+    assert provider.peak_in_flight == 2  # bounded, and the bound was actually reached
+    # Every linear node after the fan-out re-writes the slot; the reducer merges by index, so the
+    # results are not duplicated on the way to persist.
+    assert len(state.section_results) == SECTIONS
+
+
+def test_a_held_section_becomes_a_hole_and_the_rest_of_the_paper_survives(tmp_path):
+    provider = OrderedFake([0.0] * (2 * SECTIONS), fail={3: ProviderError("upstream 500", status=500)})
+    state = fanout_ingest(tmp_path, provider, run_id="run-hold", fanout_limit=SECTIONS)
+    assert state.holes == [2]  # section idx is zero-based; the failing heading is "3 Section 3"
+    assert state.status == "partial"
+    assert len(state.prose) == SECTIONS - 1
+    assert state.claims
+
+
+def test_a_fatal_call_failure_aborts_the_run(tmp_path):
+    """A bad key fails every call identically: holding each section in turn buys one fact."""
+    provider = OrderedFake([0.0] * (2 * SECTIONS), fail={3: ProviderError("bad key", status=401)})
+    with pytest.raises(CallFailed):
+        fanout_ingest(tmp_path, provider, run_id="run-fatal", fanout_limit=SECTIONS)

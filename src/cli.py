@@ -94,7 +94,7 @@ def ingest(args: argparse.Namespace) -> int:
                     state, conn, executor, path=path, cache_dir=CACHE_DIR,
                     char_floor=settings.section_char_floor, char_ceiling=settings.section_char_ceiling,
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
-                    replace=args.replace,
+                    fanout_limit=settings.fanout_limit, replace=args.replace,
                 )
             )
             status = state.status

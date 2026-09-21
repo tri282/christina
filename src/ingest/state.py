@@ -8,7 +8,7 @@ node list is fixed by the design's §V.1. Ids in here originate from the run, ne
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Annotated, Any
 
 from src.hub.models import (
     ClaimInput,
@@ -31,6 +31,35 @@ class Section:
     @property
     def chars(self) -> int:
         return self.char_end - self.char_start
+
+
+@dataclass
+class SectionResult:
+    """One fan-out worker's output, and nothing else (D9, P-1-F32).
+
+    A worker carries model output home rather than writing rows itself, so `reduce` can apply the
+    sections in index order and the merged record cannot depend on which worker finished first.
+    `held_on` names the call that held the section: an extract hold has no payload, a summarize hold
+    still has the extract's.
+    """
+
+    idx: int
+    parsed: dict[str, Any] | None = None
+    summary: str | None = None
+    held_on: str | None = None
+
+
+def merge_section_results(
+    left: list[SectionResult], right: list[SectionResult]
+) -> list[SectionResult]:
+    """Append each section's result once, by index.
+
+    Not `operator.add`: LangGraph turns a dataclass return into a write of **every** field, so each
+    linear node downstream of the fan-out re-writes this channel and a plain append would duplicate
+    the whole list on every hop. Merging by index is also what makes a resumed run idempotent.
+    """
+    seen = {result.idx for result in left}
+    return left + [result for result in right if result.idx not in seen]
 
 
 @dataclass
@@ -72,6 +101,9 @@ class RunState:
     spans: list[SpanInput] = field(default_factory=list)
     sections: list[Section] = field(default_factory=list)
     split_strategy: str = ""
+    #: The fan-out's merge slot. Annotated, because parallel branches may only write a channel that
+    #: carries a reducer; every other field here is written by exactly one node.
+    section_results: Annotated[list[SectionResult], merge_section_results] = field(default_factory=list)
 
     claims: list[ClaimInput] = field(default_factory=list)
     methods: list[MethodInput] = field(default_factory=list)
