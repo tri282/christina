@@ -105,7 +105,8 @@ def ingest(args: argparse.Namespace) -> int:
         finally:
             finish_run(
                 conn, run_id, status=status, totals=totals_from_steps(executor.steps),
-                partial=bool(state.holes), proposed=state.proposed,
+                partial=bool(state.holes) or state.tripped_ceiling is not None,
+                proposed=state.proposed,
             )
 
     _report(state, executor, run_id, status)
@@ -117,6 +118,8 @@ def _report(state: RunState, executor: Executor, run_id: str, status: str) -> No
     totals = totals_from_steps(executor.steps)
     notional = "None (poisoned)" if totals.usd_notional is None else f"{totals.usd_notional:.6f}"
     print(f"\nrun {run_id}  status={status}  paper_id={state.paper_id}")
+    if state.tripped_ceiling is not None:
+        print(f"  BUDGET     : tripped on {state.tripped_ceiling}; the run is partial")
     print(f"  sections   : {len(state.sections)} by {state.split_strategy}, {len(state.holes)} held")
     print(f"  spine      : {len(state.spans)} spans, {len(state.claims)} claims, "
           f"{len(state.methods)} methods, {len(state.mentions)} mentions, {len(state.prose)} prose")

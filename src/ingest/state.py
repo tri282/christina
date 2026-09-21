@@ -115,6 +115,9 @@ class RunState:
     suspect_spans: list[SuspectSpan] = field(default_factory=list)
 
     holes: list[int] = field(default_factory=list)
+    #: The ceiling a budget trip stopped this run on, `None` if nothing tripped. A partial run says
+    #: which ceiling made it partial (D12); the sections it lost are `holes`.
+    tripped_ceiling: str | None = None
     already_committed: bool = False
     paper_id: int | None = None
     status: str = "complete"

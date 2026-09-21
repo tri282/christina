@@ -151,4 +151,10 @@ async def run_ingest(
         wordlist=wordlist,
     )
     result = await app.ainvoke(state)
-    return RunState(**result) if isinstance(result, dict) else result
+    final = RunState(**result) if isinstance(result, dict) else result
+    # Read off the ledger rather than threaded through the nodes: the ceiling belongs to the run, and
+    # the pure nodes stay pure (D12).
+    final.tripped_ceiling = executor.ledger.tripped
+    if final.tripped_ceiling is not None:
+        final.status = "partial"
+    return final

@@ -13,6 +13,7 @@ from src.providers.contract import (
     UNPRICED,
     Capabilities,
     Cost,
+    Message,
     ProviderError,
     Request,
     Response,
@@ -202,3 +203,100 @@ def test_an_unschedulable_reservation_leaves_a_row_and_is_fatal():
     assert exc.value.unschedulable is True
     assert len(ex.steps) == 1
     assert "8950" in (ex.steps[0].error or "")
+
+
+# --- cancellation (D13) ---------------------------------------------------
+
+class SlowProvider(FakeProvider):
+    """A provider that hangs until released, so a call can be cancelled while genuinely in flight."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.released = asyncio.Event()
+        self.cancelled = 0
+
+    async def complete(self, req: Request) -> Response:
+        self.calls += 1
+        try:
+            await self.released.wait()
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+        return await super().complete(req)
+
+
+def test_an_in_flight_call_settles_at_its_reservation_when_the_run_is_cancelled():
+    """D13: a cancelled call returns nothing to settle from, so the reservation stands as the upper
+    bound and the row says the usage is an estimate."""
+    provider = SlowProvider()
+    ex, _ = executor(provider)
+    reserved = _estimate_for(CALL_ARGS)
+
+    async def scenario():
+        call_task = asyncio.create_task(ex.call("extract", "model.complete:deep", CALL_ARGS))
+        while provider.calls == 0:
+            await asyncio.sleep(0)
+        ex.cancel.set()
+        with pytest.raises(CallFailed, match="cancelled"):
+            await call_task
+
+    with scope(run_id="run-1", node="extract"):
+        asyncio.run(scenario())
+
+    assert provider.cancelled == 1, "the provider task is cancelled, not left running"
+    assert ex.ledger.tokens == reserved, "the reservation is kept, never released"
+    assert ex.steps[0].usage_estimated is True
+    assert "cancelled" in (ex.steps[0].error or "")
+
+
+def test_a_budget_trip_cancels_the_calls_already_in_flight():
+    """A ceiling that waits for the call it tripped on is not a ceiling."""
+    provider = SlowProvider()
+    ex, _ = executor(provider, max_steps=1)
+
+    async def scenario():
+        in_flight = asyncio.create_task(ex.call("extract", "model.complete:deep", CALL_ARGS))
+        while provider.calls == 0:
+            await asyncio.sleep(0)
+        with pytest.raises(Denied):
+            await ex.call("extract", "model.complete:deep", CALL_ARGS)
+        assert ex.cancel.is_set()
+        with pytest.raises(CallFailed, match="cancelled on steps"):
+            await in_flight
+
+    with scope(run_id="run-1", node="extract"):
+        asyncio.run(scenario())
+
+
+def test_concurrent_workers_cannot_both_pass_a_check_only_one_fits_inside():
+    """Budget atomicity: the whole check-and-reserve is under one lock, so N workers racing a ceiling
+    that admits k of them leave exactly k allowed rows."""
+    provider = FakeProvider()
+    per_call = _estimate_for(CALL_ARGS)
+    ex, _ = executor(provider, max_tokens=per_call * 3, max_steps=100)
+
+    async def scenario():
+        results = await asyncio.gather(
+            *(ex.call("extract", "model.complete:deep", CALL_ARGS) for _ in range(10)),
+            return_exceptions=True,
+        )
+        return [r for r in results if not isinstance(r, BaseException)]
+
+    with scope(run_id="run-1", node="extract"):
+        allowed = asyncio.run(scenario())
+
+    assert len(allowed) == 3
+    assert provider.calls == 3, "a denied call never reaches the provider"
+    assert sum(1 for s in ex.steps if s.decision == "allow") == 3
+
+
+def _estimate_for(args: dict) -> int:
+    from src.mediation.executor import _estimate
+
+    return _estimate(
+        Request(
+            messages=[Message(role=r, content=c) for r, c in args["messages"]],
+            max_output_tokens=args["max_output_tokens"],
+            temperature=args["temperature"],
+        )
+    )

@@ -68,6 +68,9 @@ class Executor:
     capabilities: dict[str, frozenset[str]] = field(default_factory=lambda: dict(CAPABILITIES))
     steps: list[RunStep] = field(default_factory=list)
     operator_target: str | None = None
+    #: Set by a budget trip, and by the operator's signal at B3. Once set it is never cleared: a run
+    #: that has decided to stop does not resume mid-flight (D13).
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
     #: Called with each row as it is built, so a killed run still leaves its trace.
     on_step: Callable[[RunStep], None] | None = None
 
@@ -135,6 +138,9 @@ class Executor:
         try:
             lease = await self.ledger.reserve(tokens=estimated_tokens, usd_notional=estimated_usd)
         except BudgetExceeded as exc:
+            # The trip stops the calls already in flight too, not only the ones not yet leased: a
+            # ceiling that waits for the call it tripped on is not a ceiling (D13).
+            self.cancel.set()
             self._row(
                 node, tool, args, _budget_denial(verdict, exc), tier=tier, model=provider.model,
                 prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
@@ -143,7 +149,19 @@ class Executor:
 
         started = time.monotonic()
         try:
-            response = await provider.complete(req)
+            response = await self._complete_or_cancel(provider, req)
+        except RunCancelled:
+            # D13: the provider metered whatever it had done, and a cancelled call returns nothing to
+            # settle from. Keeping the reservation records the upper bound instead of forgetting it.
+            self.ledger.settle_at_reservation(lease)
+            self._row(
+                node, tool, args, verdict, tier=tier, model=provider.model,
+                prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
+                latency_ms=int((time.monotonic() - started) * 1000),
+                error=f"cancelled on {self.ledger.tripped or 'signal'}",
+                usage_estimated=True,
+            )
+            raise CallFailed(f"cancelled on {self.ledger.tripped or 'signal'}") from None
         except (ProviderError, LimitError) as exc:
             # LimitError included deliberately: a reservation larger than the whole per-minute
             # ceiling can never be scheduled, and it must leave a row like any other failed call.
@@ -175,6 +193,24 @@ class Executor:
             latency_ms=int((time.monotonic() - started) * 1000),
         )
         return response
+
+    async def _complete_or_cancel(self, provider: ModelProvider, req: Request) -> Response:
+        """Await the call, or give it up the moment the run is cancelled (D13).
+
+        The provider task is cancelled rather than left to finish: the cancellation exists to stop
+        spending, and a run that waits for its in-flight calls has not stopped.
+        """
+        call = asyncio.ensure_future(provider.complete(req))
+        cancelled = asyncio.ensure_future(self.cancel.wait())
+        try:
+            await asyncio.wait({call, cancelled}, return_when=asyncio.FIRST_COMPLETED)
+            if call.done():
+                return call.result()
+            raise RunCancelled
+        finally:
+            for task in (call, cancelled):
+                if not task.done():
+                    task.cancel()
 
     def _row(self, node: str, tool: str, args: dict[str, Any], verdict: Decision, **extra: Any) -> None:
         row = RunStep(
@@ -215,6 +251,10 @@ class CallFailed(RuntimeError):
     @property
     def fatal(self) -> bool:
         return self.unschedulable or self.status in self.FATAL_STATUSES
+
+
+class RunCancelled(RuntimeError):
+    """The run stopped while this call was in flight: a budget trip, or the operator's signal."""
 
 
 class Denied(RuntimeError):

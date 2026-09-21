@@ -218,10 +218,12 @@ class OrderedFake:
         return response
 
 
-def fanout_ingest(tmp_path: Path, provider: OrderedFake, *, run_id: str, fanout_limit: int) -> RunState:
+def fanout_ingest(
+    tmp_path: Path, provider: OrderedFake, *, run_id: str, fanout_limit: int, budget: TrajectoryBudget = BUDGET
+) -> RunState:
     tmp_path.mkdir(parents=True, exist_ok=True)
     conn = open_hub(tmp_path / f"{run_id}.db", busy_timeout_ms=5_000)
-    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider}, ledger=BudgetLedger(BUDGET))
+    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider}, ledger=BudgetLedger(budget))
     path = paper_html(tmp_path)
     start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
               prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15")
@@ -286,3 +288,16 @@ def test_a_fatal_call_failure_aborts_the_run(tmp_path):
     provider = OrderedFake([0.0] * (2 * SECTIONS), fail={3: ProviderError("bad key", status=401)})
     with pytest.raises(CallFailed):
         fanout_ingest(tmp_path, provider, run_id="run-fatal", fanout_limit=SECTIONS)
+
+
+def test_a_budget_trip_reduces_with_the_slots_it_has_and_names_the_ceiling(tmp_path):
+    """D12/D13: the trip holds the sections it could not lease, and the run says which ceiling."""
+    provider = OrderedFake([0.0] * SECTIONS)
+    budget = TrajectoryBudget(max_steps=3, max_wall_s=120.0, max_tokens=200_000, max_usd=None)
+    state = fanout_ingest(tmp_path, provider, run_id="trip", fanout_limit=2, budget=budget)
+
+    assert state.tripped_ceiling == "steps"
+    assert state.status == "partial"
+    assert state.holes, "the sections that could not lease are held, not silently dropped"
+    assert len(state.holes) < SECTIONS, "the slots that did lease still reduce"
+    assert provider.calls <= 3
