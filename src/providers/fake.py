@@ -10,7 +10,15 @@ from __future__ import annotations
 import json
 import re
 
-from src.providers.contract import FREE, Capabilities, Request, Response, Usage
+from src.providers.contract import (
+    FREE,
+    Capabilities,
+    ProviderError,
+    Request,
+    Response,
+    Usage,
+)
+from src.providers.limits import LimitError
 
 FAKE_CAPS = Capabilities(
     structured_output="native",
@@ -82,3 +90,60 @@ class FakeProvider:
             model=self.model,
             cost=FREE,
         )
+
+
+class FaultProvider:
+    """Wraps any adapter and injects failures, so a trip, a retry or a held section is testable with
+    nothing running.
+
+    The spec is `<status>:<count>` — `429:2` fails the first two matching calls with HTTP 429. Not
+    mitya's injector: that one is bound to `generate()` and `GenerationStream`, neither of which
+    exists here (D16). `match` narrows injection to calls whose prompt contains it, which is how one
+    section is held while the rest of a fan-out succeeds.
+    """
+
+    def __init__(self, inner: object, spec: str, *, match: str | None = None) -> None:
+        status, _, count = spec.partition(":")
+        self._inner = inner
+        self._status = int(status)
+        self._remaining = int(count or 1)
+        self._match = match
+        self.injected = 0
+
+    @property
+    def name(self) -> str:
+        return getattr(self._inner, "name", "fake")
+
+    @property
+    def model(self) -> str:
+        return getattr(self._inner, "model", "fake-1")
+
+    @property
+    def caps(self) -> Capabilities:
+        return getattr(self._inner, "caps", FAKE_CAPS)
+
+    @property
+    def calls(self) -> int:
+        return getattr(self._inner, "calls", 0) + self.injected
+
+    def estimate_notional(self, req: Request) -> float | None:
+        return self._inner.estimate_notional(req)  # type: ignore[attr-defined]
+
+    async def complete(self, req: Request) -> Response:
+        if self._remaining and self._matches(req):
+            self._remaining -= 1
+            self.injected += 1
+            raise self._error()
+        return await self._inner.complete(req)  # type: ignore[attr-defined]
+
+    def _matches(self, req: Request) -> bool:
+        if self._match is None:
+            return True
+        return any(self._match in message.content for message in req.messages)
+
+    def _error(self) -> Exception:
+        # A 429 is a limiter signal, not a transport fault: the executor treats the two differently
+        # and a test that conflates them proves nothing about either.
+        if self._status == 429:
+            return LimitError(f"injected {self._status}", status=self._status)
+        return ProviderError(f"injected {self._status}", status=self._status)

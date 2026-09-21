@@ -170,3 +170,21 @@ def test_deleting_a_paper_takes_its_spine_with_it(conn):
     conn.execute("DELETE FROM paper WHERE id = ?", (paper_id,))
     assert conn.execute("SELECT count(*) FROM claim").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM span").fetchone()[0] == 0
+
+
+def test_a_reader_sees_the_pre_commit_snapshot_while_a_write_is_open(tmp_path):
+    """WAL, C3: `serve` reading during an ingest's commit is never blocked and never sees a torn
+    write — it sees the snapshot from before the transaction (D8, docs/05 §IV)."""
+    writer = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    reader = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    try:
+        before = reader.execute("SELECT count(*) FROM paper").fetchone()[0]
+        writer.execute("BEGIN IMMEDIATE")
+        _paper(writer)
+        # The reader is not blocked by the open write transaction, and does not see it yet.
+        assert reader.execute("SELECT count(*) FROM paper").fetchone()[0] == before
+        writer.commit()
+        assert reader.execute("SELECT count(*) FROM paper").fetchone()[0] == before + 1
+    finally:
+        writer.close()
+        reader.close()
