@@ -61,6 +61,8 @@ class RunState:
     source: str
     source_format: str
     sha256: str = ""
+    #: Where the bytes are on disk: the operator's file, or the arXiv download's cache entry.
+    local_path: str = ""
     title: str = ""
     year: int | None = None
 

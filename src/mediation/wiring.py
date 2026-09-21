@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import Executor
+from src.providers.arxiv import ArxivFetcher, is_arxiv_target
 from src.providers.contract import ModelProvider
 from src.providers.fake import FakeProvider
 from src.providers.pricing import RateCard
@@ -32,6 +33,10 @@ GROQ_RPM, GROQ_TPM, GROQ_RPD = 30, 8000, 1000
 #: count (`limits.py`): 500/day is ~$0.73 on gpt-oss-120b at P0's per-call averages. Operator
 #: ruling 2026-09-20; raise it deliberately, never to make a run fit.
 BASETEN_RPD = 500
+
+#: Re-exported: nothing outside this package may import `src/providers/` (invariant 1), and the CLI
+#: has to tell an arXiv target from a local path.
+__all__ = ["Wiring", "build", "is_arxiv_target"]
 
 #: Attempts per call, including the first.
 MAX_ATTEMPTS = 3
@@ -83,6 +88,7 @@ def build(
     if dry_run:
         fake: ModelProvider = FakeProvider()
         return Wiring(
+            # No fetcher: a dry run does not reach the network, for a paper any more than a model.
             executor=Executor(run_id=run_id, providers={"cheap": fake, "deep": fake}, ledger=ledger),
             rate_card=card.rate_card,
             provider_name="fake",
@@ -100,7 +106,12 @@ def build(
         for tier, model in (("cheap", tier_cheap_model), ("deep", tier_deep_model))
     }
     return Wiring(
-        executor=Executor(run_id=run_id, providers=providers, ledger=ledger),
+        executor=Executor(
+            run_id=run_id,
+            providers=providers,
+            ledger=ledger,
+            fetcher=ArxivFetcher(user_agent=user_agent, timeout_s=timeout_s),
+        ),
         rate_card=card.rate_card,
         provider_name=provider,
     )

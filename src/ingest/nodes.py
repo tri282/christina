@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 from src.hub.models import ClaimInput, MentionInput, MethodInput, ProseInput
 from src.hub.read import get_paper_by_sha256
@@ -85,13 +86,40 @@ SCAN_RULES = {
 
 
 # 1 -----------------------------------------------------------------------
-def fetch(state: RunState, *, path: Path) -> RunState:
-    """P0 handles the local-file case only; arXiv fetch is P1's first item (D19)."""
-    data = path.read_bytes()
+async def fetch(
+    state: RunState,
+    *,
+    path: Path | None = None,
+    tools: Any = None,
+    cache_dir: Path | None = None,
+) -> RunState:
+    """Acquire the paper. `path` is §V.0's local-file row; otherwise the target is an arXiv id.
+
+    The network fetch goes through the executor, so it passes `decide()`'s egress check before it
+    reaches arxiv.org (D19, docs/03-security-model.md §IV). Format order is mechanical, never
+    model-chosen, and the winner is recorded in `source_format`, which is answer-affecting.
+    """
+    if path is None:
+        if tools is None or cache_dir is None:
+            raise ValueError("an arXiv target needs the executor proxy and a cache directory")
+        got = await tools.call("fetch", target=state.target)
+        data = got.data
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        path = cache_dir / f"{got.paper_id.replace('/', '_')}{got.suffix}"
+        path.write_bytes(data)
+        state.source = "arxiv"
+        state.source_format = got.source_format
+    else:
+        data = path.read_bytes()
+        state.source = "local"
+        state.source_format = "html" if path.suffix.lower() in {".html", ".htm"} else "pdf"
+
     state.sha256 = hashlib.sha256(data).hexdigest()
-    state.source = "local"
-    state.source_format = "html" if path.suffix.lower() in {".html", ".htm"} else "pdf"
-    logger.info("fetched %s, %d bytes, sha256 %s", path.name, len(data), state.sha256[:12])
+    state.local_path = str(path)
+    logger.info(
+        "fetched %s as %s, %d bytes, sha256 %s",
+        state.target, state.source_format, len(data), state.sha256[:12],
+    )
     return state
 
 

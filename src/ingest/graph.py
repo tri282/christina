@@ -32,7 +32,8 @@ def build_graph(
     conn: sqlite3.Connection,
     executor: Executor,
     *,
-    path: Path,
+    path: Path | None,
+    cache_dir: Path | None,
     char_floor: int,
     char_ceiling: int,
     temperature: float,
@@ -54,6 +55,12 @@ def build_graph(
 
         return run
 
+    async def fetch_node(state: RunState) -> RunState:
+        # Async, unlike the other wrappers: the arXiv GET is awaited through the executor.
+        with scope(node="fetch"):
+            await nodes.fetch(state, path=path, tools=executor.proxy("fetch"), cache_dir=cache_dir)
+        return state
+
     async def extract_node(state: RunState) -> RunState:
         await nodes.extract_and_summarize(
             state, executor, temperature=temperature, max_output_tokens=max_output_tokens
@@ -61,9 +68,9 @@ def build_graph(
         return state
 
     graph = StateGraph(RunState)
-    graph.add_node("fetch", node("fetch", lambda s: nodes.fetch(s, path=path)))
+    graph.add_node("fetch", fetch_node)
     graph.add_node("dedupe", node("dedupe", lambda s: nodes.dedupe(s, conn)))
-    graph.add_node("parse", node("parse", lambda s: nodes.parse(s, path=path, wordlist=wordlist)))
+    graph.add_node("parse", node("parse", lambda s: nodes.parse(s, path=Path(s.local_path), wordlist=wordlist)))
     graph.add_node("split", node("split", lambda s: nodes.split(s, char_floor=char_floor, char_ceiling=char_ceiling)))
     graph.add_node("extract", extract_node)
     graph.add_node("reduce", node("reduce", nodes.reduce))
@@ -99,7 +106,8 @@ async def run_ingest(
     conn: sqlite3.Connection,
     executor: Executor,
     *,
-    path: Path,
+    path: Path | None = None,
+    cache_dir: Path | None = None,
     char_floor: int,
     char_ceiling: int,
     temperature: float,
@@ -112,6 +120,7 @@ async def run_ingest(
         conn,
         executor,
         path=path,
+        cache_dir=cache_dir,
         char_floor=char_floor,
         char_ceiling=char_ceiling,
         temperature=temperature,

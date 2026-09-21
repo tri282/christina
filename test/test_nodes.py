@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -46,7 +48,7 @@ def anchored(text: str = "a claim") -> RunState:
 def test_fetch_hashes_the_bytes_and_picks_the_format(tmp_path):
     f = tmp_path / "paper.pdf"
     f.write_bytes(b"%PDF-1.4 body")
-    s = nodes.fetch(state(), path=f)
+    s = asyncio.run(nodes.fetch(state(), path=f))
     assert len(s.sha256) == 64
     assert s.source_format == "pdf"
 
@@ -54,7 +56,39 @@ def test_fetch_hashes_the_bytes_and_picks_the_format(tmp_path):
 def test_fetch_recognises_html(tmp_path):
     f = tmp_path / "paper.html"
     f.write_text("<html></html>")
-    assert nodes.fetch(state(), path=f).source_format == "html"
+    assert asyncio.run(nodes.fetch(state(), path=f)).source_format == "html"
+
+
+class _Tools:
+    """The executor proxy `fetch` is handed. Records the call; no executor, no network."""
+
+    def __init__(self, got):
+        self.got = got
+        self.calls = []
+
+    async def call(self, tool, **args):
+        self.calls.append((tool, args))
+        return self.got
+
+
+def test_an_arxiv_target_is_fetched_through_the_executor_and_cached(tmp_path):
+    got = SimpleNamespace(
+        paper_id="cs/0101027", source_format="pdf", url="https://arxiv.org/pdf/cs/0101027",
+        suffix=".pdf", data=b"%PDF-1.4 body",
+    )
+    tools = _Tools(got)
+    s = asyncio.run(
+        nodes.fetch(state(target="cs/0101027"), tools=tools, cache_dir=tmp_path / "arxiv")
+    )
+    assert tools.calls == [("fetch", {"target": "cs/0101027"})]
+    assert (s.source, s.source_format) == ("arxiv", "pdf")
+    assert Path(s.local_path).read_bytes() == b"%PDF-1.4 body"
+    assert s.sha256 == hashlib.sha256(b"%PDF-1.4 body").hexdigest()
+
+
+def test_an_arxiv_target_without_the_proxy_refuses_rather_than_fetching_itself():
+    with pytest.raises(ValueError, match="executor proxy"):
+        asyncio.run(nodes.fetch(state(target="cs/0101027")))
 
 
 def test_dedupe_is_a_miss_on_an_empty_hub(conn):
@@ -64,11 +98,11 @@ def test_dedupe_is_a_miss_on_an_empty_hub(conn):
 
 
 def test_dedupe_hits_a_paper_already_committed(conn):
-    s = nodes.fetch(state(), path=PDF)
+    s = asyncio.run(nodes.fetch(state(), path=PDF))
     nodes.parse(s, path=PDF)
     nodes.persist(s, conn)
 
-    again = nodes.fetch(state(), path=PDF)
+    again = asyncio.run(nodes.fetch(state(), path=PDF))
     nodes.dedupe(again, conn)
     assert again.already_committed is True
     assert again.paper_id == s.paper_id
@@ -161,7 +195,7 @@ def test_persist_writes_the_spine_and_the_side_tables(conn):
     # rejects.run_id REFERENCES run(id): the metric needs a denominator, so a run must exist first.
     start_run(conn, run_id="r1", kind="ingest", target="t.pdf", config_version="c1",
               prompt_set_version="p1", code_rev="abc")
-    s = nodes.fetch(state(), path=PDF)
+    s = asyncio.run(nodes.fetch(state(), path=PDF))
     nodes.parse(s, path=PDF)
     s.claims = [ClaimInput("A claim from the paper.", "assertion", 0)]
     s.reject("validate", "schema_invalid", {"x": 1}, "for the record")
@@ -175,12 +209,12 @@ def test_persist_writes_the_spine_and_the_side_tables(conn):
 
 
 def test_persist_does_nothing_when_the_paper_is_already_committed(conn):
-    s = nodes.fetch(state(), path=PDF)
+    s = asyncio.run(nodes.fetch(state(), path=PDF))
     nodes.parse(s, path=PDF)
     nodes.persist(s, conn)
     before = conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"]
 
-    again = nodes.fetch(state(), path=PDF)
+    again = asyncio.run(nodes.fetch(state(), path=PDF))
     nodes.dedupe(again, conn)
     nodes.persist(again, conn)
     assert conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] == before

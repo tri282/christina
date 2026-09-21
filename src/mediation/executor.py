@@ -9,6 +9,7 @@ Only this package imports `src/providers/` — asserted by a grep test, not by c
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -18,6 +19,7 @@ from typing import Any
 from src.hub.models import RunStep
 from src.mediation.budget import BudgetExceeded, BudgetLedger
 from src.mediation.decide import CallContext, Decision, decide
+from src.providers.arxiv import ArxivFetcher, Fetched
 from src.providers.contract import (
     Message,
     ModelProvider,
@@ -37,6 +39,8 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "extract": frozenset({"model.complete:deep"}),
     "summarize": frozenset({"model.complete:cheap"}),
     "synthesize": frozenset({"model.complete:deep"}),
+    # EGRESS. decide() step 6 allows it only on a byte-identical operator target (docs/03 §IV).
+    "fetch": frozenset({"fetch"}),
 }
 
 
@@ -59,6 +63,8 @@ class Executor:
     run_id: str
     providers: dict[str, ModelProvider]
     ledger: BudgetLedger
+    #: None on a dry run: no fetcher, no network (D19).
+    fetcher: ArxivFetcher | None = None
     capabilities: dict[str, frozenset[str]] = field(default_factory=lambda: dict(CAPABILITIES))
     steps: list[RunStep] = field(default_factory=list)
     operator_target: str | None = None
@@ -86,7 +92,31 @@ class Executor:
         if tool.startswith("model.complete"):
             return await self._model_call(node, tool, args, verdict)
 
+        if tool == "fetch":
+            return await self._fetch(node, tool, args, verdict)
+
         raise Denied(Decision(verdict="deny", reason="unknown_tool"))
+
+    async def _fetch(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> Fetched:
+        """The only network path in ingest, and it runs after `decide()` has allowed the target."""
+        if self.fetcher is None:
+            raise CallFailed("no fetcher is bound: a dry run does not reach the network")
+
+        started = time.monotonic()
+        try:
+            result = await asyncio.to_thread(self.fetcher.fetch, args["target"])
+        except ProviderError as exc:
+            self._row(
+                node, tool, args, verdict,
+                latency_ms=int((time.monotonic() - started) * 1000), error=str(exc),
+            )
+            raise CallFailed(str(exc), status=getattr(exc, "status", None)) from exc
+
+        self._row(
+            node, tool, args, verdict,
+            latency_ms=int((time.monotonic() - started) * 1000),
+        )
+        return result
 
     async def _model_call(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> Response:
         tier = tool.partition(":")[2] or "cheap"

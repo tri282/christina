@@ -1,4 +1,4 @@
-"""`christina ingest <path>` — the P0 entry point.
+"""`christina ingest <target>` — a local file, or an arXiv id fetched per §V.0 (D19).
 
 `--dry-run` binds the fake adapter: no network, no spend, and the real validate/persist path still
 runs, so a dry run exercises the thing rather than a stub.
@@ -22,11 +22,15 @@ from src.mediation.budget import TrajectoryBudget
 from src.mediation.executor import Executor
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import build as build_wiring
+from src.mediation.wiring import is_arxiv_target
 from src.prompts.registry import prompt_set_version
 from src.settings import Settings
 from src.telemetry import configure_logging, new_run_id, scope
 
 logger = logging.getLogger(__name__)
+
+#: Where an arXiv download lands. Gitignored; `parse` reads the paper back off disk.
+CACHE_DIR = Path("data/arxiv")
 
 
 def code_rev() -> str:
@@ -42,7 +46,9 @@ def code_rev() -> str:
 def ingest(args: argparse.Namespace) -> int:
     configure_logging(logging.INFO)
     settings = Settings.from_env()
-    path = Path(args.path)
+    target = args.target
+    arxiv = is_arxiv_target(target)
+    path = None if arxiv else Path(target)
 
     budget = TrajectoryBudget(
         max_steps=args.max_steps, max_wall_s=args.max_wall_s,
@@ -62,12 +68,17 @@ def ingest(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
     )
     executor = wiring.executor
+    # Written once, before the graph starts, and immutable thereafter: `decide()` allows a fetch
+    # only when the tool's target is byte-identical to this (docs/03-security-model.md §IV).
+    executor.operator_target = target
     conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
-    state = RunState(run_id=run_id, target=str(path), source="local", source_format="pdf")
+    state = RunState(
+        run_id=run_id, target=target, source="arxiv" if arxiv else "local", source_format=""
+    )
 
     with scope(run_id=run_id):
         start_run(
-            conn, run_id=run_id, kind="ingest", target=str(path),
+            conn, run_id=run_id, kind="ingest", target=target,
             config_version=settings.config_version(), prompt_set_version=prompt_set_version(),
             code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5",
             eval_arm="dry-run" if args.dry_run else None,
@@ -80,7 +91,7 @@ def ingest(args: argparse.Namespace) -> int:
         try:
             state = asyncio.run(
                 run_ingest(
-                    state, conn, executor, path=path,
+                    state, conn, executor, path=path, cache_dir=CACHE_DIR,
                     char_floor=settings.section_char_floor, char_ceiling=settings.section_char_ceiling,
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
                     replace=args.replace,
@@ -121,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("ingest", help="ingest one local paper")
-    run.add_argument("path")
+    run.add_argument("target", help="a local file path, or an arXiv id (2401.12345, cs/0101027)")
     run.add_argument("--replace", action="store_true", help="delete and re-ingest a paper already in the hub")
     run.add_argument("--dry-run", action="store_true", help="fake adapter: no network, no spend")
     run.add_argument("--max-steps", type=int, required=True)
