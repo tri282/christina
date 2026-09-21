@@ -15,5 +15,10 @@ mypy==2.3.1
 
 # orchestration (D28); pulls httpx and langchain-core as transitive deps
 langgraph==1.2.11
+# SQLite checkpointer for LangGraph (U4, P-1-F33); pulls aiosqlite as a transitive dep
+langgraph-checkpoint-sqlite==3.1.1
+aiosqlite==0.22.1
+# transitive dep of langgraph-checkpoint-sqlite; NOT a deliberate choice yet (open question elsewhere)
+sqlite-vec==0.1.9
 
 # No HTTP client of our own: probes and the arXiv fetch use stdlib urllib (D19).
