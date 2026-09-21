@@ -34,6 +34,7 @@ ANSWER_AFFECTING = frozenset(
 OPERATIONAL = frozenset(
     {
         "hub_path",
+        "checkpoint_path",
         "busy_timeout_ms",
         "api_key",
         "user_agent",
@@ -60,6 +61,8 @@ class Settings(BaseModel):
     retriever_limit: int
 
     hub_path: str
+    #: The LangGraph checkpointer's own file, separate from `hub.db` (docs/04-data-model.md §IV.3).
+    checkpoint_path: str
     busy_timeout_ms: int
     api_key: SecretStr = Field(repr=False)
     user_agent: str

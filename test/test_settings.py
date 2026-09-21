@@ -17,6 +17,7 @@ ENV = {
     "CHRISTINA_SECTION_CHAR_CEILING": "12000",
     "CHRISTINA_RETRIEVER_LIMIT": "10",
     "CHRISTINA_HUB_PATH": "hub.db",
+    "CHRISTINA_CHECKPOINT_PATH": "checkpoints.db",
     "CHRISTINA_BUSY_TIMEOUT_MS": "5000",
     "CHRISTINA_API_KEY": "secret-value",
     "CHRISTINA_USER_AGENT": "christina/0.1",

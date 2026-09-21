@@ -18,6 +18,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
@@ -42,6 +43,7 @@ def build_graph(
     fanout_limit: int,
     replace: bool,
     wordlist: frozenset[str] | None,
+    checkpointer: Any,
 ) -> Any:
     """Compile the ingest graph. Node extras are closed over; a node takes state and returns state.
 
@@ -75,9 +77,17 @@ def build_graph(
         return {"section_results": [result]}
 
     def dispatch_sections(state: RunState) -> list[Send] | str:
-        jobs = nodes.section_jobs(
-            state, temperature=temperature, max_output_tokens=max_output_tokens
-        )
+        # A resumed run arrives with the first run's results already in the channel. A held result is
+        # not a result: its section is dispatched again, and the reducer lets the retry supersede it
+        # (§VIII.4).
+        done = {result.idx for result in state.section_results if result.held_on is None}
+        jobs = [
+            job
+            for job in nodes.section_jobs(
+                state, temperature=temperature, max_output_tokens=max_output_tokens
+            )
+            if job["idx"] not in done
+        ]
         if not jobs:
             return "reduce"
         return [Send("extract_section", job) for job in jobs]
@@ -118,7 +128,7 @@ def build_graph(
         graph.add_edge(source, target)
     graph.add_edge("persist", END)
 
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
 
 
 async def run_ingest(
@@ -128,6 +138,7 @@ async def run_ingest(
     *,
     path: Path | None = None,
     cache_dir: Path | None = None,
+    checkpoint_path: Path | str,
     char_floor: int,
     char_ceiling: int,
     temperature: float,
@@ -136,21 +147,32 @@ async def run_ingest(
     replace: bool = False,
     wordlist: frozenset[str] | None = None,
 ) -> RunState:
-    """Run the graph. `ainvoke` returns a dict of state fields, rebuilt into `RunState`."""
-    app = build_graph(
-        conn,
-        executor,
-        path=path,
-        cache_dir=cache_dir,
-        char_floor=char_floor,
-        char_ceiling=char_ceiling,
-        temperature=temperature,
-        max_output_tokens=max_output_tokens,
-        fanout_limit=fanout_limit,
-        replace=replace,
-        wordlist=wordlist,
-    )
-    result = await app.ainvoke(state)
+    """Run the graph on `state.thread_id`. `ainvoke` returns a dict of state fields, rebuilt into
+    `RunState`.
+
+    The thread id is the resume seam: a resumed run is a new `run` row (`D2`) but invokes the graph
+    on the **original** run's thread, because a new thread id would restore nothing and re-pay for
+    every section. `AsyncSqliteSaver` is async-native on aiosqlite and takes a chosen file path
+    (`P-1-F33`); the sync `SqliteSaver` cannot serve an async graph at all.
+    """
+    # Empty only when a caller built the state without one; the thread is then this run's own.
+    state.thread_id = state.thread_id or state.run_id
+    async with AsyncSqliteSaver.from_conn_string(str(checkpoint_path)) as saver:
+        app = build_graph(
+            conn,
+            executor,
+            path=path,
+            cache_dir=cache_dir,
+            char_floor=char_floor,
+            char_ceiling=char_ceiling,
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+            fanout_limit=fanout_limit,
+            replace=replace,
+            wordlist=wordlist,
+            checkpointer=saver,
+        )
+        result = await app.ainvoke(state, config={"configurable": {"thread_id": state.thread_id}})
     final = RunState(**result) if isinstance(result, dict) else result
     # Read off the ledger rather than threaded through the nodes: the ceiling belongs to the run, and
     # the pure nodes stay pure (D12).

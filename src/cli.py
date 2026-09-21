@@ -1,7 +1,8 @@
 """`christina ingest <target>` — a local file, or an arXiv id fetched per §V.0 (D19).
 
 `--dry-run` binds the fake adapter: no network, no spend, and the real validate/persist path still
-runs, so a dry run exercises the thing rather than a stub.
+runs, so a dry run exercises the thing rather than a stub. `--resume` opens a new run row on the
+original run's checkpoint thread (D2, docs/05-failure-and-recovery.md §V).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from src.hub.db import open_hub
 from src.hub.models import RunStep
-from src.hub.runs import append_steps, finish_run, start_run
+from src.hub.runs import append_steps, finish_run, get_run, start_run
 from src.ingest.graph import run_ingest
 from src.ingest.state import RunState
 from src.mediation.budget import TrajectoryBudget
@@ -55,6 +56,9 @@ def ingest(args: argparse.Namespace) -> int:
         max_tokens=args.max_tokens, max_usd=args.max_usd,
     )
     run_id = new_run_id()
+    # A resume is a new run row with `resumed_from` set, but it works the ORIGINAL run's checkpoint
+    # thread: a new thread id would restore nothing and re-pay for every section (D2, §VIII.4).
+    thread_id = args.resume or run_id
     wiring = build_wiring(
         run_id=run_id,
         provider=settings.provider,
@@ -72,8 +76,13 @@ def ingest(args: argparse.Namespace) -> int:
     # only when the tool's target is byte-identical to this (docs/03-security-model.md §IV).
     executor.operator_target = target
     conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    if args.resume is not None and get_run(conn, args.resume) is None:
+        logger.error("no run %s in this hub; nothing to resume", args.resume)
+        conn.close()
+        return 2
     state = RunState(
-        run_id=run_id, target=target, source="arxiv" if arxiv else "local", source_format=""
+        run_id=run_id, target=target, source="arxiv" if arxiv else "local", source_format="",
+        thread_id=thread_id,
     )
 
     with scope(run_id=run_id):
@@ -81,7 +90,7 @@ def ingest(args: argparse.Namespace) -> int:
             conn, run_id=run_id, kind="ingest", target=target,
             config_version=settings.config_version(), prompt_set_version=prompt_set_version(),
             code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5",
-            eval_arm="dry-run" if args.dry_run else None,
+            eval_arm="dry-run" if args.dry_run else None, resumed_from=args.resume,
         )
         def persist_step(row: RunStep) -> None:
             append_steps(conn, [row])
@@ -92,6 +101,7 @@ def ingest(args: argparse.Namespace) -> int:
             state = asyncio.run(
                 run_ingest(
                     state, conn, executor, path=path, cache_dir=CACHE_DIR,
+                    checkpoint_path=settings.checkpoint_path,
                     char_floor=settings.section_char_floor, char_ceiling=settings.section_char_ceiling,
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
                     fanout_limit=settings.fanout_limit, replace=args.replace,
@@ -138,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("target", help="a local file path, or an arXiv id (2401.12345, cs/0101027)")
     run.add_argument("--replace", action="store_true", help="delete and re-ingest a paper already in the hub")
     run.add_argument("--dry-run", action="store_true", help="fake adapter: no network, no spend")
+    run.add_argument("--resume", metavar="RUN_ID", default=None,
+                     help="resume RUN_ID's checkpoint as a new run; extracted sections are not re-paid for")
     run.add_argument("--max-steps", type=int, required=True)
     run.add_argument("--max-wall-s", type=float, required=True)
     run.add_argument("--max-tokens", type=int, required=True)

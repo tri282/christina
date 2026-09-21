@@ -506,10 +506,16 @@ def persist(state: RunState, conn, *, replace: bool = False) -> RunState:
 
 
 def _write_side_tables(state: RunState, conn) -> None:
-    """`rejects` and `suspect_span`, written here because persist is the only writer (§VIII.3)."""
+    """`rejects`, `suspect_span` and `ingest_section`, here because persist is the only writer (§VIII.3).
+
+    `ingest_section` is derived state rebuilt from the run's results, never read back for
+    correctness: it exists so an operator can ask which sections held without deserializing a
+    checkpoint blob (docs/04-data-model.md §II.4).
+    """
     from datetime import UTC, datetime
 
     now = datetime.now(UTC).isoformat(timespec="seconds")
+    status_by_idx = {r.idx: "held" if r.held_on is not None else "extracted" for r in state.section_results}
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.executemany(
@@ -533,6 +539,22 @@ def _write_side_tables(state: RunState, conn) -> None:
                 (span_ids[s.span_index], state.run_id, s.rule, s.matched_text, s.severity, now)
                 for s in state.suspect_spans
                 if s.span_index < len(span_ids)
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO ingest_section (run_id, paper_id, idx, name, status, checkpoint_ref, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    state.run_id,
+                    state.paper_id,
+                    section.idx,
+                    section.name,
+                    status_by_idx.get(section.idx, "pending"),
+                    state.thread_id,
+                    now,
+                )
+                for section in state.sections
             ],
         )
         conn.commit()

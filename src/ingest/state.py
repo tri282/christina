@@ -52,14 +52,20 @@ class SectionResult:
 def merge_section_results(
     left: list[SectionResult], right: list[SectionResult]
 ) -> list[SectionResult]:
-    """Append each section's result once, by index.
+    """Keep one result per section index, a successful retry superseding a held one.
 
     Not `operator.add`: LangGraph turns a dataclass return into a write of **every** field, so each
     linear node downstream of the fan-out re-writes this channel and a plain append would duplicate
-    the whole list on every hop. Merging by index is also what makes a resumed run idempotent.
+    the whole list on every hop. Merging by index is also what makes a resumed run idempotent, and
+    the supersede rule is what lets a resume retry a held section (§VIII.4) on a channel that can
+    only be written, never shrunk.
     """
-    seen = {result.idx for result in left}
-    return left + [result for result in right if result.idx not in seen]
+    merged = {result.idx: result for result in left}
+    for result in right:
+        current = merged.get(result.idx)
+        if current is None or (current.held_on is not None and result.held_on is None):
+            merged[result.idx] = result
+    return [merged[idx] for idx in sorted(merged)]
 
 
 @dataclass
@@ -89,6 +95,9 @@ class RunState:
     target: str
     source: str
     source_format: str
+    #: The checkpointer thread this run works on. On a resume it is the **original** run's id, not
+    #: this run's (D2, §VIII.4); empty means "use run_id".
+    thread_id: str = ""
     sha256: str = ""
     #: Where the bytes are on disk: the operator's file, or the arXiv download's cache entry.
     local_path: str = ""

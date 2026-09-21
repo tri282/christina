@@ -24,6 +24,12 @@ PDF = Path("data/probe/attention.pdf")
 RUN_ID = "run-1"
 
 
+def checkpoints(conn) -> str:
+    """The checkpointer's own file, beside whatever hub this connection opened (§IV.3)."""
+    hub = conn.execute("PRAGMA database_list").fetchone()["file"]
+    return str(Path(hub).with_name("checkpoints.db"))
+
+
 @pytest.fixture
 def conn(tmp_path):
     c = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
@@ -44,7 +50,8 @@ def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: st
               prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15")
     # run_ingest returns a NEW state: LangGraph works on copies, so the object passed in stays stale.
     state = asyncio.run(
-        run_ingest(state, conn, executor, path=PDF, char_floor=500, char_ceiling=12_000,
+        run_ingest(state, conn, executor, path=PDF, checkpoint_path=checkpoints(conn),
+                   char_floor=500, char_ceiling=12_000,
                    temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, replace=replace)
     )
     append_steps(conn, executor.steps)
@@ -147,7 +154,8 @@ def test_each_step_is_persisted_as_it_happens(conn):
     executor.on_step = lambda row: (append_steps(conn, [row]), seen.append(row.seq))[0] and None
 
     state = RunState(run_id="run-live", target=str(PDF), source="local", source_format="pdf")
-    asyncio.run(run_ingest(state, conn, executor, path=PDF, char_floor=500, char_ceiling=12_000,
+    asyncio.run(run_ingest(state, conn, executor, path=PDF, checkpoint_path=checkpoints(conn),
+                           char_floor=500, char_ceiling=12_000,
                            temperature=0.0, max_output_tokens=512, fanout_limit=4, replace=False))
 
     rows = get_steps(conn, "run-live")
@@ -230,7 +238,8 @@ def fanout_ingest(
     try:
         return asyncio.run(
             run_ingest(RunState(run_id=run_id, target=str(path), source="local", source_format="html"),
-                       conn, executor, path=path, char_floor=200, char_ceiling=5_000,
+                       conn, executor, path=path, checkpoint_path=tmp_path / "checkpoints.db",
+                       char_floor=200, char_ceiling=5_000,
                        temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit)
         )
     finally:
@@ -301,3 +310,121 @@ def test_a_budget_trip_reduces_with_the_slots_it_has_and_names_the_ceiling(tmp_p
     assert state.holes, "the sections that could not lease are held, not silently dropped"
     assert len(state.holes) < SECTIONS, "the slots that did lease still reduce"
     assert provider.calls <= 3
+
+
+# --- resume (§VIII.4, P-1-F33) --------------------------------------------
+
+HOLD_SECTION_3 = {3: ProviderError("upstream 500", status=500)}
+
+
+class CrashAtPersist:
+    """A hub connection that dies where a killed process dies: after the fan-out, before COMMIT.
+
+    That is the only state a resume is for. A run that reaches COMMIT leaves a `paper` row, and the
+    resume then exits at `dedupe` without re-running anything (§VIII.3).
+    """
+
+    def __init__(self, conn) -> None:
+        self._conn = conn
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def execute(self, sql, *args):
+        if sql.lstrip().upper().startswith("INSERT INTO PAPER"):
+            raise RuntimeError("process killed at persist")
+        return self._conn.execute(sql, *args)
+
+
+@pytest.fixture
+def resume_hub(tmp_path):
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    yield c
+    c.close()
+
+
+def resume_ingest(tmp_path, conn, *, run_id, thread_id, provider, resumed_from=None, crash=False):
+    path = paper_html(tmp_path)
+    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider},
+                        ledger=BudgetLedger(BUDGET))
+    start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
+              prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15",
+              resumed_from=resumed_from)
+    state = RunState(run_id=run_id, target=str(path), source="local", source_format="html",
+                     thread_id=thread_id)
+    return asyncio.run(
+        run_ingest(state, CrashAtPersist(conn) if crash else conn, executor, path=path,
+                   checkpoint_path=tmp_path / "checkpoints.db",
+                   char_floor=200, char_ceiling=5_000, temperature=0.0, max_output_tokens=512,
+                   fanout_limit=SECTIONS)
+    )
+
+
+def crashed_first_run(tmp_path, conn, provider) -> None:
+    """One run that extracts five sections, holds the sixth, and is killed before it commits."""
+    with pytest.raises(RuntimeError):
+        resume_ingest(tmp_path, conn, run_id="run-a", thread_id="run-a", provider=provider,
+                      crash=True)
+
+
+def test_a_held_section_is_retried_on_resume_and_can_succeed(tmp_path, resume_hub):
+    crashed_first_run(tmp_path, resume_hub, OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3))
+    healthy = OrderedFake([0.0] * (2 * SECTIONS))
+
+    state = resume_ingest(tmp_path, resume_hub, run_id="run-b", thread_id="run-a",
+                          provider=healthy, resumed_from="run-a")
+
+    assert state.holes == []
+    assert state.status == "complete"
+    assert len(state.prose) == SECTIONS
+    assert resume_hub.execute("SELECT status FROM paper").fetchone()["status"] == "complete"
+
+
+def test_a_section_that_holds_twice_stays_held_and_the_paper_is_partial(tmp_path, resume_hub):
+    crashed_first_run(tmp_path, resume_hub, OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3))
+    still_failing = OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3)
+
+    state = resume_ingest(tmp_path, resume_hub, run_id="run-b", thread_id="run-a",
+                          provider=still_failing, resumed_from="run-a")
+
+    assert state.holes == [2]  # zero-based; the failing heading is "3 Section 3"
+    assert state.status == "partial"
+    assert len(state.prose) == SECTIONS - 1
+    assert resume_hub.execute("SELECT status FROM paper").fetchone()["status"] == "partial"
+
+
+def test_an_extracted_section_is_not_re_run_on_resume(tmp_path, resume_hub):
+    """The whole point of the checkpointer: a resume never re-pays for finished LLM work."""
+    first = OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3)
+    crashed_first_run(tmp_path, resume_hub, first)
+    assert first.calls == 2 * SECTIONS - 1  # the held section never reached summarize
+
+    second = OrderedFake([0.0] * (2 * SECTIONS))
+    resume_ingest(tmp_path, resume_hub, run_id="run-b", thread_id="run-a", provider=second,
+                  resumed_from="run-a")
+
+    assert second.calls == 2, "only the held section is dispatched again: extract + summarize"
+
+
+def test_the_resumed_run_is_a_new_row_carrying_resumed_from(tmp_path, resume_hub):
+    """D2: its token columns are its own, so resume-pays-nothing-twice is a column read."""
+    crashed_first_run(tmp_path, resume_hub, OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3))
+    resume_ingest(tmp_path, resume_hub, run_id="run-b", thread_id="run-a",
+                  provider=OrderedFake([0.0] * (2 * SECTIONS)), resumed_from="run-a")
+
+    assert get_run(resume_hub, "run-b")["resumed_from"] == "run-a"
+    assert get_run(resume_hub, "run-a")["resumed_from"] is None
+
+
+def test_ingest_section_records_the_final_status_of_every_section(tmp_path, resume_hub):
+    crashed_first_run(tmp_path, resume_hub, OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3))
+    resume_ingest(tmp_path, resume_hub, run_id="run-b", thread_id="run-a",
+                  provider=OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3),
+                  resumed_from="run-a")
+
+    rows = resume_hub.execute(
+        "SELECT idx, status, checkpoint_ref FROM ingest_section WHERE run_id = 'run-b' ORDER BY idx"
+    ).fetchall()
+    assert [r["status"] for r in rows] == ["extracted", "extracted", "held", *["extracted"] * 3]
+    # The checkpoint the rows were derived from is the FIRST run's thread, not this run's id.
+    assert {r["checkpoint_ref"] for r in rows} == {"run-a"}
