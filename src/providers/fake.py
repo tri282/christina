@@ -43,6 +43,10 @@ class FakeProvider:
         self.calls = 0
         self._claims_per_section = claims_per_section
 
+    def estimate_notional(self, req: Request) -> float | None:
+        """A fake call is priced at a real zero, not unpriced: a dry run must reach the ceiling."""
+        return 0.0
+
     async def complete(self, req: Request) -> Response:
         self.calls += 1
         prompt = "\n".join(m.content for m in req.messages)

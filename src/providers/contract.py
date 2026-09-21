@@ -174,3 +174,11 @@ class ModelProvider(Protocol):
     caps: Capabilities
 
     async def complete(self, req: Request) -> Response: ...
+
+    def estimate_notional(self, req: Request) -> float | None:
+        """Notional USD for a call that has not happened yet, or None when unpriced.
+
+        The budget lease needs this BEFORE the call, and only the adapter holds the rate card. None
+        means no rate-card row, which under a `max_usd` ceiling is a deny, never a pass (D12).
+        """
+        ...

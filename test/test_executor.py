@@ -12,12 +12,16 @@ from src.providers.contract import (
     FREE,
     UNPRICED,
     Capabilities,
+    Cost,
     ProviderError,
     Request,
     Response,
     Usage,
 )
 from src.telemetry import scope
+
+#: A real, non-zero notional cost, so a max_usd ceiling has something to bite on.
+PRICED = Cost(usd_actual=0.002, usd_notional=0.002, metered=True, rate_card="test")
 
 CAPS = Capabilities(
     structured_output="native",
@@ -40,6 +44,9 @@ class FakeProvider:
         self._fail = fail
         self._cost = cost
         self._degraded = list(degraded)
+
+    def estimate_notional(self, req: Request) -> float | None:
+        return self._cost.usd_notional
 
     async def complete(self, req: Request) -> Response:
         self.calls += 1
@@ -119,6 +126,27 @@ def test_an_unpriced_call_reports_no_notional_rather_than_zero():
     ex, _ = executor(FakeProvider(cost=UNPRICED))
     call(ex)
     assert ex.steps[0].usd_notional is None
+
+
+def test_a_priced_call_passes_a_max_usd_ceiling_it_fits_under():
+    """The half nobody asserted: the ceiling must be reachable, not only deniable.
+
+    The executor reserved `args['usd_estimate']`, which no node has ever set, so every call under a
+    max_usd ceiling denied as budget:unpriced and the ceiling could only ever refuse. That is the
+    R117 shape - a control with a green test for its denial and no test for its pass. The adapter
+    holds the rate card, so it prices the pending call.
+    """
+    ex, provider = executor(FakeProvider(cost=PRICED), max_usd=1.0)
+    call(ex)
+    assert provider.calls == 1
+    assert ex.steps[0].decision == "allow"
+
+
+def test_an_unpriced_call_under_a_ceiling_is_still_denied():
+    ex, provider = executor(FakeProvider(cost=UNPRICED), max_usd=1.0)
+    with pytest.raises(Denied, match="unpriced"):
+        call(ex)
+    assert provider.calls == 0
 
 
 def test_a_degradation_is_stamped_on_the_row():

@@ -165,6 +165,17 @@ class OpenAICompatProvider:
             folded.insert(0, {"role": "user", "content": system})
         return folded, ["no_system_role"]
 
+    def estimate_notional(self, req: Request) -> float | None:
+        """Price the reservation, not the hoped-for usage: prompt estimate plus the output ceiling."""
+        prompt_tokens = sum(len(m.content) for m in req.messages) // _CHARS_PER_TOKEN
+        return self._rate_card.cost(
+            provider=self.name,
+            model=self.model,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=req.max_output_tokens,
+            metered=self._metered,
+        ).usd_notional
+
     def _estimate_tokens(self, messages: list[dict[str, str]]) -> int:
         return sum(len(m["content"]) for m in messages) // _CHARS_PER_TOKEN
 

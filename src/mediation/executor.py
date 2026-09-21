@@ -99,8 +99,11 @@ class Executor:
         )
 
         estimated_tokens = _estimate(req)
+        estimated_usd = args.get("usd_estimate")
+        if estimated_usd is None:
+            estimated_usd = provider.estimate_notional(req)
         try:
-            lease = await self.ledger.reserve(tokens=estimated_tokens, usd_notional=args.get("usd_estimate"))
+            lease = await self.ledger.reserve(tokens=estimated_tokens, usd_notional=estimated_usd)
         except BudgetExceeded as exc:
             self._row(
                 node, tool, args, _budget_denial(verdict, exc), tier=tier, model=provider.model,

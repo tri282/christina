@@ -98,6 +98,9 @@ class FakeProvider:
     model = "fake-1"
     caps = CAPS
 
+    def estimate_notional(self, req: Request) -> float | None:
+        return FREE.usd_notional
+
     async def complete(self, req: Request) -> Response:
         return Response(
             text="ok",
