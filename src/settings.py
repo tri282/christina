@@ -39,6 +39,7 @@ OPERATIONAL = frozenset(
         "user_agent",
         "log_level",
         "rate_card_path",
+        "fanout_limit",
     }
 )
 
@@ -64,6 +65,9 @@ class Settings(BaseModel):
     user_agent: str
     log_level: str
     rate_card_path: str
+    #: Section-extraction concurrency bound (asyncio.Semaphore limit). No default, by the same rule
+    #: as the rate-limit and budget ceilings: every caller states its own.
+    fanout_limit: int
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:

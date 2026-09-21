@@ -22,6 +22,7 @@ ENV = {
     "CHRISTINA_USER_AGENT": "christina/0.1",
     "CHRISTINA_LOG_LEVEL": "INFO",
     "CHRISTINA_RATE_CARD_PATH": "pricing/2026-09-15.json",
+    "CHRISTINA_FANOUT_LIMIT": "4",
 }
 
 
@@ -51,6 +52,10 @@ def test_config_version_moves_on_an_answer_affecting_change():
 
 def test_config_version_ignores_an_operational_change():
     assert settings().config_version() == settings(CHRISTINA_HUB_PATH="other.db").config_version()
+
+
+def test_config_version_ignores_a_fanout_limit_change():
+    assert settings().config_version() == settings(CHRISTINA_FANOUT_LIMIT="8").config_version()
 
 
 def test_the_api_key_does_not_render():
