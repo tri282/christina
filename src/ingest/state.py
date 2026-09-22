@@ -13,6 +13,7 @@ from typing import Annotated, Any
 from src.hub.models import (
     ClaimInput,
     DocTextInput,
+    FindingInput,
     MentionInput,
     MethodInput,
     PaperInput,
@@ -131,6 +132,26 @@ class RunState:
     paper_id: int | None = None
     status: str = "complete"
     error: str | None = None
+
+    #: Where the graph starts: `fetch` (the whole pipeline) or `consolidate` (D47 option B, a
+    #: persisted paper re-entered for consolidation only). `fetch`..`validate` are skipped on entry.
+    entry: str = "fetch"
+    #: `ingest` persists findings (through `persist` on a fresh paper, `replace_findings` on a
+    #: consolidate entry); `eval` skips every write and carries findings/rejects home in
+    #: `run.output_json` (D47 item 4, D56).
+    run_kind: str = "ingest"
+    eval_arm: str | None = None
+    #: This run's claim texts, local index = list position — the numbering `consolidate` shows a
+    #: model and the numbering `FindingInput.claim_indices` addresses (docs/03-security-model.md §V).
+    #: Populated by `split`/`reduce` on a `fetch` entry, or loaded from the hub on a `consolidate`
+    #: entry (`src/hub/read.get_claims`, `ORDER BY id`, matching `write.py`'s own `claim_ids` order).
+    claim_texts: list[str] = field(default_factory=list)
+    findings: list[FindingInput] = field(default_factory=list)
+    #: A finding a D52 check rejected before it ever became a `FindingInput`. Shares `Reject` and
+    #: `persist`'s existing rejects-table writer; `node` is always `"consolidate"`.
+    #: Markers present in a finding's text but absent from every support member (D52: reported, never
+    #: a reject). Keyed by the finding's position in `findings`, for the run's report only.
+    polarity_drift: dict[int, frozenset[str]] = field(default_factory=dict)
 
     def count_proposed(self, kind: str, n: int = 1) -> None:
         self.proposed[kind] = self.proposed.get(kind, 0) + n

@@ -1,8 +1,11 @@
-"""The eleven ingest nodes of the design's §V.1, in order.
+"""The ingest graph's nodes of the design's §V.1, plus `consolidate` (D44, D47) between `validate`
+and `persist`, in order.
 
 Each takes and returns `RunState`, so binding them into a graph is edges only. Nodes hold no
 capability of their own: every model call goes through the executor, which asks `decide()` first.
-`scan` and `validate` write nothing — they put rows in state and `persist` writes them (D5).
+`scan`, `validate` and `consolidate` write nothing — they put rows in state and `persist` writes
+them (D5). `load_consolidate_entry` is not a graph node: it builds the state a `consolidate`-entry
+run starts from, before the graph runs at all (D47 option B).
 """
 
 from __future__ import annotations
@@ -14,8 +17,11 @@ from pathlib import Path
 from typing import Any
 
 from src.hub.models import ClaimInput, MentionInput, MethodInput, ProseInput
-from src.hub.read import get_paper_by_sha256
+from src.hub.read import get_claims, get_paper, get_paper_by_sha256
 from src.ingest.anchor import locate, normalize_with_map, span_containing
+from src.ingest.consolidate import (
+    consolidate,  # re-exported: graph.py's node wraps this
+)
 from src.ingest.names import normalize
 from src.ingest.parse import parse_html, parse_pdf
 from src.ingest.split import split as split_sections
@@ -23,6 +29,11 @@ from src.ingest.state import RunState, SectionResult, SuspectSpan
 from src.mediation.executor import CallFailed, Denied, Executor
 from src.prompts.registry import get as get_prompt
 from src.telemetry import scope
+
+__all__ = [
+    "consolidate", "dedupe", "entity_link", "extract_section", "fetch", "load_consolidate_entry",
+    "parse", "persist", "reduce", "scan", "section_jobs", "split", "validate",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -474,6 +485,9 @@ def validate(state: RunState) -> RunState:
 
     if state.holes:
         state.status = "partial"
+    # consolidate's own local-index numbering: post-validate, so a finding can never reference a
+    # claim `validate` just dropped.
+    state.claim_texts = [c.text for c in state.claims]
     logger.info(
         "validated: %d claims kept, %d rejects, %d proposed",
         len(state.claims),
@@ -483,11 +497,48 @@ def validate(state: RunState) -> RunState:
     return state
 
 
+# 10b ---------------------------------------------------------------------
+def load_consolidate_entry(conn, paper_id: int, *, run_id: str) -> RunState:
+    """Build the state a `consolidate`-entry run starts from: the persisted spine, read not built
+    (D47 option B). `fetch`..`validate` never run this session; `claim_texts`' local index is
+    `claim.id ORDER BY id`, the order `write.py`'s own `claim_ids` addresses, so a finding built here
+    maps back to the right row when `persist` calls `replace_findings`.
+    """
+    paper = get_paper(conn, paper_id)
+    if paper is None:
+        raise ValueError(f"no paper {paper_id} in this hub")
+    claims = get_claims(conn, paper_id)
+    return RunState(
+        run_id=run_id, target=paper.source_id, source=paper.source, source_format=paper.source_format,
+        thread_id=run_id, sha256=paper.sha256, title=paper.title, year=paper.year,
+        paper_id=paper.id, already_committed=True, status=paper.status,
+        entry="consolidate", claim_texts=[c.text for c in claims],
+    )
+
+
 # 11 ----------------------------------------------------------------------
 def persist(state: RunState, conn, *, replace: bool = False) -> RunState:
-    """One transaction. The only node holding WRITE, in the only graph that has it."""
+    """One transaction (two, on the `consolidate`-entry replace branch: the finding swap, then the
+    shared rejects/trace writer). The only node holding WRITE, in the only graph that has it.
+
+    `kind='eval'` writes nothing at all — its findings and rejects travel home in `run.output_json`,
+    built by the caller from `state.findings`/`state.rejects` (D47 item 4, D56).
+    """
     from src.hub.models import IngestRecord
     from src.hub.write import persist as write_paper
+    from src.hub.write import replace_findings
+
+    if state.run_kind == "eval":
+        logger.info("persist:eval, skipping every write")
+        return state
+
+    if state.entry == "consolidate":
+        if state.paper_id is None:
+            raise ValueError("a consolidate-entry state must already carry a paper_id")
+        claim_ids = [c.id for c in get_claims(conn, state.paper_id)]
+        replace_findings(conn, state.paper_id, state.run_id, claim_ids, state.findings)
+        _write_side_tables(state, conn)
+        return state
 
     if state.already_committed and not replace:
         logger.info("persist:already-committed, nothing written")
@@ -502,7 +553,10 @@ def persist(state: RunState, conn, *, replace: bool = False) -> RunState:
         mentions=state.mentions,
         prose=state.prose,
     )
-    state.paper_id = write_paper(conn, record, replace=replace)
+    state.paper_id = write_paper(
+        conn, record, replace=replace,
+        findings=state.findings or None, run_id=state.run_id if state.findings else None,
+    )
     _write_side_tables(state, conn)
     return state
 

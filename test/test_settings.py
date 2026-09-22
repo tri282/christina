@@ -17,6 +17,8 @@ ENV = {
     "CHRISTINA_SECTION_CHAR_CEILING": "12000",
     "CHRISTINA_RETRIEVER_LIMIT": "10",
     "CHRISTINA_CONSOLIDATION_RULES_VERSION": "cr1",
+    "CHRISTINA_CONSOLIDATION_ARM": "listing",
+    "CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS": "4096",
     "CHRISTINA_HUB_PATH": "hub.db",
     "CHRISTINA_CHECKPOINT_PATH": "checkpoints.db",
     "CHRISTINA_BUSY_TIMEOUT_MS": "5000",
@@ -57,12 +59,27 @@ def test_config_version_ignores_an_operational_change():
 
 
 def test_config_version_moves_when_cr1_becomes_cr2():
-    """D46 residual 6: cr1 joining ANSWER_AFFECTING is what moves config_version at P1b."""
+    """cr1 joining ANSWER_AFFECTING is what moves config_version (D46, D50)."""
     assert settings().config_version() != settings(CHRISTINA_CONSOLIDATION_RULES_VERSION="cr2").config_version()
 
 
 def test_config_version_ignores_a_fanout_limit_change():
     assert settings().config_version() == settings(CHRISTINA_FANOUT_LIMIT="8").config_version()
+
+
+def test_config_version_moves_when_the_consolidation_arm_changes():
+    """The tier-2 arm selector is answer-affecting (D51, D55)."""
+    assert (
+        settings().config_version()
+        != settings(CHRISTINA_CONSOLIDATION_ARM="tier1_only").config_version()
+    )
+
+
+def test_config_version_moves_when_consolidate_max_output_tokens_changes():
+    assert (
+        settings().config_version()
+        != settings(CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS="8192").config_version()
+    )
 
 
 def test_the_api_key_does_not_render():

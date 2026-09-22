@@ -39,6 +39,9 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "extract": frozenset({"model.complete:deep"}),
     "summarize": frozenset({"model.complete:cheap"}),
     "synthesize": frozenset({"model.complete:deep"}),
+    # Constrained JSON over a support set is the failure mode the cheap model has (D39's reading,
+    # applied by D47 item 2); a cheap-tier arm is P3's O5, not P1b's.
+    "consolidate": frozenset({"model.complete:deep"}),
     # EGRESS. decide() step 6 allows it only on a byte-identical operator target (docs/03 §IV).
     "fetch": frozenset({"fetch"}),
 }
@@ -76,6 +79,13 @@ class Executor:
 
     def proxy(self, node: str) -> ToolProxy:
         return ToolProxy(node=node, executor=self)
+
+    def note(self, node: str, tool: str, **extra: Any) -> None:
+        """A trace row for an event that made no call and asked no decision — e.g. D47 item 5's
+        `consolidate:skipped-partial` marker. Every check `decide()` would run on a call is moot
+        here, so this bypasses it rather than fabricate a verdict; `_row` is the same writer a real
+        call uses."""
+        self._row(node, tool, {}, Decision(verdict="allow"), **extra)
 
     async def call(self, node: str, tool: str, args: dict[str, Any], *, worker_idx: int | None = None) -> Any:
         ctx = CallContext(

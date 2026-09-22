@@ -52,7 +52,7 @@ def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: st
     state = asyncio.run(
         run_ingest(state, conn, executor, path=PDF, checkpoint_path=checkpoints(conn),
                    char_floor=500, char_ceiling=12_000,
-                   temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, replace=replace)
+                   temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024, replace=replace)
     )
     append_steps(conn, executor.steps)
     finish_run(conn, run_id, status=state.status, totals=totals_from_steps(executor.steps), partial=bool(state.holes))
@@ -156,7 +156,7 @@ def test_each_step_is_persisted_as_it_happens(conn):
     state = RunState(run_id="run-live", target=str(PDF), source="local", source_format="pdf")
     asyncio.run(run_ingest(state, conn, executor, path=PDF, checkpoint_path=checkpoints(conn),
                            char_floor=500, char_ceiling=12_000,
-                           temperature=0.0, max_output_tokens=512, fanout_limit=4, replace=False))
+                           temperature=0.0, max_output_tokens=512, fanout_limit=4, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024, replace=False))
 
     rows = get_steps(conn, "run-live")
     assert len(rows) == len(executor.steps) > 0
@@ -240,7 +240,7 @@ def fanout_ingest(
             run_ingest(RunState(run_id=run_id, target=str(path), source="local", source_format="html"),
                        conn, executor, path=path, checkpoint_path=tmp_path / "checkpoints.db",
                        char_floor=200, char_ceiling=5_000,
-                       temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit)
+                       temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024)
         )
     finally:
         conn.close()
@@ -358,7 +358,7 @@ def resume_ingest(tmp_path, conn, *, run_id, thread_id, provider, resumed_from=N
         run_ingest(state, CrashAtPersist(conn) if crash else conn, executor, path=path,
                    checkpoint_path=tmp_path / "checkpoints.db",
                    char_floor=200, char_ceiling=5_000, temperature=0.0, max_output_tokens=512,
-                   fanout_limit=SECTIONS)
+                   fanout_limit=SECTIONS, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024)
     )
 
 
@@ -471,7 +471,7 @@ def test_every_fan_out_call_names_its_section_in_the_trace(tmp_path, resume_hub)
         run_ingest(RunState(run_id="run-w", target=str(path), source="local", source_format="html"),
                    resume_hub, executor, path=path, checkpoint_path=tmp_path / "checkpoints.db",
                    char_floor=200, char_ceiling=5_000, temperature=0.0, max_output_tokens=512,
-                   fanout_limit=2)
+                   fanout_limit=2, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024)
     )
 
     failed = resume_hub.execute(

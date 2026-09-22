@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from src.hub.db import open_hub
 from src.hub.models import RunStep
 from src.hub.runs import append_steps, finish_run, get_run, start_run
 from src.ingest.graph import run_ingest
+from src.ingest.nodes import load_consolidate_entry
 from src.ingest.state import RunState
 from src.mediation.budget import TrajectoryBudget
 from src.mediation.executor import Executor
@@ -105,6 +107,8 @@ def ingest(args: argparse.Namespace) -> int:
                     char_floor=settings.section_char_floor, char_ceiling=settings.section_char_ceiling,
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
                     fanout_limit=settings.fanout_limit, replace=args.replace,
+                    consolidation_arm=settings.consolidation_arm,
+                    consolidate_max_output_tokens=settings.consolidate_max_output_tokens,
                 )
             )
             status = state.status
@@ -124,6 +128,90 @@ def ingest(args: argparse.Namespace) -> int:
     return 0 if status != "failed" else 1
 
 
+def consolidate(args: argparse.Namespace) -> int:
+    """Enter the ingest graph at `consolidate` for one persisted paper (D47 option B). Never
+    resumed (D57): a failed run is re-run from scratch, never continued."""
+    configure_logging(logging.INFO)
+    settings = Settings.from_env()
+    budget = TrajectoryBudget(
+        max_steps=args.max_steps, max_wall_s=args.max_wall_s,
+        max_tokens=args.max_tokens, max_usd=args.max_usd,
+    )
+    run_id = new_run_id()
+    wiring = build_wiring(
+        run_id=run_id, provider=settings.provider, tier_cheap_model=settings.tier_cheap_model,
+        tier_deep_model=settings.tier_deep_model, base_url=settings.provider_base_url,
+        api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
+        rate_card_path=settings.rate_card_path, budget=budget, dry_run=args.dry_run,
+    )
+    executor = wiring.executor
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    state = load_consolidate_entry(conn, args.paper_id, run_id=run_id)
+    state.run_kind = args.kind
+    state.eval_arm = args.eval_arm if args.kind == "eval" else None
+
+    with scope(run_id=run_id):
+        start_run(
+            conn, run_id=run_id, kind=args.kind, target=f"paper:{args.paper_id}",
+            config_version=settings.config_version(), prompt_set_version=prompt_set_version(),
+            code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5",
+            eval_arm=state.eval_arm,
+        )
+
+        def persist_step(row: RunStep) -> None:
+            append_steps(conn, [row])
+
+        executor.on_step = persist_step
+        status = "failed"
+        try:
+            state = asyncio.run(
+                run_ingest(
+                    state, conn, executor, checkpoint_path=settings.checkpoint_path,
+                    char_floor=settings.section_char_floor, char_ceiling=settings.section_char_ceiling,
+                    temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
+                    fanout_limit=settings.fanout_limit,
+                    consolidation_arm=settings.consolidation_arm,
+                    consolidate_max_output_tokens=settings.consolidate_max_output_tokens,
+                )
+            )
+            status = state.status
+        except Exception as exc:
+            logger.exception("consolidate failed")
+            state.error = str(exc)
+            status = "failed"
+        finally:
+            output_json = _eval_output_json(state) if args.kind == "eval" else None
+            finish_run(
+                conn, run_id, status=status, totals=totals_from_steps(executor.steps),
+                partial=state.tripped_ceiling is not None, output_json=output_json,
+            )
+
+    _report(state, executor, run_id, status)
+    conn.close()
+    return 0 if status != "failed" else 1
+
+
+def _eval_output_json(state: RunState) -> str:
+    """D56: an eval run's findings and finding rejects travel home here, in the shape `persist`
+    would otherwise have written to `finding`/`rejects`."""
+    return json.dumps(
+        {
+            "findings": [
+                {
+                    "text": f.text, "kind": f.kind, "tier": f.tier, "rules_version": f.rules_version,
+                    "claim_indices": f.claim_indices, "canonical_claim_index": f.canonical_claim_index,
+                }
+                for f in state.findings
+            ],
+            "rejects": [
+                {"node": r.node, "kind": r.kind, "payload": r.payload, "reason": r.reason}
+                for r in state.rejects
+            ],
+            "polarity_drift": {str(i): sorted(m) for i, m in state.polarity_drift.items()},
+        }
+    )
+
+
 def _report(state: RunState, executor: Executor, run_id: str, status: str) -> None:
     totals = totals_from_steps(executor.steps)
     notional = "None (poisoned)" if totals.usd_notional is None else f"{totals.usd_notional:.6f}"
@@ -138,6 +226,7 @@ def _report(state: RunState, executor: Executor, run_id: str, status: str) -> No
     print(f"  tokens     : cheap {totals.cheap_prompt_tokens}+{totals.cheap_completion_tokens}, "
           f"deep {totals.deep_prompt_tokens}+{totals.deep_completion_tokens}")
     print(f"  usd_actual : {totals.usd_actual}   usd_notional: {notional}")
+    print(f"  findings   : {len(state.findings)} ({len(state.polarity_drift)} with polarity drift)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -156,7 +245,21 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--max-usd", type=float, default=None)
     run.set_defaults(func=ingest)
 
+    cons = sub.add_parser("consolidate", help="enter the ingest graph at consolidate for one persisted paper")
+    cons.add_argument("paper_id", type=int)
+    cons.add_argument("--kind", choices=("ingest", "eval"), required=True)
+    cons.add_argument("--eval-arm", default=None,
+                      help="stamped on run.eval_arm; required with --kind eval")
+    cons.add_argument("--dry-run", action="store_true", help="fake adapter: no network, no spend")
+    cons.add_argument("--max-steps", type=int, required=True)
+    cons.add_argument("--max-wall-s", type=float, required=True)
+    cons.add_argument("--max-tokens", type=int, required=True)
+    cons.add_argument("--max-usd", type=float, default=None)
+    cons.set_defaults(func=consolidate)
+
     args = parser.parse_args(argv)
+    if getattr(args, "command", None) == "consolidate" and args.kind == "eval" and args.eval_arm is None:
+        parser.error("--kind eval requires --eval-arm")
     return int(args.func(args))
 
 

@@ -28,6 +28,12 @@ ANSWER_AFFECTING = frozenset(
         "section_char_ceiling",
         "retriever_limit",
         "consolidation_rules_version",
+        #: `tier1_only` | `listing` (`src/ingest/consolidate.py` ARM_*). D51/D55: which tier-2
+        #: mechanism a run uses. Changes what a run's findings can contain.
+        "consolidation_arm",
+        #: The `cluster`/`merge` listing calls' own output ceiling — separate from `max_output_tokens`
+        #: (extract's), because a per-paper cluster listing is a different shape of call.
+        "consolidate_max_output_tokens",
     }
 )
 
@@ -63,6 +69,8 @@ class Settings(BaseModel):
     #: `CONSOLIDATION_RULES_VERSION` (D50, D46): moves `config_version` whenever `cr1` becomes
     #: `cr2`. A version string, not a budget/rate primitive, but still required, no default (D11).
     consolidation_rules_version: str
+    consolidation_arm: str
+    consolidate_max_output_tokens: int
 
     hub_path: str
     #: The LangGraph checkpointer's own file, separate from `hub.db` (docs/04-data-model.md §IV.3).

@@ -7,10 +7,12 @@ import pytest
 from src.prompts.registry import get, load_all, prompt_set_version
 
 
-def test_both_p0_prompts_load():
+def test_every_prompt_loads():
     prompts = load_all()
-    assert set(prompts) == {"extract", "summarize"}
-    assert {p.prompt_id: p.tier for p in prompts.values()} == {"extract": "deep", "summarize": "cheap"}
+    assert set(prompts) == {"extract", "summarize", "cluster", "merge"}
+    assert {p.prompt_id: p.tier for p in prompts.values()} == {
+        "extract": "deep", "summarize": "cheap", "cluster": "deep", "merge": "deep",
+    }
 
 
 def test_prompt_set_version_is_stable():

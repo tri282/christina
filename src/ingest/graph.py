@@ -47,6 +47,8 @@ def build_graph(
     replace: bool,
     wordlist: frozenset[str] | None,
     checkpointer: Any,
+    consolidation_arm: str,
+    consolidate_max_output_tokens: int,
 ) -> Any:
     """Compile the ingest graph. Node extras are closed over; a node takes state and returns state.
 
@@ -95,6 +97,19 @@ def build_graph(
             return "reduce"
         return [Send(FANOUT_NODE, job) for job in jobs]
 
+    async def consolidate_node(state: RunState) -> RunState:
+        with scope(node="consolidate"):
+            await nodes.consolidate(
+                state, executor, arm=consolidation_arm,
+                max_output_tokens=consolidate_max_output_tokens, temperature=temperature,
+            )
+        return state
+
+    def dispatch_entry(state: RunState) -> str:
+        # D47 option B: a consolidate-entry run skips fetch..validate entirely; RunState already
+        # carries the persisted spine's claims (`nodes.load_consolidate_entry`).
+        return "consolidate" if state.entry == "consolidate" else "fetch"
+
     graph = StateGraph(RunState)
     graph.add_node("fetch", fetch_node)
     graph.add_node("dedupe", node("dedupe", lambda s: nodes.dedupe(s, conn)))
@@ -106,9 +121,12 @@ def build_graph(
     graph.add_node("entity_link", node("entity_link", nodes.entity_link))
     graph.add_node("scan", node("scan", nodes.scan))
     graph.add_node("validate", node("validate", nodes.validate))
+    graph.add_node("consolidate", consolidate_node)
     graph.add_node("persist", node("persist", lambda s: nodes.persist(s, conn, replace=replace)))
 
-    graph.add_edge(START, "fetch")
+    graph.add_conditional_edges(
+        START, dispatch_entry, {"consolidate": "consolidate", "fetch": "fetch"}
+    )
     graph.add_edge("fetch", "dedupe")
     graph.add_conditional_edges(
         "dedupe",
@@ -126,7 +144,8 @@ def build_graph(
         ("reduce", "entity_link"),
         ("entity_link", "scan"),
         ("scan", "validate"),
-        ("validate", "persist"),
+        ("validate", "consolidate"),
+        ("consolidate", "persist"),
     ):
         graph.add_edge(source, target)
     graph.add_edge("persist", END)
@@ -147,6 +166,8 @@ async def run_ingest(
     temperature: float,
     max_output_tokens: int,
     fanout_limit: int,
+    consolidation_arm: str,
+    consolidate_max_output_tokens: int,
     replace: bool = False,
     wordlist: frozenset[str] | None = None,
 ) -> RunState:
@@ -174,6 +195,8 @@ async def run_ingest(
             replace=replace,
             wordlist=wordlist,
             checkpointer=saver,
+            consolidation_arm=consolidation_arm,
+            consolidate_max_output_tokens=consolidate_max_output_tokens,
         )
         config = {"configurable": {"thread_id": state.thread_id}}
         # An **interrupted fan-out** is continued (`None`); every other thread is re-entered with the
