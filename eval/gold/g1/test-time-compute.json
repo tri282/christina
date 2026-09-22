@@ -1,0 +1,1334 @@
+{
+  "gold_version": "g1",
+  "status": "frozen 2026-09-17T05:07:57Z",
+  "paper": {
+    "slug": "test-time-compute",
+    "source_format": "pdf",
+    "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "extractor_version": "pypdfium2 5.13.0+wl7fa78ab036bc+pr3"
+  },
+  "adjudicated_from": {
+    "blind_frozen": "eval/gold/g1/test-time-compute-blind.frozen.md",
+    "blind_sha256": "12410f0d01b8ddf2650e9ec8fe6267532d1ad13100f9194eefb5ebdd20e30bf6"
+  },
+  "claims": [
+    {
+      "gold_id": "test-time-compute-b01",
+      "text": "Enabling LLMs to improve their outputs by using more test-time computation is a critical step towards building generally self-improving agents that can operate on open-ended natural language.",
+      "kind": "assertion",
+      "operator_label": "Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 271,
+          "char_end": 461,
+          "quote": "Enabling LLMs to improve their outputs by using more test-time computation is a critical step towards\nbuilding generally self-improving agents that can operate on open-ended natural language"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b02",
+      "text": "With both approaches, we find that the efficacy of a particular test-time compute strategy depends critically on both the nature of the specific problem at hand and the base LLM used.",
+      "kind": "assertion",
+      "operator_label": "Assertion, weak but ok",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 8027,
+          "char_end": 8209,
+          "quote": "With\nboth approaches, we find that the efficacy of a particular test-time compute strategy depends critically\non both the nature of the specific problem at hand and the base LLM used"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b03",
+      "text": "We also show that a notion of question difficulty (Section 4) from the perspective of the base LLM can be used to predict the efficacy of test-time computation, enabling us to practically instantiate this ‘compute-optimal’ strategy given a prompt.",
+      "kind": "assertion",
+      "operator_label": "Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 9145,
+          "char_end": 9391,
+          "quote": "We also show that a\nnotion of question difficulty (Section 4) from the perspective of the base LLM can be used to predict the\nefficacy of test-time computation, enabling us to practically instantiate this ‘compute-optimal’ strategy\ngiven a prompt"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b04",
+      "text": "By appropriately allocating test-time compute in this way, we are able to greatly improve test-time compute scaling, surpassing the performance of a best-of-N baseline while only using about 4x less computation with both revisions and search (Sections 5 and 6",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 9393,
+          "char_end": 9652,
+          "quote": "By appropriately allocating test-time compute in this way, we are able to greatly improve\ntest-time compute scaling, surpassing the performance of a best-of-N baseline while only using about 4x\nless computation with both revisions and search (Sections 5 and 6"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b05",
+      "text": "We find that on easy and intermediate questions, and even hard questions (depending on the specific conditions on the pretraining and inference workload), additional test-time compute is often preferable to scaling pretraining.",
+      "kind": "assertion",
+      "operator_label": "Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 9960,
+          "char_end": 10186,
+          "quote": "We find that on easy and intermediate questions, and even hard questions (depending on the\nspecific conditions on the pretraining and inference workload), additional test-time compute is often\npreferable to scaling pretraining"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b06",
+      "text": "This finding suggests that rather than focusing purely on scaling pretraining, in some settings it is be more effective to pretrain smaller models with less compute, and then apply test-time compute to improve model outputs.",
+      "kind": "assertion",
+      "operator_label": "Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 10188,
+          "char_end": 10411,
+          "quote": "This finding suggests that rather than focusing purely on scaling\npretraining, in some settings it is be more effective to pretrain smaller models with less compute,\nand then apply test-time compute to improve model outputs"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b07",
+      "text": "First, we view the use of additional test-time compute through the lens of modifying the model’s predicted distribution adaptively at test-time, conditioned on a given prompt.",
+      "kind": "assertion",
+      "operator_label": "Methodology",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 11316,
+          "char_end": 11490,
+          "quote": "First, we view the use of additional test-time compute through the lens of modifying the model’s predicted\ndistribution adaptively at test-time, conditioned on a given prompt"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b08a",
+      "text": "Since prompting off-the-shelf models is not effective at enabling effective revisions at test time, we specifically finetune models to iteratively revise their answers in complex reasoning-based settings.",
+      "kind": "assertion",
+      "operator_label": "Methodologgy",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m08",
+      "repair": "missing first letter restored: 'ince' -> 'Since'",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 13714,
+          "char_end": 13917,
+          "quote": "Since prompting off-the-shelf models is not effective at\nenabling effective revisions at test time, we specifically finetune models to iteratively revise their answers\nin complex reasoning-based settings"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b08b",
+      "text": "To do so, we utilize the approach of finetuning on on-policy data with Best-of-N guided improvements to the model response",
+      "kind": "assertion",
+      "operator_label": "Methodologgy",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m08",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 13919,
+          "char_end": 14041,
+          "quote": "To do so, we utilize the approach of finetuning on on-policy data\nwith Best-of-N guided improvements to the model response"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b09a",
+      "text": "The most canonical way to use such a verifier is by applying best-of-N sampling, wherein we sample N complete solutions and then select the best one according to a verifier [7",
+      "kind": "assertion",
+      "operator_label": "Methodology/Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m09",
+      "repair": null,
+      "kind_note": "describes the established best-of-N mechanism",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 14227,
+          "char_end": 14402,
+          "quote": "The most canonical way to use such\na verifier is by applying best-of-N sampling, wherein we sample N complete solutions and then select\nthe best one according to a verifier [7"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b09b",
+      "text": "However, this approach can be further improved by training a process-based verifier [22], or a process reward model (PRM), which produces a prediction of the correctness of each intermediate step in an solution, rather than just the final answer.",
+      "kind": "assertion",
+      "operator_label": "Methodology/Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m09",
+      "repair": null,
+      "kind_note": "claim that a PRM improves on best-of-N",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 14405,
+          "char_end": 14650,
+          "quote": "However, this approach can be further improved by training\na process-based verifier [22], or a process reward model (PRM), which produces a prediction of the\ncorrectness of each intermediate step in an solution, rather than just the final answer"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b09c",
+      "text": "We can then utilize these per-step predictions to perform tree search over the space of solutions, enabling a potentially more efficient and effective way to search against a verifier, compared to naïve best-of-N",
+      "kind": "assertion",
+      "operator_label": "Methodology/Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m09",
+      "repair": null,
+      "kind_note": "claim about tree search efficiency",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 14652,
+          "char_end": 14864,
+          "quote": "We can then utilize\nthese per-step predictions to perform tree search over the space of solutions, enabling a potentially more\nefficient and effective way to search against a verifier, compared to naïve best-of-N"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b10a",
+      "text": "To this end, for any given approach of utilizing test-time compute (e.g., revisions and search against a verifier in this paper, various other methods elsewhere), we define the “test-time compute-optimal scaling strategy” as the strategy that chooses hyperparameters corresponding to a given test-time strategy for maximal performance benefits on a given prompt at test time.",
+      "kind": "assertion",
+      "operator_label": "Methodology",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m10",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 17200,
+          "char_end": 17574,
+          "quote": "To this end, for any given approach of utilizing test-time compute (e.g., revisions\nand search against a verifier in this paper, various other methods elsewhere), we define the “test-time\ncompute-optimal scaling strategy” as the strategy that chooses hyperparameters corresponding to\na given test-time strategy for maximal performance benefits on a given prompt at test time"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b10b",
+      "text": "Formally, define Target(𝜃, 𝑁, 𝑞) as the distribution over natural language output tokens induced by the model for a given prompt 𝑞, using test-time compute hyper-parameters 𝜃, and a compute budget of 𝑁.",
+      "kind": "assertion",
+      "operator_label": "Methodology",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m10",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 17576,
+          "char_end": 17777,
+          "quote": "Formally,\ndefine Target(𝜃, 𝑁, 𝑞) as the distribution over natural language output tokens induced by the model for a\ngiven prompt 𝑞, using test-time compute hyper-parameters 𝜃, and a compute budget of 𝑁"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b10c",
+      "text": "We would like to select the hyper-parameters 𝜃 which maximize the accuracy of the target distribution for a given problem.",
+      "kind": "assertion",
+      "operator_label": "Methodology",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m10",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 17779,
+          "char_end": 17900,
+          "quote": "We would\nlike to select the hyper-parameters 𝜃 which maximize the accuracy of the target distribution for a given\nproblem"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b11",
+      "text": "Despite being only an approximate solution to the problem shown in Equation 1, we find that it can still induce substantial improvements in performance over a baseline strategy of allocating this inference-time compute in an ad-hoc or uniformly-sampled manner.",
+      "kind": "assertion",
+      "operator_label": "Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 18687,
+          "char_end": 18946,
+          "quote": "Despite being only an approximate solution to the problem shown in Equation 1, we find\nthat it can still induce substantial improvements in performance over a baseline strategy of allocating this\ninference-time compute in an ad-hoc or uniformly-sampled manner"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b12",
+      "text": "Therefore, we approximate the problem’s difficulty via a model-predicted notion of difficulty, which performs the same binning procedure over the the averaged final answer score from a learned verifier (and not groundtruth answer correctness checks) on the same set of 2048 samples per problem.",
+      "kind": "assertion",
+      "operator_label": "Methodology",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 20482,
+          "char_end": 20775,
+          "quote": "Therefore, we approximate the problem’s difficulty\nvia a model-predicted notion of difficulty, which performs the same binning procedure over the the\naveraged final answer score from a learned verifier (and not groundtruth answer correctness checks) on\nthe same set of 2048 samples per problem"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b13",
+      "text": "We expect test-time compute to be most helpful when models already have all the basic “knowledge” needed to answer a question, and instead the primary challenge is about drawing (complex) inferences from this knowledge.",
+      "kind": "assertion",
+      "operator_label": "Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 22448,
+          "char_end": 22666,
+          "quote": "We expect test-time compute to be most helpful when models already have all the basic\n“knowledge” needed to answer a question, and instead the primary challenge is about drawing (complex)\ninferences from this knowledge"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b14",
+      "text": "We found that it was easy to exploit a PRM trained on this dataset via even naïve strategies such as best-of-N sampling.",
+      "kind": "result",
+      "operator_label": "Assertion/Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "kind_note": "empirical observation from the authors' PRM800k training",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 23945,
+          "char_end": 24064,
+          "quote": "We found that it was easy to exploit a PRM trained on this dataset via even naïve\nstrategies such as best-of-N sampling"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b15a",
+      "text": "To do this, we first aggregate each individual answer’s per-step scores to obtain a final score for the full answer (step-wise aggregation",
+      "kind": "assertion",
+      "operator_label": "Methodlogy",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m15",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 25269,
+          "char_end": 25407,
+          "quote": "To do this, we first aggregate each individual answer’s per-step scores\nto obtain a final score for the full answer (step-wise aggregation"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b15b",
+      "text": "We then aggregate across answers to determine the best answer (inter-answer aggregation",
+      "kind": "assertion",
+      "operator_label": "Methodlogy",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m15",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 25410,
+          "char_end": 25497,
+          "quote": "We then aggregate across answers to\ndetermine the best answer (inter-answer aggregation"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b16",
+      "text": "Rather than aggregating the per-step scores by taking the product or minimum [22, 45], we instead use the PRM’s prediction at the last step as the full-answer score.",
+      "kind": "assertion",
+      "operator_label": "Methodology",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 25598,
+          "char_end": 25762,
+          "quote": "Rather than aggregating the per-step scores by taking the product or\nminimum [22, 45], we instead use the PRM’s prediction at the last step as the full-answer score"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b17",
+      "text": "We found this to perform the best out of all aggregation methods we studied (see Appendix E",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 25764,
+          "char_end": 25855,
+          "quote": "We found this to perform the best out of all aggregation methods we studied (see Appendix E"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b18a",
+      "text": "We follow Li et al. [21] and apply “best-of-N weighted” selection rather than standard best-of-N.",
+      "kind": "assertion",
+      "operator_label": "Methodology",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m18",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 25886,
+          "char_end": 25982,
+          "quote": "We follow Li et al. [21] and apply “best-of-N weighted” selection rather\nthan standard best-of-N"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b18b",
+      "text": "Best-of-N weighted selection marginalizes the verifier’s correctness scores across all solutions with the same final answer, selecting final answer with the greatest total sum.",
+      "kind": "assertion",
+      "operator_label": "Methodology",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m18",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 25984,
+          "char_end": 26159,
+          "quote": "Best-of-N weighted selection marginalizes the verifier’s correctness scores\nacross all solutions with the same final answer, selecting final answer with the greatest total sum"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b19",
+      "text": "We see that at low generation budgets, beam search performs best, but as we scale the budget further the improvements diminish, falling below the best-of-N baseline.",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 31378,
+          "char_end": 31542,
+          "quote": "We see that at low generation\nbudgets, beam search performs best, but as we scale the budget further the improvements diminish, falling below the best-of-N\nbaseline"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b20",
+      "text": "On the medium difficulty problems (bins 3 and 4), we see beam search demonstrating consistent improvements over best-of-N.",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 31956,
+          "char_end": 32077,
+          "quote": "On the medium difficulty problems (bins 3 and 4), we see beam search\ndemonstrating consistent improvements over best-of-N"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b21a",
+      "text": "As shown in Figure 3 (left), with smaller generation budgets, beam search significantly outperforms best-of-N.",
+      "kind": "result",
+      "operator_label": "Mixed of results and assertion, mostly result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m21",
+      "repair": "PDF-viewer line-end hyphenation removed to match doc_text: 'out- performs'",
+      "kind_note": "measured comparison in Figure 3",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 32733,
+          "char_end": 32842,
+          "quote": "As shown in Figure 3 (left), with smaller generation budgets, beam search significantly outperforms best-of-N"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b21b",
+      "text": "However, as the budget is scaled up, these improvements greatly diminish, with beam search often underperforming the best-of-N baseline.",
+      "kind": "result",
+      "operator_label": "Mixed of results and assertion, mostly result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m21",
+      "repair": null,
+      "kind_note": "measured comparison in Figure 3",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 32844,
+          "char_end": 32979,
+          "quote": "However, as the budget is scaled up, these improvements greatly diminish, with\nbeam search often underperforming the best-of-N baseline"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b21c",
+      "text": "We also see that, lookahead-search generally underperforms other methods at the same generation budget, likely due to the additional computation inducted by simulating the lookahead rollouts.",
+      "kind": "result",
+      "operator_label": "Mixed of results and assertion, mostly result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m21",
+      "repair": null,
+      "kind_note": "measured comparison, with a hedged cause attached",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 32981,
+          "char_end": 33171,
+          "quote": "We also see that, lookahead-search generally\nunderperforms other methods at the same generation budget, likely due to the additional computation\ninducted by simulating the lookahead rollouts"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b21d",
+      "text": "The diminishing returns from search are likely due to exploitation of the PRM’s predictions.",
+      "kind": "assertion",
+      "operator_label": "Mixed of results and assertion, mostly result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m21",
+      "repair": null,
+      "kind_note": "hedged causal explanation, not a measurement",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 33173,
+          "char_end": 33264,
+          "quote": "The diminishing returns from search are likely due to\nexploitation of the PRM’s predictions"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b22",
+      "text": "This explains why the most powerful search method (i.e., lookahead search) underperforms the most.",
+      "kind": "assertion",
+      "operator_label": "Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m21",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 33545,
+          "char_end": 33642,
+          "quote": "This explains why the most powerful search method (i.e., lookahead search) underperforms the most"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b23a",
+      "text": "In Figure 3 (right) we see that while in aggregate, beam search and best-of-N perform similarly with a high generation budget, evaluating their efficacy over difficulty bins reveals very different trends.",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m23",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 33915,
+          "char_end": 34118,
+          "quote": "In Figure 3 (right) we see that while in aggregate, beam search and best-of-N perform similarly with a\nhigh generation budget, evaluating their efficacy over difficulty bins reveals very different trends"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b23b",
+      "text": "On the easy questions (levels 1 and 2), the stronger optimizer of the two approaches, beam search, degrades performance as the generation budget increases, suggesting signs of exploitation of the PRM signal.",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m23",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 34120,
+          "char_end": 34326,
+          "quote": "On the\neasy questions (levels 1 and 2), the stronger optimizer of the two approaches, beam search, degrades\nperformance as the generation budget increases, suggesting signs of exploitation of the PRM signal"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b23c",
+      "text": "In contrast, on the harder questions (levels 3 and 4), beam search consistently outperforms best-of-N.",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m23",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 34328,
+          "char_end": 34429,
+          "quote": "In\ncontrast, on the harder questions (levels 3 and 4), beam search consistently outperforms best-of-N"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b23d",
+      "text": "On the most difficult questions (level 5), no method makes much meaningful progress.",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m23",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 34431,
+          "char_end": 34514,
+          "quote": "On\nthe most difficult questions (level 5), no method makes much meaningful progress"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b24a",
+      "text": "We see that in the low generation budget regime, using both the oracle and predicted difficulty, compute-optimal scaling can nearly outperform best-of-N using up to 4x less test-time compute (e.g. 16 verses 64 generations",
+      "kind": "result",
+      "operator_label": "Mix of methodology, results, and assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m24",
+      "repair": "PDF-viewer line-end hyphenation removed to match doc_text: 'diffi- culty', 'out- perform'",
+      "kind_note": "measured comparison in Figure 4",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 36303,
+          "char_end": 36524,
+          "quote": "We see that in the low generation budget\nregime, using both the oracle and predicted difficulty, compute-optimal scaling can nearly outperform best-of-N using up to 4x less test-time\ncompute (e.g. 16 verses 64 generations"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b24b",
+      "text": "While in the higher budget regime, some of these benefits diminish with the use of predicted difficulty, with oracle bins we still see continued improvements from optimally scaling test-time compute.",
+      "kind": "result",
+      "operator_label": "Mix of methodology, results, and assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m24",
+      "repair": "PDF-viewer line-end hyphenation removed to match doc_text: 'ben- efits', 'improve- ments'",
+      "kind_note": "measured comparison in Figure 4",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 36527,
+          "char_end": 36725,
+          "quote": "While\nin the higher budget regime, some of these benefits diminish with the use of predicted difficulty,\nwith oracle bins we still see continued improvements from optimally scaling test-time compute"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b24c",
+      "text": "This result demonstrates the performance gains that could be obtained by adaptively allocating test-time compute during search.",
+      "kind": "assertion",
+      "operator_label": "Mix of methodology, results, and assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m24",
+      "repair": null,
+      "kind_note": "interpretation of the result above",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 36727,
+          "char_end": 36853,
+          "quote": "This result demonstrates the performance gains\nthat could be obtained by adaptively allocating\ntest-time compute during search"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b25a",
+      "text": "We find that the efficacy of any given verifier search method depends critically on both the compute budget and the question at hand.",
+      "kind": "assertion",
+      "operator_label": "Same as 24, and some others, very very merge-able",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m25",
+      "repair": null,
+      "kind_note": "general takeaway; same shape as item 2, which the operator labelled Assertion",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 36906,
+          "char_end": 37038,
+          "quote": "We find that the efficacy of any given verifier search method depends critically on both the compute\nbudget and the question at hand"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b25b",
+      "text": "Specifically, beam-search is more effective on harder questions and at lower compute budgets, whereas best-of-N is more effective on easier questions and at higher budgets.",
+      "kind": "result",
+      "operator_label": "Same as 24, and some others, very very merge-able",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m25",
+      "repair": null,
+      "kind_note": "concrete measured comparison",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 37040,
+          "char_end": 37211,
+          "quote": "Specifically, beam-search is more effective on harder questions\nand at lower compute budgets, whereas best-of-N is more effective on easier questions and at higher\nbudgets"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b25c",
+      "text": "Moreover, by selecting the best search setting for a given question difficulty and test-time compute budget, we can nearly outperform best-of-N using up to 4x less test-time compute.",
+      "kind": "result",
+      "operator_label": "Same as 24, and some others, very very merge-able",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m25",
+      "repair": null,
+      "kind_note": "quantified outcome; same shape as item 4, which the operator labelled Result",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 37213,
+          "char_end": 37394,
+          "quote": "Moreover, by selecting the best search setting for a given question difficulty and test-time\ncompute budget, we can nearly outperform best-of-N using up to 4x less test-time compute"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b26",
+      "text": "We find that indeed, similar to Qu et al. [28], around 38% of correct answers get converted back to incorrect ones with our revision model using a naïve approach.",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 43730,
+          "char_end": 43891,
+          "quote": "We find that indeed, similar to Qu et al. [28], around 38% of correct answers get\nconverted back to incorrect ones with our revision model using a naïve approach"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b27",
+      "text": "To test the efficacy of modifying the proposal distribution via revisions, we setup an even comparison between the performance of sampling N revisions in sequence and sampling N attempts at a question in parallel.",
+      "kind": "assertion",
+      "operator_label": "Methodology",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 44129,
+          "char_end": 44341,
+          "quote": "To test the efficacy of modifying the proposal distribution via revisions, we setup an even\ncomparison between the performance of sampling N revisions in sequence and sampling N attempts at\na question in parallel"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b28a",
+      "text": "Sampling answers in parallel may act as more of a global search process, that could in principle, provide coverage over many totally different approaches for solving a problem, for instance, different candidates might utilize different high-level approaches altogether.",
+      "kind": "assertion",
+      "operator_label": "Assertions",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m28",
+      "repair": "missing first letter restored: 'ampling' -> 'Sampling'",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 44753,
+          "char_end": 45021,
+          "quote": "Sampling answers in\nparallel may act as more of a global search process, that could in principle, provide coverage over many\ntotally different approaches for solving a problem, for instance, different candidates might utilize different\nhigh-level approaches altogether"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b28b",
+      "text": "Sequential sampling, on the other hand, may work more as a local refinement process, revising responses that are already somewhat on the right track.",
+      "kind": "assertion",
+      "operator_label": "Assertions",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m28",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 45023,
+          "char_end": 45171,
+          "quote": "Sequential sampling, on the other hand, may work more as a local\nrefinement process, revising responses that are already somewhat on the right track"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b28c",
+      "text": "Due to these complementary benefits, we should strike a balance between these two extremes by allocating some of our inference-time budget to parallel sampling (e.g. √ 𝑁) and the rest to sequential revisions (e.g. √ 𝑁",
+      "kind": "assertion",
+      "operator_label": "Assertions",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m28",
+      "repair": "whitespace only: doc_text has a line break between '√' and '𝑁'",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 45173,
+          "char_end": 45390,
+          "quote": "Due to these\ncomplementary benefits, we should strike a balance between these two extremes by allocating some of\nour inference-time budget to parallel sampling (e.g. √\n𝑁) and the rest to sequential revisions (e.g. √\n𝑁"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b29a",
+      "text": "We see, in Figure 7 (left), that indeed, at a given generation budget, there exists an ideal sequential to parallel ratio, that",
+      "kind": "assertion",
+      "operator_label": "Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m29",
+      "repair": "split: the sentence crosses a page break (pages 11-12) and Figure 7 axis labels sit between its halves in doc_text",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 45758,
+          "char_end": 45885,
+          "quote": "We see, in Figure 7\n(left), that indeed, at a given generation budget, there exists an ideal sequential to parallel ratio, that"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b30",
+      "text": "For both oracle and predicted difficulty bins, we see that compute-optimal scaling can outperform best-of-N using up to 4x less test-time compute (e.g. 64 samples verses 256",
+      "kind": "result",
+      "operator_label": "Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m25",
+      "repair": "PDF-viewer line-end hyphenation removed to match doc_text: 'outper- form'",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 49110,
+          "char_end": 49283,
+          "quote": "For both oracle and predicted difficulty bins, we\nsee that compute-optimal scaling can outperform best-of-N using up to 4x less test-time\ncompute (e.g. 64 samples verses 256"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b31",
+      "text": "In general, we found that the efficacy of a given approach heavily correlates with the difficulty of the problem from the perspective of the base LLM’s capabilities.",
+      "kind": "assertion",
+      "operator_label": "Assertion",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 56756,
+          "char_end": 56920,
+          "quote": "In general, we found that the efficacy of a given approach heavily correlates with\nthe difficulty of the problem from the perspective of the base LLM’s capabilities"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b32",
+      "text": "By applying such a compute-optimal scaling strategy, we find that can improve the efficiency of test-time compute scaling by a factor of 2 − 4×.",
+      "kind": "result",
+      "operator_label": "Assertion/Result",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "kind_note": "quantified efficiency gain",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 57137,
+          "char_end": 57280,
+          "quote": "By applying\nsuch a compute-optimal scaling strategy, we find that can improve the efficiency of test-time compute\nscaling by a factor of 2 − 4×"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b33",
+      "text": "While we combined verifiers with revisions in Section 6, we did not experiment with PRM tree-search techniques in combination with revisions.",
+      "kind": "limitation",
+      "operator_label": "Limitation",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m33",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 57960,
+          "char_end": 58100,
+          "quote": "While we combined verifiers with revisions in Section 6, we did not experiment with PRM tree-search\ntechniques in combination with revisions"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b34",
+      "text": "Additionally, we found that across the board these schemes provided small gains on hard problems; future work should work to develop new ways of using test-time compute which can circumvent this limitation.",
+      "kind": "limitation",
+      "operator_label": "Limitation",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 58303,
+          "char_end": 58508,
+          "quote": "Additionally, we found that across the board these schemes\nprovided small gains on hard problems; future work should work to develop new ways of using test-time\ncompute which can circumvent this limitation"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b35",
+      "text": "While this scheme was effective, estimating our notion of difficulty requires applying a non-trivial amount of test-time compute itself.",
+      "kind": "limitation",
+      "operator_label": "Limitation",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": "ttc-m35",
+      "repair": "stray leading '. ' removed",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 58685,
+          "char_end": 58820,
+          "quote": "While this scheme was effective,\nestimating our notion of difficulty requires applying a non-trivial amount of test-time compute itself"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-b36",
+      "text": "However, in the future, we envision that the outputs of applying additional test-time compute can be distilled back into the base LLM, enabling an iterative self-improvement loop that operates on open-ended natural language.",
+      "kind": "assertion",
+      "operator_label": "Assertion/Limitation",
+      "adjudication": "blind",
+      "origin": "blind",
+      "merge_group": null,
+      "repair": null,
+      "kind_note": "forward-looking vision, not a stated shortcoming of this study",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 59295,
+          "char_end": 59518,
+          "quote": "However, in the future, we envision that the outputs of applying additional test-time compute can be\ndistilled back into the base LLM, enabling an iterative self-improvement loop that operates on open-ended\nnatural language"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s01",
+      "text": "Using this compute-optimal strategy, we can improve the efficiency of test-time compute scaling by more than 4× compared to a best-of-N baseline.",
+      "kind": "result",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 1709,
+          "char_end": 1853,
+          "quote": "Using this compute-optimal strategy, we\ncan improve the efficiency of test-time compute scaling by more than 4× compared to a best-of-N baseline"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s02",
+      "text": "Additionally, in a FLOPs-matched evaluation, we find that on problems where a smaller base model attains somewhat non-trivial success rates, test-time compute can be used to outperform a 14× larger model.",
+      "kind": "result",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 1855,
+          "char_end": 2058,
+          "quote": "Additionally, in a FLOPs-matched evaluation, we find that on problems where a smaller base model attains\nsomewhat non-trivial success rates, test-time compute can be used to outperform a 14× larger model"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s03",
+      "text": "That said, with the most challenging questions, we observe very little benefits from scaling up test-time compute.",
+      "kind": "result",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 10413,
+          "char_end": 10526,
+          "quote": "That said, with the most challenging\nquestions, we observe very little benefits from scaling up test-time compute"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s04",
+      "text": "We found this notion of model-specific difficulty bins to be more predictive of the efficacy of using test-time compute in contrast to the hand-labeled difficulty bins in the MATH dataset.",
+      "kind": "result",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 19814,
+          "char_end": 20001,
+          "quote": "We found this notion of model-specific difficulty bins to be more predictive of the efficacy\nof using test-time compute in contrast to the hand-labeled difficulty bins in the MATH dataset"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s05",
+      "text": "This is a crucial avenue for future work (see Section 8) and our experiments do not account for this cost largely for simplicity, since our goal is to present some of the first results of what is in fact possible by effectively allocating test-time compute.",
+      "kind": "limitation",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "ttc-m35",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 21551,
+          "char_end": 21807,
+          "quote": "This is a crucial avenue for future work (see Section 8) and our experiments do not\naccount for this cost largely for simplicity, since our goal is to present some of the first results of what is\nin fact possible by effectively allocating test-time compute"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s06",
+      "text": "We also compared to an ORM baseline (Appendix F) but found that our PRM consistently outperforms the ORM.",
+      "kind": "result",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 24686,
+          "char_end": 24790,
+          "quote": "We also compared to an ORM baseline (Appendix F)\nbut found that our PRM consistently outperforms the ORM"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s07",
+      "text": "We see in Figure 6 (right), that with both the verifier-based and majority-based selection mechanisms sampling solutions in sequence outperforms sampling them in parallel.",
+      "kind": "result",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 44343,
+          "char_end": 44513,
+          "quote": "We see in Figure 6 (right), that with both the verifier-based and majority-based\nselection mechanisms sampling solutions in sequence outperforms sampling them in parallel"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s08",
+      "text": "Specifically, easier questions benefit from purely sequential test-time compute, whereas harder questions often perform best with some ideal ratio of sequential to parallel compute.",
+      "kind": "result",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "ttc-m29",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 49806,
+          "char_end": 49986,
+          "quote": "Specifically,\neasier questions benefit from purely sequential test-time compute, whereas harder questions often\nperform best with some ideal ratio of sequential to parallel compute"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s09",
+      "text": "Test-time and pretraining compute are not 1-to-1 “exchangeable",
+      "kind": "assertion",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "ttc-s09",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 56051,
+          "char_end": 56113,
+          "quote": "Test-time and pretraining compute are not 1-to-1 “exchangeable"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s10",
+      "text": "However, on challenging questions which are outside a given base model’s capabilities or under higher inference requirement, pretraining is likely more effective for improving performance.",
+      "kind": "result",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "ttc-s09",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 56302,
+          "char_end": 56489,
+          "quote": "However, on challenging questions which\nare outside a given base model’s capabilities or under higher inference requirement, pretraining is\nlikely more effective for improving performance"
+        }
+      ]
+    },
+    {
+      "gold_id": "test-time-compute-s11",
+      "text": "Neither did we study other techniques such as critique and revise [23",
+      "kind": "limitation",
+      "operator_label": null,
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "ttc-m33",
+      "repair": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+          "char_start": 58102,
+          "char_end": 58171,
+          "quote": "Neither did we study other techniques such as critique and\nrevise [23"
+        }
+      ]
+    }
+  ],
+  "pending": [],
+  "agent_suggestions": {
+    "note": "all 11 accepted by operator 2026-09-17 and moved into claims with origin=missed"
+  },
+  "excluded": [
+    {
+      "gold_id": "test-time-compute-b29b",
+      "verdict": "collapse",
+      "collapsed_into": "test-time-compute-b29a",
+      "note": "operator: merge 29b into 29a; 29b is the sentence tail after the page break"
+    }
+  ],
+  "dedupe_candidates": [
+    {
+      "idea": "compute-optimal scaling beats best-of-N with ~4x less compute",
+      "members": [
+        "test-time-compute-b04",
+        "test-time-compute-b25c",
+        "test-time-compute-b30",
+        "test-time-compute-b32",
+        "test-time-compute-s01"
+      ]
+    },
+    {
+      "idea": "little or no gain on the hardest questions",
+      "members": [
+        "test-time-compute-b23d",
+        "test-time-compute-b34",
+        "test-time-compute-s03"
+      ]
+    },
+    {
+      "idea": "efficacy of a strategy depends on question difficulty / the prompt",
+      "members": [
+        "test-time-compute-b02",
+        "test-time-compute-b25a",
+        "test-time-compute-b31"
+      ]
+    }
+  ],
+  "decisions_log": [
+    "22 joins ttc-m21",
+    "25 and 30 share ttc-m25; 32 is a dedupe candidate, not merged",
+    "29b collapsed into 29a",
+    "24 kinds confirmed result/result/assertion",
+    "25 kinds confirmed",
+    "agent suggestions accepted; grouped only where the group stays at 2 claims"
+  ]
+}
