@@ -1,36 +1,31 @@
-"""The tier-2 arm harness (D51, D55): every arm x `n`, over a fixed paper, `kind='eval'`.
+"""The tier-2 arm sweep (D51, D55): every arm x `n` over fixed papers, as `kind='eval'` runs.
 
-In-process, not subprocess like `eval/sweep.py` — a consolidate-entry run never touches `fetch`, so
-there is no per-run scratch hub to build, and a paper's claim set is fixed by construction (D47
-option B: consolidation cost only, no extraction draw). Prints tokens by tier and `usd_notional`
-per run; scoring is `eval/cluster_score.py`, called separately per paper once a gold file exists.
+Each run is one `christina consolidate` process, so it binds the configured provider, writes its own
+`run`/`run_step` rows, and carries the `config_version` of its own arm. Scoring is
+`eval/cluster_score.py`, over the run ids this prints. See docs/06-evaluation.md.
 """
 
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import logging
+import os
+import subprocess
 import sys
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from src.hub.db import connect
-from src.ingest.consolidate import ARM_LISTING, ARM_TIER1_ONLY, consolidate
-from src.ingest.nodes import load_consolidate_entry
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
-from src.mediation.executor import Executor
-from src.mediation.trace import totals_from_steps
-from src.providers.fake import FakeProvider
-from src.telemetry import new_run_id
+from src.ingest.consolidate import ARM_LISTING, ARM_TIER1_ONLY
 
 logger = logging.getLogger("consolidate_harness")
 
 ARMS = (ARM_TIER1_ONLY, ARM_LISTING)
 
-#: `open_hub` migrates on open, so pointing a sweep at the hub of record would upgrade it with no
-#: backup. Refused unless asked for explicitly.
+#: `open_hub` migrates on open, so a sweep pointed at the hub of record upgrades it with no backup
+#: whenever the code is ahead of the file. Refused unless asked for explicitly.
 _REAL_HUB = Path("data/hub/hub.db")
 
 
@@ -39,16 +34,18 @@ class ArmRun:
     paper_id: int
     arm: str
     replicate: int
-    run_id: str
-    findings: int
-    dedupe: int
-    merge: int
-    rejects: int
-    cheap_prompt_tokens: int
-    cheap_completion_tokens: int
-    deep_prompt_tokens: int
-    deep_completion_tokens: int
-    usd_notional: float | None
+    returncode: int
+    wall_s: float
+    run_id: str | None
+    status: str | None = None
+    findings: int | None = None
+    dedupe: int | None = None
+    merge: int | None = None
+    rejects: int | None = None
+    deep_prompt_tokens: int | None = None
+    deep_completion_tokens: int | None = None
+    usd_notional: float | None = None
+    config_version: str | None = None
 
 
 def _check_hub_path(path: Path, *, allow_real_hub: bool) -> None:
@@ -59,53 +56,66 @@ def _check_hub_path(path: Path, *, allow_real_hub: bool) -> None:
         )
 
 
-async def one_run(
-    conn, paper_id: int, arm: str, replicate: int, *, budget: TrajectoryBudget,
-    max_output_tokens: int, temperature: float,
-) -> ArmRun:
-    run_id = f"{new_run_id()}-{arm}-r{replicate}"
-    ledger = BudgetLedger(budget)
-    fake = FakeProvider()
-    executor = Executor(run_id=run_id, providers={"cheap": fake, "deep": fake}, ledger=ledger)
+def one_run(paper_id: int, arm: str, replicate: int, *, hub: Path, budget: dict[str, str],
+            dry_run: bool) -> ArmRun:
+    env = os.environ | {"CHRISTINA_CONSOLIDATION_ARM": arm, "CHRISTINA_HUB_PATH": str(hub)}
+    command = [sys.executable, "-m", "src.cli", "consolidate", str(paper_id),
+               "--kind", "eval", "--eval-arm", arm,
+               "--max-steps", budget["max_steps"], "--max-wall-s", budget["max_wall_s"],
+               "--max-tokens", budget["max_tokens"]]
+    if budget.get("max_usd"):
+        command += ["--max-usd", budget["max_usd"]]
+    if dry_run:
+        command.append("--dry-run")
 
-    state = load_consolidate_entry(conn, paper_id, run_id=run_id)
-    state.run_kind = "eval"
-    state.eval_arm = arm
-    await consolidate(state, executor, arm=arm, max_output_tokens=max_output_tokens, temperature=temperature)
+    started = time.monotonic()
+    done = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
+    wall = round(time.monotonic() - started, 2)
+    run_id = next((line.split()[1] for line in done.stdout.splitlines() if line.startswith("run ")), None)
+    if done.returncode != 0:
+        logger.error("paper %d arm=%s r%d failed rc=%d: %s", paper_id, arm, replicate,
+                     done.returncode, done.stderr.strip()[-400:])
+    return ArmRun(paper_id=paper_id, arm=arm, replicate=replicate, returncode=done.returncode,
+                  wall_s=wall, run_id=run_id)
 
-    totals = totals_from_steps(executor.steps)
-    dedupe = sum(1 for f in state.findings if f.kind == "dedupe")
-    merge = sum(1 for f in state.findings if f.kind == "merge")
-    logger.info(
-        "paper %d arm=%s r%d: %d findings (%d dedupe, %d merge), usd_notional=%s",
-        paper_id, arm, replicate, len(state.findings), dedupe, merge, totals.usd_notional,
-    )
+
+def _with_run_row(row: ArmRun, conn) -> ArmRun:
+    """Fill a run's counts from what it wrote: the hub is the record, stdout is only the pointer."""
+    if row.run_id is None:
+        return row
+    rec = conn.execute(
+        "SELECT status, deep_prompt_tokens, deep_completion_tokens, usd_notional, config_version, "
+        "output_json FROM run WHERE id = ?", (row.run_id,),
+    ).fetchone()
+    if rec is None:
+        return row
+    output = json.loads(rec["output_json"] or "{}")
+    findings = output.get("findings", [])
     return ArmRun(
-        paper_id=paper_id, arm=arm, replicate=replicate, run_id=run_id, findings=len(state.findings),
-        dedupe=dedupe, merge=merge, rejects=len(state.rejects),
-        cheap_prompt_tokens=totals.cheap_prompt_tokens, cheap_completion_tokens=totals.cheap_completion_tokens,
-        deep_prompt_tokens=totals.deep_prompt_tokens, deep_completion_tokens=totals.deep_completion_tokens,
-        usd_notional=totals.usd_notional,
+        **{**asdict(row), "status": rec["status"], "findings": len(findings),
+           "dedupe": sum(1 for f in findings if f["kind"] == "dedupe"),
+           "merge": sum(1 for f in findings if f["kind"] == "merge"),
+           "rejects": len(output.get("rejects", [])),
+           "deep_prompt_tokens": rec["deep_prompt_tokens"],
+           "deep_completion_tokens": rec["deep_completion_tokens"],
+           "usd_notional": rec["usd_notional"], "config_version": rec["config_version"]},
     )
 
 
-async def sweep(
-    hub_path: Path, paper_ids: list[int], *, arms: tuple[str, ...], n: int, budget: TrajectoryBudget,
-    max_output_tokens: int, temperature: float, busy_timeout_ms: int,
-) -> list[ArmRun]:
-    conn = connect(hub_path, busy_timeout_ms=busy_timeout_ms, read_only=True)
+def sweep(paper_ids: list[int], *, arms: tuple[str, ...], n: int, hub: Path, budget: dict[str, str],
+          dry_run: bool, busy_timeout_ms: int) -> list[ArmRun]:
+    """Interleaved by replicate, then arm, then paper: a stop mid-sweep leaves balanced arms."""
+    rows: list[ArmRun] = []
+    for replicate in range(1, n + 1):
+        for arm in arms:
+            for paper_id in paper_ids:
+                row = one_run(paper_id, arm, replicate, hub=hub, budget=budget, dry_run=dry_run)
+                logger.info("paper %d arm=%s r%d: %.2fs rc=%d run=%s", paper_id, arm, replicate,
+                            row.wall_s, row.returncode, row.run_id)
+                rows.append(row)
+    conn = connect(hub, busy_timeout_ms=busy_timeout_ms, read_only=True)
     try:
-        rows: list[ArmRun] = []
-        for replicate in range(1, n + 1):
-            for arm in arms:
-                for paper_id in paper_ids:
-                    rows.append(
-                        await one_run(
-                            conn, paper_id, arm, replicate, budget=budget,
-                            max_output_tokens=max_output_tokens, temperature=temperature,
-                        )
-                    )
-        return rows
+        return [_with_run_row(row, conn) for row in rows]
     finally:
         conn.close()
 
@@ -117,42 +127,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-real-hub", action="store_true")
     parser.add_argument("--arms", default=",".join(ARMS))
     parser.add_argument("--n", type=int, required=True)
-    parser.add_argument("--max-steps", type=int, required=True)
-    parser.add_argument("--max-wall-s", type=float, required=True)
-    parser.add_argument("--max-tokens", type=int, required=True)
-    parser.add_argument("--max-usd", type=float, default=None)
-    parser.add_argument("--max-output-tokens", type=int, required=True)
-    parser.add_argument("--temperature", type=float, required=True)
-    parser.add_argument("--busy-timeout-ms", type=int, default=5000)
+    parser.add_argument("--dry-run", action="store_true", help="fake adapter: no network, no spend")
+    parser.add_argument("--max-steps", required=True)
+    parser.add_argument("--max-wall-s", required=True)
+    parser.add_argument("--max-tokens", required=True)
+    parser.add_argument("--max-usd", default=None)
+    parser.add_argument("--busy-timeout-ms", type=int, required=True)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     _check_hub_path(args.hub, allow_real_hub=args.allow_real_hub)
-    budget = TrajectoryBudget(
-        max_steps=args.max_steps, max_wall_s=args.max_wall_s, max_tokens=args.max_tokens,
-        max_usd=args.max_usd,
-    )
-    rows = asyncio.run(
-        sweep(
-            args.hub, args.paper_ids, arms=tuple(args.arms.split(",")), n=args.n, budget=budget,
-            max_output_tokens=args.max_output_tokens, temperature=args.temperature,
-            busy_timeout_ms=args.busy_timeout_ms,
-        )
-    )
+    budget = {"max_steps": args.max_steps, "max_wall_s": args.max_wall_s,
+              "max_tokens": args.max_tokens, "max_usd": args.max_usd}
+    rows = sweep(args.paper_ids, arms=tuple(args.arms.split(",")), n=args.n, hub=args.hub,
+                 budget=budget, dry_run=args.dry_run, busy_timeout_ms=args.busy_timeout_ms)
 
-    payload = [asdict(r) for r in rows]
     if args.out:
-        args.out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    print(f"\n{len(rows)} runs")
-    for row in rows:
-        print(
-            f"  paper {row.paper_id} arm={row.arm:11s} r{row.replicate}: "
-            f"{row.findings:3d} findings ({row.dedupe} dedupe, {row.merge} merge)  "
-            f"tokens cheap {row.cheap_prompt_tokens}+{row.cheap_completion_tokens} "
-            f"deep {row.deep_prompt_tokens}+{row.deep_completion_tokens}  usd_notional={row.usd_notional}"
-        )
-    return 0
+        args.out.write_text(json.dumps([asdict(r) for r in rows], indent=2), encoding="utf-8")
+    failed = [r for r in rows if r.returncode != 0]
+    total = sum(r.usd_notional or 0.0 for r in rows)
+    print(f"\n{len(rows)} runs, {len(rows) - len(failed)} completed, {len(failed)} failed, "
+          f"usd_notional {total:.6f}")
+    for r in rows:
+        print(f"  paper {r.paper_id} {r.arm:11s} r{r.replicate}: {r.findings} findings "
+              f"({r.dedupe} dedupe, {r.merge} merge, {r.rejects} rejects)  "
+              f"deep {r.deep_prompt_tokens}+{r.deep_completion_tokens}  usd {r.usd_notional}  "
+              f"{r.wall_s}s  {r.run_id}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

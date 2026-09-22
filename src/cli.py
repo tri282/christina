@@ -133,6 +133,13 @@ def consolidate(args: argparse.Namespace) -> int:
     resumed (D57): a failed run is re-run from scratch, never continued."""
     configure_logging(logging.INFO)
     settings = Settings.from_env()
+    # The arm that runs is the configured one; `--eval-arm` only labels the row. A label that
+    # disagrees would stamp one arm's findings with another's name.
+    if args.kind == "eval" and args.eval_arm != settings.consolidation_arm:
+        raise SystemExit(
+            f"--eval-arm {args.eval_arm!r} does not match CHRISTINA_CONSOLIDATION_ARM "
+            f"{settings.consolidation_arm!r}"
+        )
     budget = TrajectoryBudget(
         max_steps=args.max_steps, max_wall_s=args.max_wall_s,
         max_tokens=args.max_tokens, max_usd=args.max_usd,
