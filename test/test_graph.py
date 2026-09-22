@@ -315,6 +315,8 @@ def test_a_budget_trip_reduces_with_the_slots_it_has_and_names_the_ceiling(tmp_p
 # --- resume (§VIII.4, P-1-F33) --------------------------------------------
 
 HOLD_SECTION_3 = {3: ProviderError("upstream 500", status=500)}
+#: A fatal status: it aborts the whole run mid-superstep, which is the crash a resume is for.
+FATAL_401 = ProviderError("bad key", status=401)
 
 
 class CrashAtPersist:
@@ -428,3 +430,24 @@ def test_ingest_section_records_the_final_status_of_every_section(tmp_path, resu
     assert [r["status"] for r in rows] == ["extracted", "extracted", "held", *["extracted"] * 3]
     # The checkpoint the rows were derived from is the FIRST run's thread, not this run's id.
     assert {r["checkpoint_ref"] for r in rows} == {"run-a"}
+
+
+def test_a_crash_inside_the_fan_out_does_not_re_pay_for_the_workers_that_finished(tmp_path, resume_hub):
+    """`P1-F16`, the live defect B3 found: a fan-out's completed workers live in the superstep's
+    pending writes until it finishes, so a resume that re-enters with an input discards them and
+    re-pays for every section. The thread is continued instead."""
+    first = OrderedFake([0.0] * (2 * SECTIONS), fail={2: FATAL_401})
+    with pytest.raises(CallFailed):
+        resume_ingest(tmp_path, resume_hub, run_id="run-a", thread_id="run-a", provider=first)
+    finished = first.calls
+    assert finished > 2, "other workers completed before the fatal one aborted the superstep"
+
+    second = OrderedFake([0.0] * (2 * SECTIONS))
+    state = resume_ingest(tmp_path, resume_hub, run_id="run-b", thread_id="run-a",
+                          provider=second, resumed_from="run-a")
+
+    assert second.calls < 2 * SECTIONS, (
+        f"the resume re-paid for everything: {second.calls} calls for {SECTIONS} sections"
+    )
+    assert state.status in {"complete", "partial"}
+    assert len(state.sections) == SECTIONS

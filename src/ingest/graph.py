@@ -29,6 +29,9 @@ from src.telemetry import scope
 
 logger = logging.getLogger(__name__)
 
+#: The fan-out node. Named once because the resume decision below tests for it by name.
+FANOUT_NODE = "extract_section"
+
 
 def build_graph(
     conn: sqlite3.Connection,
@@ -90,7 +93,7 @@ def build_graph(
         ]
         if not jobs:
             return "reduce"
-        return [Send("extract_section", job) for job in jobs]
+        return [Send(FANOUT_NODE, job) for job in jobs]
 
     graph = StateGraph(RunState)
     graph.add_node("fetch", fetch_node)
@@ -98,7 +101,7 @@ def build_graph(
     graph.add_node("parse", node("parse", lambda s: nodes.parse(s, path=Path(s.local_path), wordlist=wordlist)))
     graph.add_node("split", node("split", lambda s: nodes.split(s, char_floor=char_floor, char_ceiling=char_ceiling)))
     # ignore: the worker's input is the Send payload, not the graph state add_node is typed against.
-    graph.add_node("extract_section", extract_section_node)  # type: ignore[arg-type]
+    graph.add_node(FANOUT_NODE, extract_section_node)  # type: ignore[arg-type]
     graph.add_node("reduce", node("reduce", nodes.reduce))
     graph.add_node("entity_link", node("entity_link", nodes.entity_link))
     graph.add_node("scan", node("scan", nodes.scan))
@@ -115,11 +118,11 @@ def build_graph(
     graph.add_conditional_edges(
         "split",
         dispatch_sections,
-        {"extract_section": "extract_section", "reduce": "reduce"},
+        {FANOUT_NODE: FANOUT_NODE, "reduce": "reduce"},
     )
     for source, target in (
         ("parse", "split"),
-        ("extract_section", "reduce"),
+        (FANOUT_NODE, "reduce"),
         ("reduce", "entity_link"),
         ("entity_link", "scan"),
         ("scan", "validate"),
@@ -172,7 +175,18 @@ async def run_ingest(
             wordlist=wordlist,
             checkpointer=saver,
         )
-        result = await app.ainvoke(state, config={"configurable": {"thread_id": state.thread_id}})
+        config = {"configurable": {"thread_id": state.thread_id}}
+        # An **interrupted fan-out** is continued (`None`); every other thread is re-entered with the
+        # input state. A fan-out's completed workers live in the superstep's pending writes until it
+        # finishes, and a re-entry starts a fresh superstep from START and throws them away, re-paying
+        # for every section (`P1-F16`, measured live at a cost). Once the fan-out is past, re-entry is
+        # the right move: it is what re-dispatches a held section (§VIII.4). The test is which node is
+        # pending, not whether results exist — `aget_state` already applies the pending writes, so a
+        # results check cannot tell a finished fan-out from an interrupted one.
+        snapshot = await app.aget_state(config)
+        result = await app.ainvoke(
+            None if FANOUT_NODE in (snapshot.next or ()) else state, config=config
+        )
     final = RunState(**result) if isinstance(result, dict) else result
     # Read off the ledger rather than threaded through the nodes: the ceiling belongs to the run, and
     # the pure nodes stay pure (D12).
