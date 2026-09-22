@@ -1,0 +1,206 @@
+{
+  "catalogue": "baseten-model-apis",
+  "read_date": "2026-09-22",
+  "source_url": "https://app.baseten.co/ (Model APIs dashboard, read by hand while signed in)",
+  "note": "Per-model rate limits and list prices, snapshotted so a limit change is a diff and not a surprise. Limits are the binding constraint on concurrency: P1-F8 measured gpt-oss-120b at 15 rpm / 100k tpm on the wire and it matches this table. Prices here are list; the rate card that stamps run rows is pricing/<date>.json and only carries bound models.",
+  "bound": {
+    "deep": "openai/gpt-oss-120b",
+    "cheap": "deepseek-ai/DeepSeek-V4-Flash-0731"
+  },
+  "rows": [
+    {
+      "model": "openai/gpt-oss-120b",
+      "label": "OpenAI GPT 120B",
+      "rpm": 15,
+      "tpm": 100000,
+      "usd_per_m_input": 0.1,
+      "usd_per_m_output": 0.5,
+      "context": 128072,
+      "released": "2025-08-05",
+      "role": "bound: deep tier (D39, C0(b))"
+    },
+    {
+      "model": "deepseek-ai/DeepSeek-V4-Flash-0731",
+      "label": "DeepSeek V4 Flash 0731",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 0.13,
+      "usd_per_m_output": 0.26,
+      "context": 1048576,
+      "released": "2026-07-06",
+      "role": "bound: cheap tier"
+    },
+    {
+      "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "label": "DeepSeek V4.1 Flash",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 0.3,
+      "usd_per_m_output": 1.2,
+      "context": 1048576,
+      "released": "2026-09-10",
+      "role": "candidate: cheap-tier successor"
+    },
+    {
+      "model": "zai/GLM-5.3-Flash",
+      "label": "GLM 5.3 Flash",
+      "rpm": 15,
+      "tpm": 100000,
+      "usd_per_m_input": 0.15,
+      "usd_per_m_output": 0.5,
+      "context": 1048576,
+      "released": "2026-08-26",
+      "role": "candidate: cheap tier, but 15 rpm like the 120b"
+    },
+    {
+      "model": "zai/GLM-4.7",
+      "label": "GLM 4.7",
+      "rpm": 15,
+      "tpm": 500000,
+      "usd_per_m_input": 0.6,
+      "usd_per_m_output": 2.2,
+      "context": 200000,
+      "released": "2025-12-23",
+      "role": "candidate"
+    },
+    {
+      "model": "moonshot/Kimi-K2.6",
+      "label": "Kimi K2.6",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 0.95,
+      "usd_per_m_output": 4.0,
+      "context": 262000,
+      "released": "2026-04-19",
+      "role": "candidate: deep tier at 120 rpm"
+    },
+    {
+      "model": "moonshot/Kimi-K2.7-Code",
+      "label": "Kimi K2.7 Code",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 0.95,
+      "usd_per_m_output": 4.0,
+      "context": 262000,
+      "released": "2026-06-16",
+      "role": "candidate"
+    },
+    {
+      "model": "moonshot/Kimi-K3",
+      "label": "Kimi K3",
+      "rpm": 15,
+      "tpm": 100000,
+      "usd_per_m_input": 3.0,
+      "usd_per_m_output": 15.0,
+      "context": 1048576,
+      "released": "2026-07-26",
+      "role": "candidate: frontier, expensive"
+    },
+    {
+      "model": "nvidia/Nemotron-Ultra",
+      "label": "Nemotron Ultra",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 0.6,
+      "usd_per_m_output": 2.4,
+      "context": 202800,
+      "released": "2026-06-04",
+      "role": "candidate: cheapest deep-tier alternative at 120 rpm"
+    },
+    {
+      "model": "zai/GLM-5.3",
+      "label": "GLM 5.3",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 1.4,
+      "usd_per_m_output": 4.4,
+      "context": 1048576,
+      "released": "2026-08-28",
+      "role": "candidate"
+    },
+    {
+      "model": "zai/GLM-5.3-Fast",
+      "label": "GLM 5.3 Fast",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 2.1,
+      "usd_per_m_output": 6.6,
+      "context": 1048576,
+      "released": "2026-09-01",
+      "role": "candidate"
+    },
+    {
+      "model": "zai/GLM-5.2",
+      "label": "GLM 5.2",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 1.4,
+      "usd_per_m_output": 4.4,
+      "context": 1048576,
+      "released": "2026-06-16",
+      "role": "candidate"
+    },
+    {
+      "model": "zai/GLM-5.2-Fast",
+      "label": "GLM 5.2 Fast",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 2.1,
+      "usd_per_m_output": 6.6,
+      "context": 1048576,
+      "released": "2026-07-23",
+      "role": "candidate"
+    },
+    {
+      "model": "deepseek-ai/DeepSeek-V4-Pro-0813",
+      "label": "DeepSeek V4 Pro 0813",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 1.32,
+      "usd_per_m_output": 3.96,
+      "context": 1048576,
+      "released": "2026-08-13",
+      "role": "candidate"
+    },
+    {
+      "model": "deepseek-ai/DeepSeek-V4-Pro",
+      "label": "DeepSeek V4 Pro",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 1.74,
+      "usd_per_m_output": 3.48,
+      "context": 1048576,
+      "released": "2026-04-25",
+      "role": "candidate"
+    },
+    {
+      "model": "inkling/Inkling-Small",
+      "label": "Inkling Small",
+      "rpm": 120,
+      "tpm": 500000,
+      "usd_per_m_input": 0.5,
+      "usd_per_m_output": 1.2,
+      "context": 1048576,
+      "released": "2026-07-30",
+      "role": "candidate"
+    },
+    {
+      "model": "inkling/Inkling",
+      "label": "Inkling",
+      "rpm": 15,
+      "tpm": 100000,
+      "usd_per_m_input": 1.0,
+      "usd_per_m_output": 4.05,
+      "context": 1048576,
+      "released": "2026-07-15",
+      "role": "candidate"
+    }
+  ],
+  "observations": [
+    "Two shapes dominate: 15 rpm / 100k tpm and 120 rpm / 500k tpm. GLM 4.7 is the one hybrid, 15 rpm with 500k tpm.",
+    "The dashboard's 100k tpm / 15 rpm for gpt-oss-120b matches what P1-F8 measured on the wire. Catalogue and measurement agree.",
+    "Model ids for the unbound rows are the dashboard's display labels, not verified API ids. Only the two bound rows have ids confirmed on the wire (P1-F1). Verify an id before binding anything here.",
+    "gpt-oss-120b is the cheapest deep model in the catalogue by a wide margin ($0.10/$0.50) and is also on the throttled tier. The rate-limit request exists because of that pairing.",
+    "Nemotron Ultra is the cheapest 120 rpm alternative for the deep tier ($0.60/$2.40): 6x the input price of the 120b, but 8x the request rate without asking anyone."
+  ]
+}
