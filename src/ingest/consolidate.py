@@ -1,6 +1,6 @@
 """The `consolidate` node: tiers 1 -> 2 -> 3 over one paper's claim list (D44, D47, D55).
 
-Tier 1 is the pure `cr1` rule (`src/ingest/consolidate_rules.py`); tiers 2-3 are model calls through
+Tier 1 is the pure near-verbatim rule (`src/ingest/consolidate_rules.py`); tiers 2-3 are model calls through
 the executor, sequential, under the run's `TrajectoryBudget` lease (D53). Findings are built in state
 here; `persist` writes them (D5). See docs/04-data-model.md.
 """
@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from src.hub.models import FindingInput
 from src.ingest.consolidate_rules import (
     CONSOLIDATION_RULES_VERSION,
+    extract_numbers,
     number_containment_ok,
     polarity_drift,
     tier1_clusters,
@@ -27,7 +28,7 @@ from src.prompts.registry import get as get_prompt
 
 logger = logging.getLogger(__name__)
 
-#: `tier1_only`: `cr1` alone, 0 tokens. `listing`: `cr1` then one listing call per paper (`cluster`)
+#: `tier1_only`: tier 1 alone, 0 tokens. `listing`: tier 1 then one listing call per paper (`cluster`)
 #: plus one `merge` call per cluster sent to merge (D55). D11-classified in `src/settings.py`.
 ARM_TIER1_ONLY = "tier1_only"
 ARM_LISTING = "listing"
@@ -68,7 +69,7 @@ def _claim_menu(indices: list[int], claims: list[str]) -> str:
 
 
 def _tier1(claims: list[str]) -> tuple[list[FindingInput], list[Reject], set[int]]:
-    """`cr1`: near-verbatim clusters become dedupe findings, canonical = the longest member (D52:
+    """Tier 1: near-verbatim clusters become dedupe findings, canonical = the longest member (D52:
     the superset sentence carries everything a contiguous subsequence's shorter members do)."""
     findings: list[FindingInput] = []
     rejects: list[Reject] = []
@@ -156,9 +157,13 @@ async def _tier2(
             merge_clusters.append(sorted(indices))
             continue
 
-        # keep_one
+        # keep_one. D58: a dedupe quotes one member, so it may drop no member's number; one that
+        # would is routed to merge, where the merged text must carry them (D52).
         canonical_text = claims[canonical_index]
         support_texts = [claims[i] for i in indices]
+        if not all(extract_numbers(t) <= extract_numbers(canonical_text) for t in support_texts):
+            merge_clusters.append(sorted(indices))
+            continue
         if not number_containment_ok(canonical_text, support_texts):
             rejects.append(
                 Reject(

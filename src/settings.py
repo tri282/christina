@@ -13,7 +13,9 @@ import json
 import os
 from typing import Any
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
+
+from src.ingest.consolidate_rules import CONSOLIDATION_RULES_VERSION
 
 #: Knobs that can change an answer. Hashed into `config_version` and stamped on every run.
 ANSWER_AFFECTING = frozenset(
@@ -66,8 +68,8 @@ class Settings(BaseModel):
     section_char_floor: int
     section_char_ceiling: int
     retriever_limit: int
-    #: `CONSOLIDATION_RULES_VERSION` (D50, D46): moves `config_version` whenever `cr1` becomes
-    #: `cr2`. A version string, not a budget/rate primitive, but still required, no default (D11).
+    #: Must equal the code's `CONSOLIDATION_RULES_VERSION`, which stamps every finding: an env value
+    #: that disagrees would put one rule set in `config_version` and another on the rows (D46, D50).
     consolidation_rules_version: str
     consolidation_arm: str
     consolidate_max_output_tokens: int
@@ -83,6 +85,13 @@ class Settings(BaseModel):
     #: Section-extraction concurrency bound (asyncio.Semaphore limit). No default, by the same rule
     #: as the rate-limit and budget ceilings: every caller states its own.
     fanout_limit: int
+
+    @field_validator("consolidation_rules_version")
+    @classmethod
+    def _rules_version_matches_code(cls, value: str) -> str:
+        if value != CONSOLIDATION_RULES_VERSION:
+            raise ValueError(f"consolidation rules are {CONSOLIDATION_RULES_VERSION!r} in code, env says {value!r}")
+        return value
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:

@@ -6,7 +6,7 @@ import re
 
 from src.ingest.anchor import normalize_with_map
 
-CONSOLIDATION_RULES_VERSION = "cr1"
+CONSOLIDATION_RULES_VERSION = "cr2"
 
 #: Trimmed from both ends of a normalized text before tokenizing, mirroring anchor.py's own edge
 #: trim so two near-identical sentences that differ only by a trailing period still compare equal.

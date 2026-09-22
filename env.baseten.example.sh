@@ -18,9 +18,9 @@ export CHRISTINA_RETRIEVER_LIMIT=10
 export CHRISTINA_HUB_PATH=data/hub/hub.db
 export CHRISTINA_CHECKPOINT_PATH=data/hub/checkpoints.db
 export CHRISTINA_FANOUT_LIMIT=4
-# Consolidation (D46-D57). cr1 is frozen; the arm is answer-affecting and runs on every ingest.
+# Consolidation (D46-D58). The rules version must match the code's; the arm is answer-affecting and runs on every ingest.
 # 8000 for the same reason as extract: gpt-oss-120b spends completion tokens on reasoning (P1-F5).
-export CHRISTINA_CONSOLIDATION_RULES_VERSION=cr1
+export CHRISTINA_CONSOLIDATION_RULES_VERSION=cr2
 export CHRISTINA_CONSOLIDATION_ARM=listing
 export CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS=8000
 export CHRISTINA_BUSY_TIMEOUT_MS=5000

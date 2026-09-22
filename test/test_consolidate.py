@@ -90,7 +90,7 @@ def test_tier1_only_arm_makes_no_model_call():
 def test_listing_arm_exercises_keep_one_merge_split_and_a_d52_reject():
     cluster_response = {
         "clusters": [
-            {"indices": [0, 1], "shape": "same_idea", "decision": "keep_one", "canonical_index": 1},
+            {"indices": [0, 1], "shape": "same_idea", "decision": "keep_one", "canonical_index": 0},
             {"indices": [2, 3], "shape": "complementary", "decision": "merge", "canonical_index": -1},
             {"indices": [4, 5], "shape": "same_idea", "decision": "split", "canonical_index": -1},
             # out-of-range index -> unresolved_support (D52 item 1), never a partial insert
@@ -108,7 +108,7 @@ def test_listing_arm_exercises_keep_one_merge_split_and_a_d52_reject():
     assert kinds == [("dedupe", 2), ("merge", 3)]
 
     keep_one = next(f for f in state.findings if f.kind == "dedupe")
-    assert keep_one.canonical_claim_index == 1
+    assert keep_one.canonical_claim_index == 0
     assert keep_one.claim_indices == [0, 1]
 
     merged = next(f for f in state.findings if f.kind == "merge")
@@ -223,3 +223,37 @@ def test_an_empty_merge_is_a_schema_reject_not_a_number_reject():
 
     assert state.findings == []
     assert [r.kind for r in state.rejects] == ["schema_invalid"]
+
+
+def test_a_keep_one_whose_canonical_drops_a_members_number_becomes_a_merge():
+    """D58: a dedupe quotes one member, so every member's numbers must be in it."""
+    claims = [
+        "The reranked system reaches 36.5 BLEU, close to the best result.",
+        "We obtain 36.5 BLEU, improving the baseline by 3.2 points.",
+        "Training took 3 days on 8 GPUs.",
+    ]
+    provider = ScriptedProvider(
+        cluster_responses=[{"clusters": [
+            {"indices": [0, 1], "shape": "same_idea", "decision": "keep_one", "canonical_index": 0},
+        ]}],
+        merge_responses=[{"text": "The reranked system reaches 36.5 BLEU, 3.2 points over the baseline."}],
+    )
+    state = _run(_state(claims), _executor(provider), ARM_LISTING)
+
+    assert [(f.kind, f.tier, f.claim_indices) for f in state.findings] == [("merge", 3, [0, 1])]
+
+
+def test_a_keep_one_whose_canonical_carries_every_number_stays_a_dedupe():
+    claims = [
+        "We obtain 36.5 BLEU, improving the baseline by 3.2 points.",
+        "The reranked system reaches 36.5 BLEU.",
+        "Training took 3 days on 8 GPUs.",
+    ]
+    provider = ScriptedProvider(
+        cluster_responses=[{"clusters": [
+            {"indices": [0, 1], "shape": "same_idea", "decision": "keep_one", "canonical_index": 0},
+        ]}],
+    )
+    state = _run(_state(claims), _executor(provider), ARM_LISTING)
+
+    assert [(f.kind, f.canonical_claim_index) for f in state.findings] == [("dedupe", 0)]

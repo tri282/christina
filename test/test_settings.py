@@ -16,7 +16,7 @@ ENV = {
     "CHRISTINA_SECTION_CHAR_FLOOR": "500",
     "CHRISTINA_SECTION_CHAR_CEILING": "12000",
     "CHRISTINA_RETRIEVER_LIMIT": "10",
-    "CHRISTINA_CONSOLIDATION_RULES_VERSION": "cr1",
+    "CHRISTINA_CONSOLIDATION_RULES_VERSION": "cr2",
     "CHRISTINA_CONSOLIDATION_ARM": "listing",
     "CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS": "4096",
     "CHRISTINA_HUB_PATH": "hub.db",
@@ -58,9 +58,13 @@ def test_config_version_ignores_an_operational_change():
     assert settings().config_version() == settings(CHRISTINA_HUB_PATH="other.db").config_version()
 
 
-def test_config_version_moves_when_cr1_becomes_cr2():
-    """cr1 joining ANSWER_AFFECTING is what moves config_version (D46, D50)."""
-    assert settings().config_version() != settings(CHRISTINA_CONSOLIDATION_RULES_VERSION="cr2").config_version()
+def test_the_rules_version_is_answer_affecting():
+    assert "consolidation_rules_version" in ANSWER_AFFECTING
+
+
+def test_an_env_rules_version_that_disagrees_with_the_code_is_refused():
+    with pytest.raises(ValueError, match="consolidation rules"):
+        settings(CHRISTINA_CONSOLIDATION_RULES_VERSION="cr1")
 
 
 def test_config_version_ignores_a_fanout_limit_change():

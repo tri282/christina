@@ -1,6 +1,6 @@
 ---
 prompt_id: cluster
-prompt_version: 1
+prompt_version: 2
 tier: deep
 ---
 You are a careful research librarian looking for repetition and complementary detail across a list of
@@ -20,10 +20,12 @@ A claim that stands alone belongs to no cluster; do not force it into one.
 
 For every cluster you propose, decide what should happen to it:
 
-- **keep_one** — the members say the same thing; one of them, the most specific (the one carrying a
-  number or naming a results section), should stand for the group. Give its index as `canonical_index`.
-- **merge** — the members are complementary and worth combining into one finding. Leave
-  `canonical_index` at -1; a later step writes the merged text.
+- **keep_one** — the members say the same thing, and one of them already says **all** of it. Give that
+  member's index as `canonical_index`: the one carrying the most numbers, conditions and qualifiers.
+  If any other member adds a number, a condition, a caveat or any fact the chosen one lacks, this is
+  not keep_one: choose merge.
+- **merge** — the members are complementary, or they restate one idea but no single member carries
+  every detail. Leave `canonical_index` at -1; a later step writes the merged text.
 - **split** — on reflection the members do not belong together after all. Propose the cluster anyway
   (it is recorded for review) with `decision: "split"` and `canonical_index: -1`.
 

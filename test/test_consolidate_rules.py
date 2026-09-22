@@ -1,7 +1,6 @@
 """Tier 1 (D50) and the D52 mechanical finding checks, offline.
 
-`b21a`/`b21b` and the "4x" cluster's texts come from `eval/gold/g1/test-time-compute.json`, jq'd
-out and embedded here rather than imported (`eval/` is gitignored, CLAUDE.md).
+`b21a`/`b21b` and the "4x" cluster's texts are copied from `eval/gold/g1/test-time-compute.json`.
 """
 
 from __future__ import annotations
@@ -47,8 +46,8 @@ FOUR_X_CLUSTER = [
 ]
 
 
-def test_cr1_is_the_rules_version():
-    assert CONSOLIDATION_RULES_VERSION == "cr1"
+def test_cr2_is_the_rules_version():
+    assert CONSOLIDATION_RULES_VERSION == "cr2"
 
 
 # --- near_verbatim (D50) ---------------------------------------------------
@@ -81,7 +80,7 @@ def test_a_pair_differing_only_in_polarity_stays_apart():
 
 
 def test_four_x_cluster_is_left_to_tier_2():
-    """D50: reworded restatements fall to tier 2. Pins `cr1`'s catch on the five "4x" claims at 0;
+    """D50: reworded restatements fall to tier 2. Pins tier 1's catch on the five "4x" claims at 0;
     a rule change that moves it is a new rules version."""
     assert tier1_clusters(FOUR_X_CLUSTER) == []
 
