@@ -226,3 +226,9 @@ class OpenAICompatProvider:
             ) from exc
         except urllib.error.URLError as exc:
             raise TransportError(f"{self.name} unreachable: {exc.reason}") from exc
+        except OSError as exc:
+            # A read that times out mid-body raises a bare TimeoutError from the socket, which urllib
+            # does not wrap in URLError. Uncaught it is not a ProviderError, so it escapes the seam
+            # and kills the run instead of holding one section — B4 lost a sweep run to exactly that
+            # (`P1-F26`). Last, so HTTPError and URLError keep their own branches.
+            raise TransportError(f"{self.name} transport failure: {exc!r}") from exc

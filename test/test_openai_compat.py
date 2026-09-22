@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import email.message
+import io
+import urllib.error
 
 import pytest
 
+from src.providers import openai_compat
 from src.providers.contract import Capabilities, Message, Request, TransportError
 from src.providers.limits import QuotaExhausted, RateLimiter
 from src.providers.openai_compat import OpenAICompatProvider
@@ -120,3 +124,43 @@ def test_the_reservation_counts_the_output_ceiling_not_the_completion():
     p, _ = provider([ok_body()])
     asyncio.run(p.complete(request()))
     assert p._limiter._tokens_in_window() >= 512
+
+
+# --- the HTTP layer itself, which the `_post` stub above never exercises -----
+
+def real_post_provider() -> OpenAICompatProvider:
+    return OpenAICompatProvider(
+        name="baseten", model="openai/gpt-oss-120b", base_url="https://example.invalid/v1",
+        api_key="k", caps=CAPS, limiter=RateLimiter(rpm=30, tpm=8000, rpd=1000, bills_reservation=False),
+        rate_card=CARD, user_agent="christina/0.1", timeout_s=5.0, metered=True, max_attempts=3,
+    )
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [TimeoutError("The read operation timed out"), ConnectionResetError("peer reset")],
+)
+def test_a_socket_failure_becomes_a_transport_error_not_a_crash(monkeypatch, raised):
+    """`P1-F26`: a read that times out mid-body raises a bare OSError the URLError branch never sees.
+
+    Uncaught it is not a ProviderError, so it escapes the seam and kills the whole run instead of
+    holding one section. B4 lost a sweep run to this.
+    """
+    def boom(request, timeout):
+        raise raised
+
+    monkeypatch.setattr(openai_compat.urllib.request, "urlopen", boom)
+    with pytest.raises(TransportError, match="transport failure"):
+        real_post_provider()._post("/chat/completions", {"model": "m"})
+
+
+def test_an_http_error_still_takes_its_own_branch(monkeypatch):
+    """The OSError catch is last: HTTPError is an OSError too, and must keep its status and body."""
+    def boom(request, timeout):
+        raise urllib.error.HTTPError("u", 400, "bad", email.message.Message(), io.BytesIO(b"nope"))
+
+    monkeypatch.setattr(openai_compat.urllib.request, "urlopen", boom)
+    with pytest.raises(TransportError) as exc:
+        real_post_provider()._post("/chat/completions", {"model": "m"})
+    assert exc.value.status == 400
+    assert "nope" in str(exc.value)
