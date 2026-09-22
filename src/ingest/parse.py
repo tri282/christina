@@ -45,10 +45,18 @@ HYPHEN_BREAK = re.compile(r"(\w+)(?:￾|-\s*\n\s*|-\s{1,2})(\w+)")
 #: D34: first heading matching this ends the document. The number is optional (P-1-F31).
 REFERENCES_HEADING = re.compile(r"^\s*(?:\d+\.?\s+)?(references|bibliography)\s*$", re.IGNORECASE | re.MULTILINE)
 
+#: A LaTeXML heading that ends the body. The HTML path cannot use `REFERENCES_HEADING`: LaTeXML
+#: emits the heading inline, never on a line of its own, so the text regex matched nothing and D34's
+#: cut silently did not happen on HTML at all (P1-F27).
+HTML_TERMINAL_HEADING = re.compile(r"^\s*(?:appendix|appendices|references|bibliography|acknowledge)",
+                                   re.IGNORECASE)
+
 #: Bumped when any rule in this module changes what `doc_text` contains: 1 = dehyphenation (D32) +
-#: references truncation (D34); 2 = running headers and footers stripped (D40). It travels in
-#: `extractor_version` because a changed rule changes every span offset in the document.
-PARSE_RULES_VERSION = "4"
+#: references truncation (D34); 2 = running headers and footers stripped (D40); 4 = front matter is a
+#: section and NFKC folding (P0-D1, P0-D3); 5 = D34's cut and the abstract reach the HTML path too
+#: (P1-F27, P1-F28). It travels in `extractor_version` because a changed rule changes every span
+#: offset in the document.
+PARSE_RULES_VERSION = "5"
 
 #: A line is a running header/footer if it repeats at the top or bottom of at least this share of
 #: pages. Measured on the corpus: a real sentence never recurs on half the pages, a venue line does.
@@ -252,12 +260,29 @@ def parse_html(path: Path, *, wordlist: frozenset[str] | None = None) -> ParsedD
     if not sections:
         sections = [soup.body or soup]
 
+    # D34, on the structure rather than on the flattened text: everything from the first references,
+    # appendix or acknowledgements heading onwards goes, as it does on the PDF path.
+    sections = _html_body_sections(sections)
+
+    # LaTeXML puts the abstract in a div, not a section, so the top-level filter above drops it. The
+    # PDF path has carried front matter since pr4 (P0-D1) and the HTML path must too, or the two
+    # formats are not comparable: the abstract is where the paper states its own claims.
+    abstract = soup.find(class_="ltx_abstract")
+    if abstract is not None:
+        sections.insert(0, abstract)
+
     spans: list[SpanInput] = []
     parts: list[str] = []
     cursor = 0
     for index, section in enumerate(sections, start=1):
         heading = section.find(["h1", "h2", "h3"])
-        name = heading.get_text(strip=True) if heading else f"section {index}"
+        if heading is not None:
+            name = heading.get_text(strip=True)
+        elif section is abstract:
+            # Named to match the PDF path's row, so a per-section metric lines up across formats.
+            name = "front matter"
+        else:
+            name = f"section {index}"
         raw = section.get_text(" ", strip=True)
         repaired, _ = dehyphenate(raw, wordlist)
         parts.append(repaired)
@@ -273,7 +298,6 @@ def parse_html(path: Path, *, wordlist: frozenset[str] | None = None) -> ParsedD
         cursor += len(repaired)
 
     doc_text = "".join(parts)
-    doc_text, _ = truncate_at_references(doc_text)
     spans = _clamp(spans, len(doc_text), doc_text)
 
     return ParsedDocument(
@@ -283,6 +307,19 @@ def parse_html(path: Path, *, wordlist: frozenset[str] | None = None) -> ParsedD
         extractor_version=_version("beautifulsoup4"),
         title=title,
     )
+
+
+def _html_body_sections(sections: list) -> list:
+    """Drop the first terminal-headed section and everything after it (D34, HTML path)."""
+    for index, section in enumerate(sections):
+        heading = section.find(["h1", "h2", "h3"])
+        if heading is None:
+            continue
+        text = heading.get_text(" ", strip=True)
+        # LaTeXML prefixes a section number tag; strip a leading marker before matching.
+        if HTML_TERMINAL_HEADING.match(re.sub(r"^\W*\d*\.?\s*", "", text)):
+            return sections[:index]
+    return sections
 
 
 def _clamp(spans: list[SpanInput], length: int, doc_text: str) -> list[SpanInput]:

@@ -181,3 +181,50 @@ def test_the_corpus_has_no_venue_line_spliced_into_a_sentence():
     doc = parse_pdf(Path("data/probe/palimpzest.pdf"))
     normalized = " ".join(doc.doc_text.split()).lower()
     assert "this method’s applicability is limited in scenarios without clear schemas" in normalized
+
+
+# --- the HTML body cut and the abstract (P1-F27, P1-F28) --------------------
+
+LATEXML = """<html><head><title>T</title></head><body>
+<div class="ltx_abstract"><p>We study {abstract_marker} in this work.</p></div>
+<section><h2>1Introduction</h2><p>Body one {body_marker}.</p></section>
+<section><h2>2Method</h2><p>Body two.</p></section>
+<section><h2>Acknowledgements</h2><p>Thanks {junk_marker}.</p></section>
+<section><h2>References</h2><p>[1] Someone {junk_marker}.</p></section>
+<section><h2>Appendix A</h2><p>Extra {junk_marker}.</p></section>
+</body></html>"""
+
+
+def latexml(tmp_path, **markers) -> Path:
+    path = tmp_path / "paper.html"
+    path.write_text(LATEXML.format(**{"abstract_marker": "ABS", "body_marker": "BODY",
+                                      "junk_marker": "JUNK"} | markers), encoding="utf-8")
+    return path
+
+
+def test_the_html_path_cuts_at_references_like_the_pdf_path_does(tmp_path):
+    """`P1-F27`: D34's cut is a text regex needing the heading on its own line, and LaTeXML emits it
+    inline — so nothing matched and references, acknowledgements and appendices survived, 36% of a
+    real paper. The cut is structural on this path."""
+    doc = parse_html(latexml(tmp_path))
+    assert "JUNK" not in doc.doc_text
+    assert "BODY" in doc.doc_text
+    assert not any("reference" in s.locator.lower() or "appendix" in s.locator.lower()
+                   for s in doc.spans)
+
+
+def test_the_html_path_keeps_the_abstract(tmp_path):
+    """`P1-F28`: LaTeXML puts the abstract in a div, so the top-level-section filter (P-1-F11) drops
+    it. The PDF path has carried front matter since pr4, and a format comparison where one side has
+    the abstract and the other does not measures the parser."""
+    doc = parse_html(latexml(tmp_path))
+    assert doc.doc_text.startswith("We study ABS"), "the abstract leads the document, as in the PDF"
+    assert doc.spans[0].locator == "§front matter"
+
+
+def test_the_abstract_is_absent_without_one(tmp_path):
+    path = tmp_path / "noabs.html"
+    path.write_text(LATEXML.replace('<div class="ltx_abstract"><p>We study {abstract_marker} in this work.</p></div>', ""),
+                    encoding="utf-8")
+    doc = parse_html(path)
+    assert doc.spans[0].locator == "§1Introduction"
