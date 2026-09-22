@@ -63,7 +63,8 @@ def append_steps(conn: sqlite3.Connection, steps: Iterable[RunStep]) -> int:
     """Append trace rows. Returns how many were written."""
     rows = [
         (
-            s.run_id, s.seq, s.node, s.tool, s.args_hash, s.decision, s.decide_version, s.checks_applied,
+            s.run_id, s.seq, s.node, s.tool, s.args_hash, s.worker_idx, s.decision, s.decide_version,
+            s.checks_applied,
             s.tier, s.model, s.prompt_id, s.prompt_version, s.prompt_tokens, s.completion_tokens,
             int(s.usage_estimated), s.usd_actual, s.usd_notional, s.degraded_capability, s.latency_ms,
             s.error, datetime.now(UTC).isoformat(timespec="seconds"),
@@ -76,10 +77,10 @@ def append_steps(conn: sqlite3.Connection, steps: Iterable[RunStep]) -> int:
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.executemany(
-            "INSERT INTO run_step (run_id, seq, node, tool, args_hash, decision, decide_version, "
+            "INSERT INTO run_step (run_id, seq, node, tool, args_hash, worker_idx, decision, decide_version, "
             "checks_applied, tier, model, prompt_id, prompt_version, prompt_tokens, completion_tokens, "
             "usage_estimated, usd_actual, usd_notional, degraded_capability, latency_ms, error, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             rows,
         )
         conn.commit()

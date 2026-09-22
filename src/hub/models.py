@@ -149,6 +149,10 @@ class RunStep:
     decision: str
     decide_version: str
     checks_applied: str
+    #: Which fan-out worker made the call, i.e. the section index. None for a linear node. Passed
+    #: explicitly, never read off the logging ContextVar: a trace row must not depend on an ambient
+    #: value a caller can forget to set.
+    worker_idx: int | None = None
     tier: str | None = None
     model: str | None = None
     prompt_id: str | None = None

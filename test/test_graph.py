@@ -451,3 +451,40 @@ def test_a_crash_inside_the_fan_out_does_not_re_pay_for_the_workers_that_finishe
     )
     assert state.status in {"complete", "partial"}
     assert len(state.sections) == SECTIONS
+
+
+def test_every_fan_out_call_names_its_section_in_the_trace(tmp_path, resume_hub):
+    """Operator ask 2026-09-21: a killed run must let SQL answer "which section failed?".
+
+    `ingest_section` is written by `persist`, so a run killed before it leaves no row there; the
+    incremental `run_step` rows are the only record, and until `worker_idx` they said "an extract
+    call failed" without saying which section.
+    """
+    provider = OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3)
+    executor = Executor(run_id="run-w", providers={"cheap": provider, "deep": provider},
+                        ledger=BudgetLedger(BUDGET))
+    path = paper_html(tmp_path)
+    start_run(resume_hub, run_id="run-w", kind="ingest", target=str(path), config_version="c1",
+              prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15")
+    executor.on_step = lambda row: append_steps(resume_hub, [row])
+    asyncio.run(
+        run_ingest(RunState(run_id="run-w", target=str(path), source="local", source_format="html"),
+                   resume_hub, executor, path=path, checkpoint_path=tmp_path / "checkpoints.db",
+                   char_floor=200, char_ceiling=5_000, temperature=0.0, max_output_tokens=512,
+                   fanout_limit=2)
+    )
+
+    failed = resume_hub.execute(
+        "SELECT worker_idx, node FROM run_step WHERE error IS NOT NULL AND run_id = 'run-w'"
+    ).fetchall()
+    # idx 2, not 3: HOLD_SECTION_3 matches the heading text "Section 3", which is the third
+    # section and so carries index 2. Being able to see that distinction is the point of the column.
+    assert [(r["worker_idx"], r["node"]) for r in failed] == [(2, "extract")], (
+        "the failed call names its section, straight from SQL"
+    )
+    assert all(
+        r["worker_idx"] is not None
+        for r in resume_hub.execute(
+            "SELECT worker_idx FROM run_step WHERE node IN ('extract', 'summarize') AND run_id = 'run-w'"
+        )
+    ), "every fan-out call carries a worker index"

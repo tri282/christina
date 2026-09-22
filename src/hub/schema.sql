@@ -1,7 +1,7 @@
 -- hub.db schema, version 2. See docs/04-data-model.md.
 -- citation, author and embedding tables are out of scope by decision, not omission.
 
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 
 -- ---------------------------------------------------------------- spine
 
@@ -221,6 +221,9 @@ CREATE TABLE run_step (
     node                TEXT    NOT NULL,
     tool                TEXT    NOT NULL,
     args_hash           TEXT    NOT NULL,
+    -- The fan-out worker, i.e. the section index; NULL for a linear node. Without it a failed
+    -- extract is "a call failed" and no query can say which section to re-run.
+    worker_idx          INTEGER,
     decision            TEXT    NOT NULL CHECK (
                             decision IN ('allow', 'allow:memo', 'needs_approval', 'approved', 'rejected')
                             OR decision LIKE 'deny:%'),

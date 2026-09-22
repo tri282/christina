@@ -215,6 +215,7 @@ async def extract_section(job: dict[str, Any], executor: Executor) -> SectionRes
                     "prompt_version": job["extract_prompt_version"],
                     **common,
                 },
+                worker_idx=idx,
             )
         except (Denied, CallFailed) as exc:
             _hold_or_raise(exc, idx, "extract")
@@ -231,6 +232,7 @@ async def extract_section(job: dict[str, Any], executor: Executor) -> SectionRes
                     "prompt_version": job["summarize_prompt_version"],
                     **common,
                 },
+                worker_idx=idx,
             )
         except (Denied, CallFailed) as exc:
             _hold_or_raise(exc, idx, "summarize")

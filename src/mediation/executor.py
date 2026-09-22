@@ -77,7 +77,7 @@ class Executor:
     def proxy(self, node: str) -> ToolProxy:
         return ToolProxy(node=node, executor=self)
 
-    async def call(self, node: str, tool: str, args: dict[str, Any]) -> Any:
+    async def call(self, node: str, tool: str, args: dict[str, Any], *, worker_idx: int | None = None) -> Any:
         ctx = CallContext(
             node=node,
             tool=tool,
@@ -89,11 +89,11 @@ class Executor:
         )
         verdict = decide(ctx)
         if verdict.verdict != "allow":
-            self._row(node, tool, args, verdict)
+            self._row(node, tool, args, verdict, worker_idx=worker_idx)
             raise Denied(verdict)
 
         if tool.startswith("model.complete"):
-            return await self._model_call(node, tool, args, verdict)
+            return await self._model_call(node, tool, args, verdict, worker_idx=worker_idx)
 
         if tool == "fetch":
             return await self._fetch(node, tool, args, verdict)
@@ -121,7 +121,9 @@ class Executor:
         )
         return result
 
-    async def _model_call(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> Response:
+    async def _model_call(
+        self, node: str, tool: str, args: dict[str, Any], verdict: Decision, *, worker_idx: int | None = None
+    ) -> Response:
         tier = tool.partition(":")[2] or "cheap"
         provider = self.providers[tier]
         req = Request(
@@ -144,6 +146,7 @@ class Executor:
             self._row(
                 node, tool, args, _budget_denial(verdict, exc), tier=tier, model=provider.model,
                 prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
+                worker_idx=worker_idx,
             )
             raise Denied(_budget_denial(verdict, exc)) from exc
 
@@ -159,7 +162,7 @@ class Executor:
                 prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
                 latency_ms=int((time.monotonic() - started) * 1000),
                 error=f"cancelled on {self.ledger.tripped or 'signal'}",
-                usage_estimated=True,
+                usage_estimated=True, worker_idx=worker_idx,
             )
             raise CallFailed(f"cancelled on {self.ledger.tripped or 'signal'}") from None
         except (ProviderError, LimitError) as exc:
@@ -170,7 +173,7 @@ class Executor:
                 node, tool, args, verdict, tier=tier, model=provider.model,
                 prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
                 latency_ms=int((time.monotonic() - started) * 1000), error=str(exc),
-                usage_estimated=True,
+                usage_estimated=True, worker_idx=worker_idx,
             )
             failure = CallFailed(str(exc), status=getattr(exc, "status", None))
             failure.unschedulable = isinstance(exc, LimitError | QuotaExhausted)
@@ -191,6 +194,7 @@ class Executor:
             usd_notional=response.usage.cost.usd_notional,
             degraded_capability=",".join(response.degraded_capabilities) or None,
             latency_ms=int((time.monotonic() - started) * 1000),
+            worker_idx=worker_idx,
         )
         return response
 
