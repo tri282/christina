@@ -16,6 +16,7 @@ ENV = {
     "CHRISTINA_SECTION_CHAR_FLOOR": "500",
     "CHRISTINA_SECTION_CHAR_CEILING": "12000",
     "CHRISTINA_RETRIEVER_LIMIT": "10",
+    "CHRISTINA_CONSOLIDATION_RULES_VERSION": "cr1",
     "CHRISTINA_HUB_PATH": "hub.db",
     "CHRISTINA_CHECKPOINT_PATH": "checkpoints.db",
     "CHRISTINA_BUSY_TIMEOUT_MS": "5000",
@@ -53,6 +54,11 @@ def test_config_version_moves_on_an_answer_affecting_change():
 
 def test_config_version_ignores_an_operational_change():
     assert settings().config_version() == settings(CHRISTINA_HUB_PATH="other.db").config_version()
+
+
+def test_config_version_moves_when_cr1_becomes_cr2():
+    """D46 residual 6: cr1 joining ANSWER_AFFECTING is what moves config_version at P1b."""
+    assert settings().config_version() != settings(CHRISTINA_CONSOLIDATION_RULES_VERSION="cr2").config_version()
 
 
 def test_config_version_ignores_a_fanout_limit_change():

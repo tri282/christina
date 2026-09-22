@@ -27,6 +27,7 @@ ANSWER_AFFECTING = frozenset(
         "section_char_floor",
         "section_char_ceiling",
         "retriever_limit",
+        "consolidation_rules_version",
     }
 )
 
@@ -59,6 +60,9 @@ class Settings(BaseModel):
     section_char_floor: int
     section_char_ceiling: int
     retriever_limit: int
+    #: `CONSOLIDATION_RULES_VERSION` (D50, D46): moves `config_version` whenever `cr1` becomes
+    #: `cr2`. A version string, not a budget/rate primitive, but still required, no default (D11).
+    consolidation_rules_version: str
 
     hub_path: str
     #: The LangGraph checkpointer's own file, separate from `hub.db` (docs/04-data-model.md §IV.3).

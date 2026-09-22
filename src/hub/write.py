@@ -8,11 +8,12 @@ read-then-write transaction fails instantly with SQLITE_BUSY and never consults 
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from datetime import UTC, datetime
 
-from src.hub.models import IngestRecord, KeystoneViolation
+from src.hub.models import FindingInput, IngestRecord, KeystoneViolation
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +49,22 @@ def _check_keystone(record: IngestRecord) -> None:
             )
 
 
-def persist(conn: sqlite3.Connection, record: IngestRecord, *, replace: bool = False) -> int:
+def persist(
+    conn: sqlite3.Connection,
+    record: IngestRecord,
+    *,
+    replace: bool = False,
+    findings: list[FindingInput] | None = None,
+    run_id: str | None = None,
+) -> int:
     """Write one paper and its spine in a single transaction. Returns the new paper id.
 
     `replace` deletes any existing paper with the same sha256 first; the cascade takes the spine and,
     through the FTS triggers, the search rows with it.
+
+    `findings` are consolidation output for this same ingest. Insert-only: a finding whose support does not resolve is a `rejects` row, never
+    a partial insert (D46, D52). `run_id` is required when `findings` is given — it stamps
+    `finding.run_id` and `rejects.run_id`.
     """
     _check_keystone(record)
 
@@ -62,6 +74,7 @@ def persist(conn: sqlite3.Connection, record: IngestRecord, *, replace: bool = F
             conn.execute("DELETE FROM paper WHERE sha256 = ?", (record.paper.sha256,))
 
         paper = record.paper
+        now = datetime.now(UTC).isoformat(timespec="seconds")
         cur = conn.execute(
             "INSERT INTO paper (source, source_id, source_format, title, year, sha256, ingested_at, status) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -72,7 +85,7 @@ def persist(conn: sqlite3.Connection, record: IngestRecord, *, replace: bool = F
                 paper.title,
                 paper.year,
                 paper.sha256,
-                datetime.now(UTC).isoformat(timespec="seconds"),
+                now,
                 paper.status,
             ),
         )
@@ -93,13 +106,20 @@ def persist(conn: sqlite3.Connection, record: IngestRecord, *, replace: bool = F
             )
             span_ids.append(_last_id(cur))
 
+        claim_ids: list[int] = []
         for claim in record.claims:
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO claim (paper_id, text, kind, span_id, char_start, char_end) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (paper_id, claim.text, claim.kind, span_ids[claim.span_index],
                  claim.char_start, claim.char_end),
             )
+            claim_ids.append(_last_id(cur))
+
+        if findings:
+            if run_id is None:
+                raise ValueError("run_id is required to persist findings")
+            _write_findings(conn, paper_id, run_id, claim_ids, findings, now)
 
         for method in record.methods:
             conn.execute(
@@ -139,6 +159,88 @@ def persist(conn: sqlite3.Connection, record: IngestRecord, *, replace: bool = F
         len(record.prose),
     )
     return paper_id
+
+
+def _resolve_finding(finding: FindingInput, n_claims: int) -> str | None:
+    """Return a `rejects.kind` reason, or None if the finding's support set resolves (D46, D48 (1)).
+
+    Mirrors `src/ingest/consolidate_rules.validate_support`: `src/hub/` imports nothing outside itself.
+    """
+    indices = finding.claim_indices
+    if len(indices) != len(set(indices)) or len(set(indices)) < 2:
+        return "unresolved_support"
+    if any(not (0 <= i < n_claims) for i in indices):
+        return "unresolved_support"
+    if finding.kind == "dedupe" and finding.canonical_claim_index not in indices:
+        return "unresolved_support"
+    return None
+
+
+def _write_findings(
+    conn: sqlite3.Connection,
+    paper_id: int,
+    run_id: str,
+    claim_ids: list[int],
+    findings: list[FindingInput],
+    created_at: str,
+) -> None:
+    """INSERT-only. A finding whose support does not resolve becomes a `rejects` row instead."""
+    for finding in findings:
+        reason = _resolve_finding(finding, len(claim_ids))
+        if reason is not None:
+            conn.execute(
+                "INSERT INTO rejects (paper_id, run_id, node, kind, payload_json, reason, created_at) "
+                "VALUES (?, ?, 'persist', ?, ?, ?, ?)",
+                (
+                    paper_id,
+                    run_id,
+                    reason,
+                    json.dumps({"text": finding.text, "claim_indices": finding.claim_indices}),
+                    reason,
+                    created_at,
+                ),
+            )
+            continue
+
+        canonical_id = (
+            claim_ids[finding.canonical_claim_index]
+            if finding.canonical_claim_index is not None
+            else None
+        )
+        cur = conn.execute(
+            "INSERT INTO finding (paper_id, text, kind, tier, rules_version, run_id, canonical_claim_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (paper_id, finding.text, finding.kind, finding.tier, finding.rules_version, run_id, canonical_id),
+        )
+        finding_id = _last_id(cur)
+        conn.executemany(
+            "INSERT INTO finding_claim (finding_id, claim_id) VALUES (?, ?)",
+            [(finding_id, claim_ids[i]) for i in sorted(set(finding.claim_indices))],
+        )
+
+
+def replace_findings(
+    conn: sqlite3.Connection,
+    paper_id: int,
+    run_id: str,
+    claim_ids: list[int],
+    findings: list[FindingInput],
+) -> None:
+    """Consolidate-entry replace branch (D47 B): wholesale swap of one paper's findings.
+
+    One transaction, touches only `finding`/`finding_claim`/`rejects` — no spine table. `claim_ids`
+    is that paper's claim ids, in the order `findings`' local indices address (the order the
+    consolidate node showed the model, i.e. `claim.id ORDER BY id` for a persisted paper).
+    """
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("DELETE FROM finding WHERE paper_id = ?", (paper_id,))
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        _write_findings(conn, paper_id, run_id, claim_ids, findings, now)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def _upsert_entity(conn: sqlite3.Connection, canonical_name: str, kind: str) -> int:

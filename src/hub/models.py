@@ -58,6 +58,19 @@ class ProseInput:
 
 
 @dataclass(frozen=True)
+class FindingInput:
+    """A consolidation node's proposed finding. Claims referenced by local index into the claim
+    list the tier ran over, never by id (docs/03-security-model.md §V; D47 item 3)."""
+
+    text: str
+    kind: str  # 'dedupe' | 'merge' (D48)
+    tier: int  # 1 | 2 | 3
+    rules_version: str
+    claim_indices: list[int]
+    canonical_claim_index: int | None = None  # local index, dedupe only (D48)
+
+
+@dataclass(frozen=True)
 class PaperInput:
     source: str
     source_id: str

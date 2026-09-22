@@ -11,6 +11,7 @@ from src.hub.db import open_hub
 from src.hub.models import (
     ClaimInput,
     DocTextInput,
+    FindingInput,
     IngestRecord,
     KeystoneViolation,
     MentionInput,
@@ -19,7 +20,7 @@ from src.hub.models import (
     ProseInput,
     SpanInput,
 )
-from src.hub.write import delete_paper, persist
+from src.hub.write import delete_paper, persist, replace_findings
 
 BUSY_TIMEOUT_MS = 5_000
 DOC = "Attention is all you need. We propose the Transformer, a model based on attention."
@@ -137,6 +138,112 @@ def test_delete_paper_reports_whether_it_removed_anything(conn):
     persist(conn, record(sha256="e" * 64))
     assert delete_paper(conn, "e" * 64) is True
     assert delete_paper(conn, "e" * 64) is False
+
+
+# --- findings (P1b B0) ------------------------------------------------------
+
+def _run(conn: sqlite3.Connection, run_id: str = "r1") -> None:
+    conn.execute(
+        "INSERT INTO run (id, kind, target, started_at, status, config_version, prompt_set_version, code_rev) "
+        "VALUES (?, 'ingest', 'x.pdf', '2026-09-15T00:00:00Z', 'running', 'c1', 'p1', 'abc-dirty')",
+        (run_id,),
+    )
+    conn.commit()
+
+
+def two_claim_record(*, sha256: str = "b" * 64) -> IngestRecord:
+    """Two claims, no per-row extent (None skips the keystone extent-inside-span check): the point
+    here is the finding path, not span anchoring, which test_persist_writes_the_whole_spine covers."""
+    return IngestRecord(
+        paper=PaperInput(
+            source="local", source_id="attention.pdf", source_format="pdf",
+            title="Attention Is All You Need", year=2017, sha256=sha256, status="complete",
+        ),
+        doc_text=DocTextInput(text=DOC, extractor="pypdfium2", extractor_version="5.13.0"),
+        spans=[SpanInput("page", "p. 1", 0, len(DOC), DOC)],
+        claims=[
+            ClaimInput("Attention suffices.", "assertion", 0),
+            ClaimInput("Attention is sufficient.", "assertion", 0),
+        ],
+    )
+
+
+def test_persist_writes_a_resolved_dedupe_finding(conn):
+    _run(conn)
+    finding = FindingInput(
+        text="Attention suffices.", kind="dedupe", tier=1, rules_version="cr1",
+        claim_indices=[0, 1], canonical_claim_index=0,
+    )
+    persist(conn, two_claim_record(), findings=[finding], run_id="r1")
+    row = conn.execute("SELECT kind, tier, rules_version, run_id FROM finding").fetchone()
+    assert (row["kind"], row["tier"], row["rules_version"], row["run_id"]) == ("dedupe", 1, "cr1", "r1")
+    assert conn.execute("SELECT count(*) FROM finding_claim").fetchone()[0] == 2
+    assert conn.execute("SELECT count(*) FROM rejects").fetchone()[0] == 0
+
+
+def test_persist_rejects_a_finding_with_fewer_than_two_claims(conn):
+    _run(conn)
+    finding = FindingInput(text="x", kind="merge", tier=2, rules_version="cr1", claim_indices=[0])
+    persist(conn, two_claim_record(), findings=[finding], run_id="r1")
+    assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
+    assert conn.execute("SELECT kind FROM rejects").fetchone()["kind"] == "unresolved_support"
+
+
+def test_persist_rejects_a_finding_with_an_out_of_range_index(conn):
+    _run(conn)
+    finding = FindingInput(text="x", kind="merge", tier=2, rules_version="cr1", claim_indices=[0, 5])
+    persist(conn, two_claim_record(), findings=[finding], run_id="r1")
+    assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
+    assert conn.execute("SELECT kind FROM rejects").fetchone()["kind"] == "unresolved_support"
+
+
+def test_persist_rejects_a_dedupe_whose_canonical_is_not_in_support(conn):
+    _run(conn)
+    finding = FindingInput(
+        text="x", kind="dedupe", tier=1, rules_version="cr1",
+        claim_indices=[0, 1], canonical_claim_index=None,
+    )
+    persist(conn, two_claim_record(), findings=[finding], run_id="r1")
+    assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
+    assert conn.execute("SELECT kind FROM rejects").fetchone()["kind"] == "unresolved_support"
+
+
+def test_persist_findings_requires_a_run_id(conn):
+    finding = FindingInput(text="x", kind="merge", tier=2, rules_version="cr1", claim_indices=[0, 1])
+    with pytest.raises(ValueError, match="run_id"):
+        persist(conn, two_claim_record(), findings=[finding])
+
+
+def test_replace_findings_touches_only_finding_tables(conn):
+    """D47 (B): the consolidate-entry replace branch deletes and rewrites only that paper's findings."""
+    _run(conn, "r1")
+    _run(conn, "r2")
+    paper_id = persist(conn, two_claim_record())
+    claim_ids = [r["id"] for r in conn.execute("SELECT id FROM claim ORDER BY id").fetchall()]
+
+    first = FindingInput(
+        text="a", kind="dedupe", tier=1, rules_version="cr1",
+        claim_indices=[0, 1], canonical_claim_index=0,
+    )
+    replace_findings(conn, paper_id, "r1", claim_ids, [first])
+    assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 1
+
+    before_spine = {
+        table: conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"]
+        for table in ("paper", "span", "claim")
+    }
+    second = FindingInput(
+        text="b", kind="dedupe", tier=1, rules_version="cr1",
+        claim_indices=[0, 1], canonical_claim_index=1,
+    )
+    replace_findings(conn, paper_id, "r2", claim_ids, [second])
+    after_spine = {
+        table: conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"]
+        for table in ("paper", "span", "claim")
+    }
+    assert after_spine == before_spine
+    assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 1
+    assert conn.execute("SELECT run_id FROM finding").fetchone()["run_id"] == "r2"
 
 
 def test_persist_holds_the_write_lock_immediately(conn, tmp_path):

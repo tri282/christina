@@ -1,7 +1,7 @@
--- hub.db schema, version 2. See docs/04-data-model.md.
+-- hub.db schema, version 4. See docs/04-data-model.md.
 -- citation, author and embedding tables are out of scope by decision, not omission.
 
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 
 -- ---------------------------------------------------------------- spine
 
@@ -98,6 +98,29 @@ CREATE TABLE prose (
     PRIMARY KEY (paper_id, section)
 );
 
+-- Consolidated over claims, not spine (D46). Never in claim, never re-extracted; the only DELETE
+-- reaching it outside a paper cascade is the consolidate-entry replace branch (D47 B).
+CREATE TABLE finding (
+    id                 INTEGER PRIMARY KEY,
+    paper_id           INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    text               TEXT    NOT NULL,
+    kind               TEXT    NOT NULL CHECK (kind IN ('dedupe', 'merge')),          -- D48
+    tier               INTEGER NOT NULL CHECK (tier IN (1, 2, 3)),
+    rules_version      TEXT    NOT NULL,
+    run_id             TEXT    NOT NULL REFERENCES run(id),
+    canonical_claim_id INTEGER REFERENCES claim(id)                                   -- nullable, dedupe only
+);
+CREATE INDEX finding_paper_idx ON finding(paper_id);
+
+-- Support set, PK both columns; both FKs NOT NULL, cascade from finding (D46).
+CREATE TABLE finding_claim (
+    finding_id INTEGER NOT NULL REFERENCES finding(id) ON DELETE CASCADE,
+    claim_id   INTEGER NOT NULL REFERENCES claim(id),
+    PRIMARY KEY (finding_id, claim_id)
+);
+
+-- No spine_fts row for finding.text (D52 item 4).
+
 -- ---------------------------------------------------------------- search
 --
 -- One plain FTS5 table over all three sources: the Retriever (D23) ranks them against one query.
@@ -161,7 +184,8 @@ CREATE TABLE rejects (
     run_id       TEXT    NOT NULL REFERENCES run(id),
     node         TEXT    NOT NULL,
     kind         TEXT    NOT NULL CHECK (kind IN ('unresolvable_span', 'schema_invalid',
-                                                  'empty_extraction', 'duplicate_claim')),
+                                                  'empty_extraction', 'duplicate_claim',
+                                                  'unresolved_support', 'number_not_in_support')),
     payload_json TEXT    NOT NULL,
     reason       TEXT    NOT NULL,
     created_at   TEXT    NOT NULL
