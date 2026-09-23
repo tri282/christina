@@ -12,7 +12,9 @@ import asyncio
 import json
 from dataclasses import dataclass, field
 
-from src.ingest.consolidate import consolidate
+import pytest
+
+from src.ingest.consolidate import DigestUnparsed, consolidate
 from src.ingest.state import RunState
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import Executor
@@ -25,7 +27,7 @@ class ScriptedProvider:
     """Pops one canned response per call, keyed by schema shape: `findings` -> the digest call,
     `text` -> a merge call. Exhausting a queue is a test bug, not a runtime fallback."""
 
-    digest_response: dict = field(default_factory=lambda: {"findings": []})
+    digest_response: dict | None = field(default_factory=lambda: {"findings": []})
     merge_responses: list[dict] = field(default_factory=list)
     name: str = "scripted"
     model: str = "scripted-1"
@@ -41,6 +43,11 @@ class ScriptedProvider:
         properties = (req.output_schema or {}).get("properties", {})
         if "findings" in properties:
             payload = self.digest_response
+            if payload is None:
+                return Response(
+                    text='{"findings": [', finish_reason="length", parsed=None,
+                    usage=Usage(prompt_tokens=10, completion_tokens=10, model=self.model, cost=FREE),
+                )
         else:
             payload = self.merge_responses[self._merge_i]
             self._merge_i += 1
@@ -85,6 +92,18 @@ def test_no_findings_makes_one_call_and_commits_nothing():
     _run(state, executor)
     assert state.findings == []
     assert len(executor.steps) == 1
+
+
+def test_a_digest_that_does_not_parse_fails_the_run_with_a_schema_invalid_reject():
+    """A truncated listing is not an empty one: reading it as empty would let a consolidate-entry
+    ingest replace the paper's findings with none."""
+    state = _state(CLAIMS)
+    with pytest.raises(DigestUnparsed, match="finish_reason=length"):
+        _run(state, _executor(ScriptedProvider(None)))
+    assert state.findings == []
+    assert [(r.node, r.kind, r.payload) for r in state.rejects] == [
+        ("consolidate", "schema_invalid", {"finish_reason": "length"})
+    ]
 
 
 def test_a_two_member_finding_whose_canonical_carries_every_number_is_verbatim():

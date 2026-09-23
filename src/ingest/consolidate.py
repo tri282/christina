@@ -34,6 +34,15 @@ logger = logging.getLogger(__name__)
 EVAL_ARM_LABEL = "digest"
 
 
+class DigestUnparsed(RuntimeError):
+    """The digest call returned no parseable listing (e.g. cut off at the output cap). Raised, not
+    read as an empty listing, so a consolidate-entry run never replaces a paper's findings with none."""
+
+    def __init__(self, finish_reason: str) -> None:
+        super().__init__(f"digest output did not parse (finish_reason={finish_reason})")
+        self.finish_reason = finish_reason
+
+
 class _DigestFinding(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -85,7 +94,9 @@ async def _digest(
             "reasoning_effort": reasoning_effort,
         },
     )
-    return list((response.parsed or {}).get("findings", []))
+    if response.parsed is None or "findings" not in response.parsed:
+        raise DigestUnparsed(response.finish_reason)
+    return list(response.parsed["findings"])
 
 
 async def _merge(
@@ -137,6 +148,11 @@ async def consolidate(
         )
     except (Denied, CallFailed) as exc:
         logger.warning("consolidate stopped on %s: keeping %d findings built before the stop", exc, len(findings))
+    except DigestUnparsed as exc:
+        state.rejects.append(
+            Reject("consolidate", "schema_invalid", {"finish_reason": exc.finish_reason}, str(exc))
+        )
+        raise
 
     state.findings = findings
     state.rejects += rejects
