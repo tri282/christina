@@ -141,6 +141,9 @@ class RunState:
     #: `run.output_json` (D47 item 4, D56).
     run_kind: str = "ingest"
     eval_arm: str | None = None
+    #: D86: an extraction-only ingest. `consolidate` records a skip step and does nothing, so the
+    #: spine is measured without by-product findings.
+    skip_consolidate: bool = False
     #: This run's claim texts, local index = list position — the numbering `consolidate` shows a
     #: model and the numbering `FindingInput.claim_indices` addresses (docs/03-security-model.md §V).
     #: Populated by `split`/`reduce` on a `fetch` entry, or loaded from the hub on a `consolidate`

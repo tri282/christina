@@ -75,6 +75,16 @@ def test_conflated_when_one_finding_spans_two_idea_units() -> None:
     assert result.conflated == 1
 
 
+def test_conflated_excess_is_zero_when_no_finding_spans_two_ideas() -> None:
+    result = score_digest([[0], [1, 2]], GOLD, **COMMON)  # i2's own two members, one idea
+    assert result.conflated_excess == 0
+
+
+def test_conflated_excess_counts_extra_ideas_beyond_the_first() -> None:
+    result = score_digest([[0, 1]], GOLD, **COMMON)  # g1 (i1) + g2 (i2): 2 ideas, excess 1
+    assert result.conflated_excess == 1
+
+
 def test_no_idea_when_support_maps_only_to_idea_null_claims() -> None:
     result = score_digest([[3]], GOLD, **COMMON)  # g4, idea: null
     assert result.no_idea == 1

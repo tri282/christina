@@ -153,6 +153,9 @@ class Request:
     temperature: float
     output_schema: dict[str, Any] | None = None
     tools: list[dict[str, Any]] | None = None
+    #: D75: None (the default) sends nothing, byte-identical to the pre-D75 request. Set only by a
+    #: caller with `Settings.reasoning_effort` non-empty.
+    reasoning_effort: str | None = None
 
 
 @dataclass(frozen=True)

@@ -210,6 +210,57 @@ def test_a_budget_trip_mid_run_keeps_findings_built_so_far():
     assert executor.ledger.tripped == "tokens"
 
 
+def test_the_digest_title_flows_into_the_finding():
+    digest_response = {
+        "findings": [
+            {"title": "System A's throughput", "role": "result", "claim_indices": [0, 1], "canonical_index": 0},
+        ]
+    }
+    state = _run(_state(CLAIMS), _executor(ScriptedProvider(digest_response)))
+    assert state.findings[0].title == "System A's throughput"
+
+
+def test_a_synthesized_finding_carries_its_title_and_passes_it_to_merge():
+    """D73: `merge` renders `{title}` from the finding the digest named."""
+    digest_response = {
+        "findings": [
+            {"title": "Cache cuts tail latency", "role": "approach", "claim_indices": [2, 3], "canonical_index": -1},
+        ]
+    }
+    merge_response = {"text": "Using a cache reduces latency and cuts tail latency significantly."}
+    provider = ScriptedProvider(digest_response, merge_responses=[merge_response])
+    state = _run(_state(CLAIMS), _executor(provider))
+    assert state.findings[0].title == "Cache cuts tail latency"
+
+
+def test_a_finding_over_the_support_ceiling_is_dropped_as_oversize_support():
+    """D71: after the guard, more than 12 claims in one finding's support is a mechanical discard."""
+    claims = [f"Claim number {i} states its own fact." for i in range(13)]
+    digest_response = {
+        "findings": [
+            {"title": "Everything", "role": "approach", "claim_indices": list(range(13)), "canonical_index": -1},
+        ]
+    }
+    state = _run(_state(claims), _executor(ScriptedProvider(digest_response)))
+    assert state.findings == []
+    assert [r.kind for r in state.rejects] == ["oversize_support"]
+    assert state.rejects[0].payload["count"] == 13
+
+
+def test_a_finding_at_the_support_ceiling_is_not_dropped():
+    claims = [f"Claim number {i} states its own fact." for i in range(12)]
+    digest_response = {
+        "findings": [
+            {"title": "Everything", "role": "approach", "claim_indices": list(range(12)), "canonical_index": -1},
+        ]
+    }
+    merge_response = {"text": "merged"}
+    provider = ScriptedProvider(digest_response, merge_responses=[merge_response])
+    state = _run(_state(claims), _executor(provider))
+    assert len(state.findings) == 1
+    assert state.rejects == []
+
+
 def test_every_consolidate_call_stamps_the_prompt_and_tier():
     digest_response = {"findings": [{"role": "approach", "claim_indices": [2, 3], "canonical_index": -1}]}
     merge_response = {"text": "Using a cache reduces latency and cuts tail latency significantly."}

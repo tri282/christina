@@ -59,7 +59,7 @@ def test_prompt_set_version_is_identical_across_processes():
 def test_a_prompt_carries_its_id_and_version_for_stamping():
     """§IV.4: every run_step records which prompt produced it, so two prompt versions never pool."""
     extract = get("extract")
-    assert (extract.prompt_id, extract.prompt_version) == ("extract", "4")
+    assert (extract.prompt_id, extract.prompt_version) == ("extract", "6")
     assert extract.tier == "deep"  # D39
 
 

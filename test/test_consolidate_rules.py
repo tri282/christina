@@ -12,8 +12,8 @@ from src.ingest.consolidate_rules import (
 )
 
 
-def test_cr4_is_the_rules_version():
-    assert CONSOLIDATION_RULES_VERSION == "cr4"
+def test_cr5_is_the_rules_version():
+    assert CONSOLIDATION_RULES_VERSION == "cr5"
 
 
 def test_a_digit_group_comma_is_formatting_not_two_numbers():

@@ -38,14 +38,15 @@ def conn(tmp_path):
 
 
 def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: str = RUN_ID,
-           fanout_limit: int = 4) -> tuple[RunState, Executor]:
+           fanout_limit: int = 4, skip_consolidate: bool = False) -> tuple[RunState, Executor]:
     provider = FakeProvider()
     executor = Executor(
         run_id=run_id,
         providers={"cheap": provider, "deep": provider},
         ledger=BudgetLedger(TrajectoryBudget(max_steps=200, max_wall_s=120.0, max_tokens=max_tokens, max_usd=None)),
     )
-    state = RunState(run_id=run_id, target=str(PDF), source="local", source_format="pdf")
+    state = RunState(run_id=run_id, target=str(PDF), source="local", source_format="pdf",
+                     skip_consolidate=skip_consolidate)
     start_run(conn, run_id=run_id, kind="ingest", target=str(PDF), config_version="c1",
               prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15")
     # run_ingest returns a NEW state: LangGraph works on copies, so the object passed in stays stale.
@@ -65,6 +66,16 @@ def test_a_full_ingest_lands_an_anchored_record(conn):
     assert state.status == "complete"
     assert state.claims and state.prose
     assert verify_hub(conn) == []
+
+
+def test_skip_consolidate_extracts_the_spine_without_a_digest_call(conn):
+    """D86: an extraction-only ingest commits the spine, makes no digest call, writes no finding,
+    and leaves a skip step so the run is never mistaken for a full ingest."""
+    state, executor = ingest(conn, skip_consolidate=True)
+    assert state.claims and state.paper_id is not None
+    assert len(executor.steps) == 2 * len(state.sections) + 1
+    assert [s.tool for s in executor.steps if s.node == "consolidate"] == ["consolidate:skipped-by-flag"]
+    assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
 
 
 def test_every_persisted_claim_resolves_to_its_span(conn):
@@ -139,7 +150,7 @@ def test_every_model_step_records_which_prompt_produced_it(conn):
     ingest(conn)
     rows = get_steps(conn, RUN_ID)
     assert {(r["prompt_id"], r["prompt_version"]) for r in rows} == {
-        ("extract", "4"), ("summarize", "1"), ("digest", "1"),
+        ("extract", "6"), ("summarize", "1"), ("digest", "2"),
     }
     assert all(r["prompt_id"] is not None for r in rows)
 

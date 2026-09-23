@@ -269,8 +269,8 @@ def test_a_reader_sees_the_pre_commit_snapshot_while_a_write_is_open(tmp_path):
 
 # --- migration 004: finding, rejects.kind (P1b B0, C0) ---------------------
 
-def test_fresh_hub_is_at_user_version_5(conn):
-    assert user_version(conn) == 5 == EXPECTED_USER_VERSION
+def test_fresh_hub_is_at_user_version_6(conn):
+    assert user_version(conn) == 6 == EXPECTED_USER_VERSION
 
 
 def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
@@ -291,7 +291,7 @@ def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == 5
+    assert user_version(migrated) == 6
     after = [tuple(r) for r in migrated.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
     assert after == before
     migrated.close()
@@ -326,7 +326,7 @@ def test_v4_hub_migrates_to_v5_dropping_the_old_findings(tmp_path):
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == 5
+    assert user_version(migrated) == 6
     assert migrated.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
     assert migrated.execute("SELECT count(*) FROM finding_claim").fetchone()[0] == 0
     # the claim itself is untouched: 005 drops derived findings, never spine rows
@@ -467,4 +467,81 @@ def test_migration_005_accepts_new_reject_kinds_and_refuses_unknown(conn):
         conn.execute(
             "INSERT INTO rejects (paper_id, run_id, node, kind, payload_json, reason, created_at) "
             "VALUES (NULL, 'r1', 'persist', 'bogus_kind', '{}', 'x', '2026-09-15T00:00:00Z')"
+        )
+
+
+# --- migration 006: finding.title, rejects.kind gains oversize_support (D71, D72) ----------------
+
+# `006` inverted, the same trick as `004`/`005`: applied after `schema.sql` it yields the v5 shape.
+_DOWNGRADE_TO_V5 = """
+ALTER TABLE finding DROP COLUMN title;
+CREATE TABLE rejects_v5 (
+    id           INTEGER PRIMARY KEY,
+    paper_id     INTEGER REFERENCES paper(id) ON DELETE CASCADE,
+    run_id       TEXT    NOT NULL REFERENCES run(id),
+    node         TEXT    NOT NULL,
+    kind         TEXT    NOT NULL CHECK (kind IN ('unresolvable_span', 'schema_invalid',
+                                                  'empty_extraction', 'duplicate_claim',
+                                                  'unresolved_support', 'number_not_in_support',
+                                                  'verbatim_mismatch', 'overlapping_support')),
+    payload_json TEXT    NOT NULL,
+    reason       TEXT    NOT NULL,
+    created_at   TEXT    NOT NULL
+);
+INSERT INTO rejects_v5 SELECT * FROM rejects;
+DROP TABLE rejects;
+ALTER TABLE rejects_v5 RENAME TO rejects;
+CREATE INDEX rejects_run_idx ON rejects(run_id);
+PRAGMA user_version = 5;
+"""
+
+
+def test_v5_hub_migrates_to_v6_with_rejects_rows_byte_equal(tmp_path):
+    path = tmp_path / "hub.db"
+    pre = sqlite3.connect(path)
+    pre.row_factory = sqlite3.Row
+    pre.execute("PRAGMA foreign_keys = ON")
+    pre.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    pre.executescript(_DOWNGRADE_TO_V5)
+    assert int(pre.execute("PRAGMA user_version").fetchone()[0]) == 5
+    _run(pre)
+    pre.execute(
+        "INSERT INTO rejects (paper_id, run_id, node, kind, payload_json, reason, created_at) "
+        "VALUES (NULL, 'r1', 'validate', 'unresolvable_span', '{}', 'gone', '2026-09-15T00:00:00Z')"
+    )
+    pre.commit()
+    before = [tuple(r) for r in pre.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
+    pre.close()
+
+    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    assert user_version(migrated) == 6
+    after = [tuple(r) for r in migrated.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
+    assert after == before
+    # `finding` is empty at this point on every path (005 wiped it), so `title` lands NOT NULL with
+    # no backfill question.
+    assert any(row[1] == "title" for row in migrated.execute("PRAGMA table_info(finding)"))
+    migrated.close()
+
+
+def test_migration_006_accepts_oversize_support_and_refuses_unknown(conn):
+    _run(conn)
+    conn.execute(
+        "INSERT INTO rejects (paper_id, run_id, node, kind, payload_json, reason, created_at) "
+        "VALUES (NULL, 'r1', 'consolidate', 'oversize_support', '{}', 'x', '2026-09-15T00:00:00Z')"
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO rejects (paper_id, run_id, node, kind, payload_json, reason, created_at) "
+            "VALUES (NULL, 'r1', 'persist', 'bogus_kind', '{}', 'x', '2026-09-15T00:00:00Z')"
+        )
+
+
+def test_finding_title_is_not_null(conn):
+    paper_id = _paper(conn)
+    _run(conn)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO finding (paper_id, text, title, kind, role, rules_version, run_id) "
+            "VALUES (?, 'f', NULL, 'synthesized', 'result', 'cr5', 'r1')",
+            (paper_id,),
         )

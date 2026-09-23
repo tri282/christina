@@ -7,7 +7,11 @@ import re
 
 from src.ingest.anchor import normalize_with_map
 
-CONSOLIDATION_RULES_VERSION = "cr4"
+CONSOLIDATION_RULES_VERSION = "cr5"
+
+#: D71: a finding whose support exceeds this many claims, after the disjointness guard, is dropped
+#: as `oversize_support` rather than persisted — the largest gold idea has 11 members, plus one.
+MAX_FINDING_SUPPORT = 12
 
 #: Trimmed from both ends of a normalized text before tokenizing, mirroring anchor.py's own edge
 #: trim so two near-identical sentences that differ only by a trailing period still compare equal.

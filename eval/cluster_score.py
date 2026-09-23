@@ -39,6 +39,7 @@ class DigestScore:
     covered: int
     fragmented: int
     conflated: int
+    conflated_excess: int
     no_idea: int
     unjudgeable: int
     findings: int
@@ -125,7 +126,7 @@ def score_digest(
         if touching >= 2:
             fragmented += 1
 
-    conflated = no_idea = unjudgeable = 0
+    conflated = no_idea = unjudgeable = conflated_excess = 0
     for hits in finding_hits:
         if not hits:
             unjudgeable += 1
@@ -135,11 +136,15 @@ def score_digest(
             conflated += 1
         elif not ideas_hit:
             no_idea += 1
+        # D77: sum over findings of (distinct gold ideas the support maps to - 1), i.e. 0 for a
+        # finding spanning <= 1 idea, weighted by how many extra ideas a spanning finding conflates.
+        conflated_excess += max(0, len(ideas_hit) - 1)
 
     rc = reject_counts or {}
     return DigestScore(
         paper_id=paper_id, run_id=run_id, reachable=len(reachable), covered=covered,
-        fragmented=fragmented, conflated=conflated, no_idea=no_idea, unjudgeable=unjudgeable,
+        fragmented=fragmented, conflated=conflated, conflated_excess=conflated_excess,
+        no_idea=no_idea, unjudgeable=unjudgeable,
         findings=len(findings), claims_in_findings=len({i for idx in findings for i in idx}),
         overlap_dropped=rc.get("overlap_dropped"), verbatim_mismatch=rc.get("verbatim_mismatch"),
         number_not_in_support=rc.get("number_not_in_support"), gold_version=gold_version,
@@ -311,11 +316,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.out:
         args.out.write_text(json.dumps(rows, indent=2), encoding="utf-8")
-    print("paper run_id                          reachable covered fragmented conflated no_idea unjudgeable findings claims gold")
+    print("paper run_id                          reachable covered fragmented conflated excess no_idea unjudgeable findings claims gold")
     for r in rows:
         print(
             f"{r['paper_id']:>5} {r['run_id']:<32} {r['reachable']:>9} {r['covered']:>7} "
-            f"{r['fragmented']:>10} {r['conflated']:>10} {r['no_idea']:>7} {r['unjudgeable']:>11} "
+            f"{r['fragmented']:>10} {r['conflated']:>10} {r['conflated_excess']:>6} {r['no_idea']:>7} {r['unjudgeable']:>11} "
             f"{r['findings']:>8} {r['claims_in_findings']:>6} {r['gold_version']}"
         )
     return 0

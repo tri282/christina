@@ -48,6 +48,7 @@ def build_graph(
     wordlist: frozenset[str] | None,
     checkpointer: Any,
     consolidate_max_output_tokens: int,
+    reasoning_effort: str | None = None,
 ) -> Any:
     """Compile the ingest graph. Node extras are closed over; a node takes state and returns state.
 
@@ -88,7 +89,8 @@ def build_graph(
         jobs = [
             job
             for job in nodes.section_jobs(
-                state, temperature=temperature, max_output_tokens=max_output_tokens
+                state, temperature=temperature, max_output_tokens=max_output_tokens,
+                reasoning_effort=reasoning_effort,
             )
             if job["idx"] not in done
         ]
@@ -98,9 +100,13 @@ def build_graph(
 
     async def consolidate_node(state: RunState) -> RunState:
         with scope(node="consolidate"):
+            if state.skip_consolidate:
+                executor.note("consolidate", "consolidate:skipped-by-flag")
+                return state
             await nodes.consolidate(
                 state, executor,
                 max_output_tokens=consolidate_max_output_tokens, temperature=temperature,
+                reasoning_effort=reasoning_effort,
             )
         return state
 
@@ -168,6 +174,7 @@ async def run_ingest(
     consolidate_max_output_tokens: int,
     replace: bool = False,
     wordlist: frozenset[str] | None = None,
+    reasoning_effort: str | None = None,
 ) -> RunState:
     """Run the graph on `state.thread_id`. `ainvoke` returns a dict of state fields, rebuilt into
     `RunState`.
@@ -194,6 +201,7 @@ async def run_ingest(
             wordlist=wordlist,
             checkpointer=saver,
             consolidate_max_output_tokens=consolidate_max_output_tokens,
+            reasoning_effort=reasoning_effort,
         )
         config = {"configurable": {"thread_id": state.thread_id}}
         # An **interrupted fan-out** is continued (`None`); every other thread is re-entered with the

@@ -175,7 +175,9 @@ def split(state: RunState, *, char_floor: int, char_ceiling: int) -> RunState:
 
 
 # 5 + 6 -------------------------------------------------------------------
-def section_jobs(state: RunState, *, temperature: float, max_output_tokens: int) -> list[dict[str, Any]]:
+def section_jobs(
+    state: RunState, *, temperature: float, max_output_tokens: int, reasoning_effort: str | None = None
+) -> list[dict[str, Any]]:
     """The fan-out payloads, one per section (§V.1, P-1-F32).
 
     A `Send` arg replaces the worker's input entirely, so everything a worker needs is rendered here
@@ -200,6 +202,7 @@ def section_jobs(state: RunState, *, temperature: float, max_output_tokens: int)
                 "summarize_prompt_version": summarize_prompt.prompt_version,
                 "temperature": temperature,
                 "max_output_tokens": max_output_tokens,
+                "reasoning_effort": reasoning_effort,
             }
         )
     return jobs
@@ -212,7 +215,11 @@ async def extract_section(job: dict[str, Any], executor: Executor) -> SectionRes
     shared state — `reduce` applies the results in section order.
     """
     idx: int = job["idx"]
-    common = {"max_output_tokens": job["max_output_tokens"], "temperature": job["temperature"]}
+    common = {
+        "max_output_tokens": job["max_output_tokens"],
+        "temperature": job["temperature"],
+        "reasoning_effort": job.get("reasoning_effort"),
+    }
 
     with scope(node="extract", worker_idx=idx):
         try:

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from src.hub.models import FindingInput
 from src.ingest.consolidate_rules import (
     CONSOLIDATION_RULES_VERSION,
+    MAX_FINDING_SUPPORT,
     disjointness_guard,
     extract_numbers,
     number_containment_ok,
@@ -36,6 +37,8 @@ EVAL_ARM_LABEL = "digest"
 class _DigestFinding(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    #: At most eight words naming the one idea (D72). Model-supplied, report-only.
+    title: str
     role: Literal["problem", "approach", "result", "limitation"]
     claim_indices: list[int]
     #: A member index whose text already states the whole finding; `-1` when no single member
@@ -66,7 +69,8 @@ def _claim_menu(claims: list[str]) -> str:
 
 
 async def _digest(
-    executor: Executor, claims: list[str], *, max_output_tokens: int, temperature: float
+    executor: Executor, claims: list[str], *, max_output_tokens: int, temperature: float,
+    reasoning_effort: str | None = None,
 ) -> list[dict]:
     prompt = get_prompt("digest")
     response = await executor.call(
@@ -78,23 +82,26 @@ async def _digest(
             "prompt_version": prompt.prompt_version,
             "max_output_tokens": max_output_tokens,
             "temperature": temperature,
+            "reasoning_effort": reasoning_effort,
         },
     )
     return list((response.parsed or {}).get("findings", []))
 
 
 async def _merge(
-    executor: Executor, prompt, claim_menu: str, *, role: str, max_output_tokens: int, temperature: float
+    executor: Executor, prompt, claim_menu: str, *, role: str, title: str,
+    max_output_tokens: int, temperature: float, reasoning_effort: str | None = None,
 ) -> str:
     response = await executor.call(
         "consolidate", "model.complete:deep",
         {
-            "messages": [("user", prompt.render(claim_menu=claim_menu, role=role))],
+            "messages": [("user", prompt.render(claim_menu=claim_menu, role=role, title=title))],
             "output_schema": MERGE_SCHEMA,
             "prompt_id": prompt.prompt_id,
             "prompt_version": prompt.prompt_version,
             "max_output_tokens": max_output_tokens,
             "temperature": temperature,
+            "reasoning_effort": reasoning_effort,
         },
     )
     return str((response.parsed or {}).get("text", ""))
@@ -102,6 +109,7 @@ async def _merge(
 
 async def consolidate(
     state: RunState, executor: Executor, *, max_output_tokens: int, temperature: float,
+    reasoning_effort: str | None = None,
 ) -> RunState:
     """One `digest` call, the guard, then one `merge` call per synthesized finding. A partial paper
     commits zero findings with a `consolidate:skipped-partial` trace row (D47 item 5); a budget trip
@@ -119,9 +127,13 @@ async def consolidate(
     drift: dict[int, frozenset[str]] = {}
 
     try:
-        raw = await _digest(executor, claims, max_output_tokens=max_output_tokens, temperature=temperature)
+        raw = await _digest(
+            executor, claims, max_output_tokens=max_output_tokens, temperature=temperature,
+            reasoning_effort=reasoning_effort,
+        )
         findings, rejects, drift = await _build_findings(
-            executor, claims, raw, max_output_tokens=max_output_tokens, temperature=temperature
+            executor, claims, raw, max_output_tokens=max_output_tokens, temperature=temperature,
+            reasoning_effort=reasoning_effort,
         )
     except (Denied, CallFailed) as exc:
         logger.warning("consolidate stopped on %s: keeping %d findings built before the stop", exc, len(findings))
@@ -135,12 +147,14 @@ async def consolidate(
 
 async def _build_findings(
     executor: Executor, claims: list[str], raw: list[dict], *, max_output_tokens: int, temperature: float,
+    reasoning_effort: str | None = None,
 ) -> tuple[list[FindingInput], list[Reject], dict[int, frozenset[str]]]:
     """Validate each raw proposal's shape, run the D63 guard over the survivors in listing order,
     then decide `kind` per D58/D63 and, for a synthesized finding, spend one `merge` call."""
     valid_indices: list[list[int]] = []
     valid_roles: list[str] = []
     valid_canonical: list[int] = []
+    valid_titles: list[str] = []
     rejects: list[Reject] = []
 
     for item in raw:
@@ -152,6 +166,7 @@ async def _build_findings(
         valid_indices.append(indices)
         valid_roles.append(str(item.get("role")))
         valid_canonical.append(int(item.get("canonical_index", -1)))
+        valid_titles.append(str(item.get("title", "")))
 
     kept, overlap_dropped = disjointness_guard(valid_indices)
     if overlap_dropped:
@@ -164,16 +179,27 @@ async def _build_findings(
     drift: dict[int, frozenset[str]] = {}
     merge_prompt = get_prompt("merge")
 
-    for indices, role, canonical_index in zip(kept, valid_roles, valid_canonical, strict=True):
+    for indices, role, canonical_index, title in zip(
+        kept, valid_roles, valid_canonical, valid_titles, strict=True
+    ):
         if not indices:
             continue  # a finding left with 0 claims by the guard is dropped, not a reject (D63)
+
+        if len(indices) > MAX_FINDING_SUPPORT:
+            # D71: mechanical anti-collapse discard, after the guard so it counts surviving support.
+            rejects.append(
+                Reject("consolidate", "oversize_support",
+                       {"count": len(indices), "claim_indices": indices, "title": title},
+                       f"support of {len(indices)} claims exceeds the {MAX_FINDING_SUPPORT}-claim ceiling")
+            )
+            continue
 
         if len(indices) == 1:
             # D63: a finding left with one claim is verbatim, its sole member canonical.
             member = indices[0]
             findings.append(
                 FindingInput(
-                    text=claims[member], kind="verbatim", role=role,
+                    text=claims[member], kind="verbatim", role=role, title=title,
                     rules_version=CONSOLIDATION_RULES_VERSION,
                     claim_indices=indices, canonical_claim_index=member,
                 )
@@ -189,7 +215,7 @@ async def _build_findings(
             # D58: verbatim only if the canonical already carries every member's numbers.
             findings.append(
                 FindingInput(
-                    text=claims[canonical_index], kind="verbatim", role=role,
+                    text=claims[canonical_index], kind="verbatim", role=role, title=title,
                     rules_version=CONSOLIDATION_RULES_VERSION,
                     claim_indices=indices, canonical_claim_index=canonical_index,
                 )
@@ -197,8 +223,9 @@ async def _build_findings(
             continue
 
         merged_text = await _merge(
-            executor, merge_prompt, _claim_menu_for(indices, claims), role=role,
+            executor, merge_prompt, _claim_menu_for(indices, claims), role=role, title=title,
             max_output_tokens=max_output_tokens, temperature=temperature,
+            reasoning_effort=reasoning_effort,
         )
         if not merged_text.strip():
             rejects.append(Reject("consolidate", "schema_invalid", {"claim_indices": indices}, "empty merged text"))
@@ -218,7 +245,7 @@ async def _build_findings(
             drift[len(findings)] = drifted
         findings.append(
             FindingInput(
-                text=merged_text, kind="synthesized", role=role,
+                text=merged_text, kind="synthesized", role=role, title=title,
                 rules_version=CONSOLIDATION_RULES_VERSION,
                 claim_indices=indices, canonical_claim_index=None,
             )

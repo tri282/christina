@@ -33,6 +33,9 @@ ANSWER_AFFECTING = frozenset(
         #: The `digest`/`merge` calls' own output ceiling — separate from `max_output_tokens`
         #: (extract's), because a per-paper cluster listing is a different shape of call.
         "consolidate_max_output_tokens",
+        #: D75: unset means "send nothing", byte-identical to the pre-D75 request. low|medium|high
+        #: is the pre-registered fallback arm if D77 fails on gpt-oss-120b at unset.
+        "reasoning_effort",
     }
 )
 
@@ -69,6 +72,8 @@ class Settings(BaseModel):
     #: that disagrees would put one rule set in `config_version` and another on the rows (D46, D50).
     consolidation_rules_version: str
     consolidate_max_output_tokens: int
+    #: '' | 'low' | 'medium' | 'high'. Empty means the adapter sends no `reasoning_effort` field.
+    reasoning_effort: str
 
     hub_path: str
     #: The LangGraph checkpointer's own file, separate from `hub.db` (docs/04-data-model.md §IV.3).
@@ -81,6 +86,13 @@ class Settings(BaseModel):
     #: Section-extraction concurrency bound (asyncio.Semaphore limit). No default, by the same rule
     #: as the rate-limit and budget ceilings: every caller states its own.
     fanout_limit: int
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def _reasoning_effort_known(cls, value: str) -> str:
+        if value not in {"", "low", "medium", "high"}:
+            raise ValueError(f"reasoning_effort must be '', 'low', 'medium' or 'high', got {value!r}")
+        return value
 
     @field_validator("consolidation_rules_version")
     @classmethod

@@ -141,6 +141,7 @@ class Executor:
             max_output_tokens=args["max_output_tokens"],
             temperature=args["temperature"],
             output_schema=args.get("output_schema"),
+            reasoning_effort=args.get("reasoning_effort") or None,
         )
 
         estimated_tokens = _estimate(req)

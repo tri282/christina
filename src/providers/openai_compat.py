@@ -93,6 +93,12 @@ class OpenAICompatProvider:
                 raise TransportError(f"{self.name}/{self.model} cannot produce structured output")
         if req.tools is not None:
             payload["tools"] = req.tools
+        if req.reasoning_effort is not None:
+            # D75/D79: the OpenAI Chat Completions `reasoning_effort` field, which is the shape
+            # every OpenAI-compatible server (vLLM, Baseten) that forwards gpt-oss's harmony
+            # `Reasoning: <level>` system line documents. Unverified against Baseten specifically —
+            # no probe of it exists in this repo (D75 residual); flagged, not guessed silently.
+            payload["reasoning_effort"] = req.reasoning_effort
 
         estimated_tokens = self._estimate_tokens(messages) + req.max_output_tokens
         await self._limiter.acquire(estimated_tokens)

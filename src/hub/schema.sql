@@ -1,7 +1,7 @@
--- hub.db schema, version 5. See docs/04-data-model.md.
+-- hub.db schema, version 6. See docs/04-data-model.md.
 -- citation, author and embedding tables are out of scope by decision, not omission.
 
-PRAGMA user_version = 5;
+PRAGMA user_version = 6;
 
 -- ---------------------------------------------------------------- spine
 
@@ -106,6 +106,7 @@ CREATE TABLE finding (
     id                 INTEGER PRIMARY KEY,
     paper_id           INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
     text               TEXT    NOT NULL,
+    title              TEXT    NOT NULL DEFAULT '',                                   -- D72, model-supplied, report-only
     kind               TEXT    NOT NULL CHECK (kind IN ('verbatim', 'synthesized')),
     role               TEXT    NOT NULL CHECK (role IN ('problem', 'approach', 'result', 'limitation')),
     rules_version      TEXT    NOT NULL,
@@ -191,7 +192,8 @@ CREATE TABLE rejects (
     kind         TEXT    NOT NULL CHECK (kind IN ('unresolvable_span', 'schema_invalid',
                                                   'empty_extraction', 'duplicate_claim',
                                                   'unresolved_support', 'number_not_in_support',
-                                                  'verbatim_mismatch', 'overlapping_support')),
+                                                  'verbatim_mismatch', 'overlapping_support',
+                                                  'oversize_support')),
     payload_json TEXT    NOT NULL,
     reason       TEXT    NOT NULL,
     created_at   TEXT    NOT NULL

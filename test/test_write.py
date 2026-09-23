@@ -172,11 +172,13 @@ def test_persist_writes_a_resolved_verbatim_finding(conn):
     _run(conn)
     finding = FindingInput(
         text="Attention suffices.", kind="verbatim", role="result", rules_version="cr3",
-        claim_indices=[0, 1], canonical_claim_index=0,
+        claim_indices=[0, 1], canonical_claim_index=0, title="Attention suffices",
     )
     persist(conn, two_claim_record(), findings=[finding], run_id="r1")
-    row = conn.execute("SELECT kind, role, rules_version, run_id FROM finding").fetchone()
-    assert (row["kind"], row["role"], row["rules_version"], row["run_id"]) == ("verbatim", "result", "cr3", "r1")
+    row = conn.execute("SELECT title, kind, role, rules_version, run_id FROM finding").fetchone()
+    assert (row["title"], row["kind"], row["role"], row["rules_version"], row["run_id"]) == (
+        "Attention suffices", "verbatim", "result", "cr3", "r1",
+    )
     assert conn.execute("SELECT count(*) FROM finding_claim").fetchone()[0] == 2
     assert conn.execute("SELECT count(*) FROM rejects").fetchone()[0] == 0
 

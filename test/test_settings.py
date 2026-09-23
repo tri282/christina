@@ -16,8 +16,9 @@ ENV = {
     "CHRISTINA_SECTION_CHAR_FLOOR": "500",
     "CHRISTINA_SECTION_CHAR_CEILING": "12000",
     "CHRISTINA_RETRIEVER_LIMIT": "10",
-    "CHRISTINA_CONSOLIDATION_RULES_VERSION": "cr4",
+    "CHRISTINA_CONSOLIDATION_RULES_VERSION": "cr5",
     "CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS": "4096",
+    "CHRISTINA_REASONING_EFFORT": "",
     "CHRISTINA_HUB_PATH": "hub.db",
     "CHRISTINA_CHECKPOINT_PATH": "checkpoints.db",
     "CHRISTINA_BUSY_TIMEOUT_MS": "5000",
@@ -75,6 +76,22 @@ def test_config_version_moves_when_consolidate_max_output_tokens_changes():
         settings().config_version()
         != settings(CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS="8192").config_version()
     )
+
+
+def test_reasoning_effort_is_answer_affecting():
+    assert "reasoning_effort" in ANSWER_AFFECTING
+
+
+def test_config_version_moves_when_reasoning_effort_changes():
+    assert (
+        settings().config_version()
+        != settings(CHRISTINA_REASONING_EFFORT="high").config_version()
+    )
+
+
+def test_an_unknown_reasoning_effort_is_refused():
+    with pytest.raises(ValueError, match="reasoning_effort"):
+        settings(CHRISTINA_REASONING_EFFORT="max")
 
 
 def test_the_api_key_does_not_render():

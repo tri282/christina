@@ -222,9 +222,9 @@ def _write_findings(
             else None
         )
         cur = conn.execute(
-            "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (paper_id, finding.text, finding.kind, finding.role, finding.rules_version, run_id, canonical_id),
+            "INSERT INTO finding (paper_id, text, title, kind, role, rules_version, run_id, canonical_claim_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (paper_id, finding.text, finding.title, finding.kind, finding.role, finding.rules_version, run_id, canonical_id),
         )
         finding_id = _last_id(cur)
         conn.executemany(

@@ -68,6 +68,7 @@ class FindingInput:
     rules_version: str
     claim_indices: list[int]
     canonical_claim_index: int | None = None  # local index, verbatim only (D61)
+    title: str = ""  # digest v2's per-finding title (D72), model-supplied, report-only
 
 
 @dataclass(frozen=True)

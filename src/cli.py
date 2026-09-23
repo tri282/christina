@@ -85,7 +85,7 @@ def ingest(args: argparse.Namespace) -> int:
         return 2
     state = RunState(
         run_id=run_id, target=target, source="arxiv" if arxiv else "local", source_format="",
-        thread_id=thread_id,
+        thread_id=thread_id, skip_consolidate=args.skip_consolidate,
     )
 
     with scope(run_id=run_id):
@@ -93,7 +93,8 @@ def ingest(args: argparse.Namespace) -> int:
             conn, run_id=run_id, kind="ingest", target=target,
             config_version=settings.config_version(), prompt_set_version=prompt_set_version(),
             code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5",
-            eval_arm="dry-run" if args.dry_run else None, resumed_from=args.resume,
+            eval_arm="dry-run" if args.dry_run else ("extract-only" if args.skip_consolidate else None),
+            resumed_from=args.resume,
         )
         def persist_step(row: RunStep) -> None:
             append_steps(conn, [row])
@@ -109,6 +110,7 @@ def ingest(args: argparse.Namespace) -> int:
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
                     fanout_limit=settings.fanout_limit, replace=args.replace,
                     consolidate_max_output_tokens=settings.consolidate_max_output_tokens,
+                    reasoning_effort=settings.reasoning_effort or None,
                 )
             )
             status = state.status
@@ -171,6 +173,7 @@ def consolidate(args: argparse.Namespace) -> int:
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
                     fanout_limit=settings.fanout_limit,
                     consolidate_max_output_tokens=settings.consolidate_max_output_tokens,
+                    reasoning_effort=settings.reasoning_effort or None,
                 )
             )
             status = state.status
@@ -197,8 +200,9 @@ def _eval_output_json(state: RunState) -> str:
         {
             "findings": [
                 {
-                    "text": f.text, "kind": f.kind, "role": f.role, "rules_version": f.rules_version,
-                    "claim_indices": f.claim_indices, "canonical_claim_index": f.canonical_claim_index,
+                    "text": f.text, "title": f.title, "kind": f.kind, "role": f.role,
+                    "rules_version": f.rules_version, "claim_indices": f.claim_indices,
+                    "canonical_claim_index": f.canonical_claim_index,
                 }
                 for f in state.findings
             ],
@@ -236,6 +240,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("target", help="a local file path, or an arXiv id (2401.12345, cs/0101027)")
     run.add_argument("--replace", action="store_true", help="delete and re-ingest a paper already in the hub")
     run.add_argument("--dry-run", action="store_true", help="fake adapter: no network, no spend")
+    run.add_argument("--skip-consolidate", action="store_true",
+                     help="extract only: no digest or merge calls, no findings (D86)")
     run.add_argument("--resume", metavar="RUN_ID", default=None,
                      help="resume RUN_ID's checkpoint as a new run; extracted sections are not re-paid for")
     run.add_argument("--max-steps", type=int, required=True)
