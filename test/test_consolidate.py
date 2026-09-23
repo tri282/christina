@@ -17,8 +17,8 @@ import pytest
 from src.ingest.consolidate import DigestUnparsed, consolidate
 from src.ingest.state import RunState
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
-from src.mediation.executor import Executor
-from src.providers.contract import FREE, Capabilities, Response, Usage
+from src.mediation.executor import CallFailed, Denied, Executor
+from src.providers.contract import FREE, Capabilities, Response, TransportError, Usage
 from src.providers.fake import FAKE_CAPS
 
 
@@ -29,6 +29,7 @@ class ScriptedProvider:
 
     digest_response: dict | None = field(default_factory=lambda: {"findings": []})
     merge_responses: list[dict] = field(default_factory=list)
+    fail: bool = False
     name: str = "scripted"
     model: str = "scripted-1"
     caps: Capabilities = field(default_factory=lambda: FAKE_CAPS)
@@ -40,6 +41,8 @@ class ScriptedProvider:
         return 0.0
 
     async def complete(self, req) -> Response:
+        if self.fail:
+            raise TransportError("The read operation timed out")
         properties = (req.output_schema or {}).get("properties", {})
         if "findings" in properties:
             payload = self.digest_response
@@ -226,6 +229,26 @@ def test_a_budget_trip_mid_run_keeps_findings_built_so_far():
     executor = _executor(provider, max_tokens=1)
     _run(state, executor)
     assert state.findings == []  # the merge call never landed; nothing to commit
+    assert executor.ledger.tripped == "tokens"
+
+
+def test_a_transport_failure_fails_the_run_instead_of_committing_nothing():
+    state = _state(CLAIMS)
+    with pytest.raises(CallFailed):
+        _run(state, _executor(ScriptedProvider(fail=True)))
+    assert state.findings == []
+
+
+def test_a_budget_trip_on_a_consolidate_entry_ingest_fails_the_run():
+    """The paper already has findings; a partial set must not replace them."""
+    digest_response = {"findings": [{"role": "approach", "claim_indices": [2, 3], "canonical_index": -1}]}
+    provider = ScriptedProvider(digest_response, merge_responses=[{"text": "never reached"}])
+    state = _state(CLAIMS)
+    state.run_kind = "ingest"
+    executor = _executor(provider, max_tokens=1)
+    with pytest.raises(Exception) as caught:
+        _run(state, executor)
+    assert isinstance(caught.value, (CallFailed, Denied))
     assert executor.ledger.tripped == "tokens"
 
 

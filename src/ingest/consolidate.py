@@ -124,7 +124,8 @@ async def consolidate(
 ) -> RunState:
     """One `digest` call, the guard, then one `merge` call per synthesized finding. A partial paper
     commits zero findings with a `consolidate:skipped-partial` trace row (D47 item 5); a budget trip
-    mid-run keeps whatever findings were built before the stop (D12)."""
+    mid-run keeps whatever findings were built before the stop (D12), except on a consolidate-entry
+    ingest, where any stop fails the run and the paper keeps its existing findings."""
     if state.status == "partial":
         executor.note("consolidate", "consolidate:skipped-partial")
         return state
@@ -147,6 +148,11 @@ async def consolidate(
             reasoning_effort=reasoning_effort,
         )
     except (Denied, CallFailed) as exc:
+        # Only a budget trip keeps what was built (D12). A transport failure, or any stop on a
+        # consolidate-entry ingest, fails the run so persist never replaces a paper's findings with
+        # a partial set.
+        if executor.ledger.tripped is None or (state.entry == "consolidate" and state.run_kind == "ingest"):
+            raise
         logger.warning("consolidate stopped on %s: keeping %d findings built before the stop", exc, len(findings))
     except DigestUnparsed as exc:
         state.rejects.append(

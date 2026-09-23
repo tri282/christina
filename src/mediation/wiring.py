@@ -79,7 +79,7 @@ def build(
     rate_card_path: str,
     budget: TrajectoryBudget,
     dry_run: bool,
-    timeout_s: float = 60.0,
+    timeout_s: float = 120.0,
     warn_after_days: int = 90,
 ) -> Wiring:
     card = RateCard.load(rate_card_path, warn_after_days=warn_after_days)
