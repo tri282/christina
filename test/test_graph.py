@@ -150,7 +150,7 @@ def test_every_model_step_records_which_prompt_produced_it(conn):
     ingest(conn)
     rows = get_steps(conn, RUN_ID)
     assert {(r["prompt_id"], r["prompt_version"]) for r in rows} == {
-        ("extract", "6"), ("summarize", "1"), ("digest", "2"),
+        ("extract", "7"), ("summarize", "1"), ("digest", "2"),
     }
     assert all(r["prompt_id"] is not None for r in rows)
 
