@@ -7,7 +7,7 @@ import re
 
 from src.ingest.anchor import normalize_with_map
 
-CONSOLIDATION_RULES_VERSION = "cr3"
+CONSOLIDATION_RULES_VERSION = "cr4"
 
 #: Trimmed from both ends of a normalized text before tokenizing, mirroring anchor.py's own edge
 #: trim so two near-identical sentences that differ only by a trailing period still compare equal.
@@ -16,6 +16,10 @@ _EDGE_PUNCTUATION = " \t\n\r.,;:!?\"'()[]{}<>‘’“”–—-"
 #: A number token: an integer or decimal, an optional percent sign, an optional x/× multiplier.
 #: Applied to already-normalized (NFKC, lowercased, hyphen-folded) text.
 _NUMBER = re.compile(r"\d+(?:\.\d+)?%?[x×]?")
+
+#: A comma between digit groups ("8,000") is formatting, not two numbers: "8,000" and "8000" must
+#: compare equal, or a correct merge is rejected for rewriting a figure.
+_DIGIT_GROUP = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 
 #: Vendored per D50: a boolean list, not tuned. Part of `cr1`, carried into `cr3` unchanged; any
 #: edit is a new rules version.
@@ -62,7 +66,7 @@ def _normalize(text: str) -> str:
 def extract_numbers(text: str) -> frozenset[str]:
     """The number extractor shared by the verbatim-vs-synthesized decision (D58) and the D52
     number-containment check."""
-    return frozenset(_NUMBER.findall(_normalize(text)))
+    return frozenset(_NUMBER.findall(_DIGIT_GROUP.sub("", _normalize(text))))
 
 
 def _markers_in(text: str) -> frozenset[str]:

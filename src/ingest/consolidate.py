@@ -205,7 +205,10 @@ async def _build_findings(
             continue
         if not number_containment_ok(merged_text, support_texts):
             rejects.append(
-                Reject("consolidate", "number_not_in_support", {"claim_indices": indices},
+                Reject("consolidate", "number_not_in_support",
+                       {"claim_indices": indices, "text": merged_text,
+                        "foreign_numbers": sorted(extract_numbers(merged_text) - set().union(
+                            *(extract_numbers(t) for t in support_texts)))},
                        "merged text carries a number outside its support")
             )
             continue

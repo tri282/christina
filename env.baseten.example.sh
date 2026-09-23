@@ -21,7 +21,7 @@ export CHRISTINA_FANOUT_LIMIT=4
 # Consolidation (D46-D63). The rules version must match the code's; one arm exists (D60), so there
 # is no arm to select. 8000 for the same reason as extract: gpt-oss-120b spends completion tokens on
 # reasoning (P1-F5).
-export CHRISTINA_CONSOLIDATION_RULES_VERSION=cr3
+export CHRISTINA_CONSOLIDATION_RULES_VERSION=cr4
 export CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS=8000
 export CHRISTINA_BUSY_TIMEOUT_MS=5000
 export CHRISTINA_USER_AGENT="christina/0.1 (+https://github.com/tri282)"

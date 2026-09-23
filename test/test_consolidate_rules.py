@@ -12,8 +12,15 @@ from src.ingest.consolidate_rules import (
 )
 
 
-def test_cr3_is_the_rules_version():
-    assert CONSOLIDATION_RULES_VERSION == "cr3"
+def test_cr4_is_the_rules_version():
+    assert CONSOLIDATION_RULES_VERSION == "cr4"
+
+
+def test_a_digit_group_comma_is_formatting_not_two_numbers():
+    """A merge that writes "8000" for a claim's "8,000" carries no foreign number."""
+    assert extract_numbers("an 8,000 dimensional state") == extract_numbers("an 8000-dimensional state")
+    assert extract_numbers("rerank 1,000 hypotheses") == frozenset({"1000"})
+    assert extract_numbers("scores of 3,4 and 5") == frozenset({"3", "4", "5"})
 
 
 # --- extract_numbers (shared with D52 item 2 and D58) -----------------------

@@ -1,6 +1,6 @@
 ---
 prompt_id: merge
-prompt_version: 2
+prompt_version: 3
 tier: deep
 ---
 You are a careful research librarian. You were given a group of claims, already extracted from one
@@ -12,8 +12,10 @@ focused on what a reader wants from that role, not a list of everything the clai
 
 ## Rules
 
-1. **Every number that appears in your sentence must already appear in one of the claims below.** Do
-   not introduce a number, a percentage or a comparison the claims do not state.
+1. **Every number that appears in your sentence must already appear in one of the claims below,
+   written the same way.** Copy figures exactly as the claims write them: do not round, convert
+   units, spell out or abbreviate a number, or compute a difference, ratio or total the claims do not
+   state themselves.
 2. Carry forward any caveat, limitation or contrast one of the claims states (if a claim says a result
    does *not* hold in some condition, your sentence must not drop that qualification).
 3. One sentence. No preamble, no commentary, no citation markers. JSON only, matching the schema you
