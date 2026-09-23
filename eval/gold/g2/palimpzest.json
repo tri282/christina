@@ -1,0 +1,1022 @@
+{
+  "gold_version": "g2",
+  "status": "frozen 2026-09-23T01:47:22Z",
+  "paper": {
+    "slug": "palimpzest",
+    "source_format": "pdf",
+    "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+    "extractor_version": "pypdfium2 5.13.0+wl7fa78ab036bc+pr2"
+  },
+  "adjudicated_from": {
+    "worksheet": "eval/gold/palimpzest-worksheet.md",
+    "agent_draft": "eval/gold/palimpzest-verdicts-draft.md",
+    "candidate_run": "05c4e44005af",
+    "g1": "eval/gold/g1/palimpzest.json",
+    "label_review": "eval/gold/g2/palimpzest-labels-review.md"
+  },
+  "claims": [
+    {
+      "gold_id": "palimpzest-g04",
+      "text": "PALIMPZEST estimates the cost, time, and quality of each one, then chooses a program based on runtime user preferences.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 7792,
+          "char_end": 7910,
+          "quote": "PALIMPZEST estimates the\ncost, time, and quality of each one, then chooses a program based on\nruntime user preferences"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g06",
+      "text": "By using a high-level, type-focused, and declarative language, PALIMPZEST can exploit many optimizations that are not otherwise available.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 8407,
+          "char_end": 8544,
+          "quote": "By using a high-level,\ntype-focused, and declarative language, PALIMPZEST can exploit\nmany optimizations that are not otherwise available"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g07",
+      "text": "The core intellectual difference between PALIMPZEST and previous database-style systems is the addition of the relational convert operator, which transforms an object of one user-defined schema to another.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m02",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 8891,
+          "char_end": 9095,
+          "quote": "The core intellectual difference between PALIMPZEST and previous\ndatabase-style systems is the addition of the relational convert operator, which transforms an object of one user-defined schema to\nanother"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g11",
+      "text": "SAPPs (1) combine traditional data processing and AI elements, (2) potentially process large amounts of data, and (3) can be decomposed into a tree of operations over sets of data objects.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 10521,
+          "char_end": 10708,
+          "quote": "SAPPs (1) combine traditional data processing and AI elements,\n(2) potentially process large amounts of data, and (3) can be decomposed into a tree of operations over sets of data objects"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g12",
+      "text": "The ideal implementation of an AI system for a SAPP workload will jointly optimize its AI-and conventional data processing elements.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 11583,
+          "char_end": 11714,
+          "quote": "The ideal implementation of an AI\nsystem for a SAPP workload will jointly optimize its AI-and conventional data processing elements"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g15",
+      "text": "Additionally, assessing output quality without labeled data often relies on error-prone heuristics or costly comparisons with a superior model.",
+      "kind": "limitation",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m03",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 13863,
+          "char_end": 14005,
+          "quote": "Additionally, assessing output quality without labeled data often\nrelies on error-prone heuristics or costly comparisons with a superior\nmodel"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g17",
+      "text": "The system must also forecast how various physical optimizations, like using multiple models or reducing image resolution, will affect these metrics.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m03",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 14007,
+          "char_end": 14155,
+          "quote": "The system must also forecast how various physical optimizations, like using multiple models or reducing image resolution,\nwill affect these metrics"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g18",
+      "text": "PALIMPZEST treats its programs primarily as a form of computing relational views: the user specifies a (set of) input relation(s) (called Datasets) and a target output relation to be computed.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 14274,
+          "char_end": 14465,
+          "quote": "PALIMPZEST treats its programs primarily as a form of computing\nrelational views: the user specifies a (set of) input relation(s) (called\nDatasets) and a target output relation to be computed"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g19",
+      "text": "Unlike SQL, PALIMPZEST is intended mainly to be used as a library in a host language: the current implementation is in Python although there is no reliance on any language-specific features.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 14655,
+          "char_end": 14844,
+          "quote": "Unlike SQL, PALIMPZEST is intended mainly to be used as a\nlibrary in a host language: the current implementation is in Python\nalthough there is no reliance on any language-specific features"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g20",
+      "text": "in the future groupby and aggregation could also be implemented using AI-based operations.",
+      "kind": "limitation",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 15121,
+          "char_end": 15210,
+          "quote": "in the future groupby and aggregation could also be implemented using AI-based operations"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g22",
+      "text": "For our prototype implementation, the only logical optimization we consider is filter pushdown, but more optimizations (e.g. join re-ordering) could also be considered in the future.",
+      "kind": "limitation",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 18068,
+          "char_end": 18249,
+          "quote": "For our prototype implementation, the only logical optimization\nwe consider is filter pushdown, but more optimizations (e.g. join\nre-ordering) could also be considered in the future"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g23",
+      "text": "In practice, we make the simplifying assumption that operators are independent.",
+      "kind": "limitation",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 18776,
+          "char_end": 18854,
+          "quote": "in practice, we make the simplifying assumption that operators are\nindependent"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g24",
+      "text": "While there is no guarantee that the champion model’s output is correct, computing quality in this manner guarantees that (at worst) we can identify operators and plans which provide similar output quality to the champion model at a fraction of the cost.",
+      "kind": "limitation",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m05",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 19978,
+          "char_end": 20231,
+          "quote": "While there is no guarantee that the champion model’s output is correct, computing quality in this manner guarantees that (at\nworst) we can identify operators and plans which provide similar output quality to the champion model at a fraction of the cost"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g25",
+      "text": "PALIMPZEST estimates the quality of each physical plan by composing its per-operator estimates",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m06",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 20410,
+          "char_end": 20504,
+          "quote": "PALIMPZEST estimates the quality of each\nphysical plan by composing its per-operator estimates"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g26",
+      "text": "it sums the runtime and cost of each operator and takes the product of their qualities",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m06",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 20520,
+          "char_end": 20606,
+          "quote": "it sums the runtime and cost of each operator and takes the product\nof their qualities"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g28",
+      "text": "For quality metrics such as accuracy, taking the product of qualities is consistent with our operator independence assumption.",
+      "kind": "limitation",
+      "adjudication": "edit",
+      "origin": "candidate",
+      "merge_group": "pz-m06",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 20608,
+          "char_end": 20733,
+          "quote": "For quality metrics such as accuracy, taking the\nproduct of qualities is consistent with our operator independence\nassumption"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g29",
+      "text": "The Plan Executor executes a small set of sentinel plans to gather sample data on plan execution statistics",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 21058,
+          "char_end": 21165,
+          "quote": "The Plan Executor executes a small set of sentinel plans to gather\nsample data on plan execution statistics"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g30",
+      "text": "We currently test against the plan which uses GPT-4 for every operation",
+      "kind": "limitation",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m05",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 21303,
+          "char_end": 21374,
+          "quote": "We currently test against the\nplan which uses GPT-4 for every operation"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g37",
+      "text": "The optimization process took 13.1s.",
+      "kind": "result",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 29045,
+          "char_end": 29080,
+          "quote": "The\noptimization process took 13.1s"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g38",
+      "text": "PALIMPZEST was able to produce physical plans (e.g. PLAN 1) that obtained 3.3x lower runtime, 2.9x lower cost, and up to 1.1x better F1-score than the GPT-4 baseline.",
+      "kind": "result",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m08",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 29912,
+          "char_end": 30077,
+          "quote": "PALIMPZEST\nwas able to produce physical plans (e.g. PLAN 1) that obtained 3.3x\nlower runtime, 2.9x lower cost, and up to 1.1x better F1-score than\nthe GPT-4 baseline"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g39",
+      "text": "The plan used input token reduction to trim the real-estate listing text by 50%.",
+      "kind": "result",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m08",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 30810,
+          "char_end": 30889,
+          "quote": "the plan used input token reduction to trim the\nreal-estate listing text by 50%"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g41",
+      "text": "Plan execution proceeds one record at a time with each operator blocking until it receives the necessary input record(s) from its source operator(s).",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 27194,
+          "char_end": 27341,
+          "quote": "plan\nexecution proceeds one record at a time with each operator blocking\nuntil it receives the necessary input record(s) from its source operator(s"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g42",
+      "text": "The plan re-ordered the execution of the convert and filter operations such that the text-based operators were executed before the image-based operators.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m08",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 30541,
+          "char_end": 30693,
+          "quote": "the plan re-ordered the execution of the convert and\nfilter operations such that the text-based operators were executed\nbefore the image-based operators"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g44",
+      "text": "the majority of the cost and runtime on this workload are dominated by calls to the vision model — which cannot be optimized away using the methods in our current prototype.",
+      "kind": "limitation",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 30148,
+          "char_end": 30320,
+          "quote": "the majority of the cost and runtime on this\nworkload are dominated by calls to the vision model — which cannot\nbe optimized away using the methods in our current prototype"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g45",
+      "text": "The plans chosen by PALIMPZEST achieved (on average) 67.5% lower runtime, 65.7% lower cost, and 6% better F1-score than the baseline GPT-4 plan.",
+      "kind": "result",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 33780,
+          "char_end": 33923,
+          "quote": "The plans chosen by PALIMPZEST achieved\n(on average) 67.5% lower runtime, 65.7% lower cost, and 6% better\nF1-score than the baseline GPT-4 plan"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g48",
+      "text": "Overall, we found that PALIMPZEST identifies plans in the space of physical candidates which (1) offer significant performance improvements over the GPT-4 baseline, (2) generally satisfy policy constraints, and (3) have speedups and cost savings which outweigh the optimization overhead.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": "pz-m08",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 33492,
+          "char_end": 33778,
+          "quote": "Overall, we found that PALIMPZEST identifies plans in the space\nof physical candidates which (1) offer significant performance improvements over the GPT-4 baseline, (2) generally satisfy policy constraints, and (3) have speedups and cost savings which outweigh the\noptimization overhead"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-03",
+      "text": "The Convert operator transforms a typed data object with schema A into a new object with a different schema B, by computing the set of fields in schema B which do not explicitly exist in schema A.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m02",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 15857,
+          "char_end": 16052,
+          "quote": "The Convert operator transforms a typed data object\nwith schema A into a new object with a different schema B, by\ncomputing the set of fields in schema B which do not explicitly exist\nin schema A"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-04",
+      "text": "One physical implementation of convert uses an LLM: the fields of schema A will be marshaled into a prompt as key-value pairs along with the user-provided field descriptions, and the LLM will be asked to produce the output field(s) for schema B.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m02",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 16054,
+          "char_end": 16298,
+          "quote": "One physical implementation of convert uses an LLM:\nthe fields of schema A will be marshaled into a prompt as key-value\npairs along with the user-provided field descriptions, and the LLM\nwill be asked to produce the output field(s) for schema B"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-05",
+      "text": "The correct behavior of a convert operation is often implied only by the user’s specification of the input and output Schemas.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m02",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 16300,
+          "char_end": 16425,
+          "quote": "The correct behavior of a convert operation is often implied only\nby the user’s specification of the input and output Schemas"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-06",
+      "text": "The current policies are predefined to focus on runtime, cost, or quality, with customizable parameters set by users.",
+      "kind": "limitation",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 17636,
+          "char_end": 17752,
+          "quote": "The current policies are\npredefined to focus on runtime, cost, or quality, with customizable\nparameters set by users"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-07",
+      "text": "In the worst case, this would require enumerating an exponentially large number of physical plans and estimating the performance of each one.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 18625,
+          "char_end": 18765,
+          "quote": "In the worst case,\nthis would require enumerating an exponentially large number of\nphysical plans and estimating the performance of each one"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-08",
+      "text": "Our assumption of operator independence is strong, however it makes estimating plan costs for an exponentially large space of plans tractable and still results in the optimizer selecting plans which perform well in practice",
+      "kind": "limitation",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 19049,
+          "char_end": 19272,
+          "quote": "Our assumption of operator independence is strong, however\nit makes estimating plan costs for an exponentially large space of\nplans tractable and still results in the optimizer selecting plans which\nperform well in practice"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-09",
+      "text": "PALIMPZEST executes a set of sentinel plans on a small set of validation examples, where each plan uses a different model for its LLM-enabled operations.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 19354,
+          "char_end": 19506,
+          "quote": "PALIMPZEST executes a set of sentinel plans on a small set of validation examples,\nwhere each plan uses a different model for its LLM-enabled operations"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-10",
+      "text": "We also infer a distribution of the quality of each operator by comparing its performance to that of the operator which uses the “champion model\" (e.g. GPT-4 in our experiments, but generally the most expensive and/or highest quality model).",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m05",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 19736,
+          "char_end": 19975,
+          "quote": "We also infer a distribution of the\nquality of each operator by comparing its performance to that of\nthe operator which uses the “champion model\" (e.g. GPT-4 in our\nexperiments, but generally the most expensive and/or highest quality\nmodel"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-11",
+      "text": "Convert Reordering, rearranging convert operations within the plan. It is particularly effective when expensive convert operations can be postponed until after selective filters that do not depend on their outputs, thus saving computation.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 22724,
+          "char_end": 22962,
+          "quote": "Convert Reordering, rearranging convert operations within the plan. It is particularly\neffective when expensive convert operations can be postponed until\nafter selective filters that do not depend on their outputs, thus saving\ncomputation"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-12",
+      "text": "By substituting LLM calls with synthesized functions based on a set of sample inputs, PALIMPZEST significantly reduces runtime and costs.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 24397,
+          "char_end": 24533,
+          "quote": "By substituting LLM calls with synthesized functions\nbased on a set of sample inputs, PALIMPZEST significantly reduces\nruntime and costs"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-13",
+      "text": "Row-centric processing involves a single LLM call for multiple outputs from one input record, while column-centric processing may enhance accuracy by focusing on one field at a time.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 24846,
+          "char_end": 25027,
+          "quote": "Row-centric processing involves a single LLM call for multiple outputs from one\ninput record, while column-centric processing may enhance accuracy by focusing on one field at a time"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-15",
+      "text": "We currently test the system using the gpt-3.5-turbo-0125, gpt-4-0125preview, and gpt-4-vision-preview OpenAI models",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 26783,
+          "char_end": 26899,
+          "quote": "We currently test\nthe system using the gpt-3.5-turbo-0125, gpt-4-0125preview, and gpt-4-vision-preview OpenAI models"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-16",
+      "text": "many operations — including the convert operator — have parallel implementations that take advantage of parallelism offered by the underlying service or hardware",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 27505,
+          "char_end": 27666,
+          "quote": "many operations — including the convert operator — have parallel implementations that\ntake advantage of parallelism offered by the underlying service or\nhardware"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-17",
+      "text": "We evaluated PALIMPZEST using the Real Estate Search workload, which consists of 100 manually scraped real estate listings from Boston and Cambridge, MA.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m07",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 27746,
+          "char_end": 27898,
+          "quote": "We evaluated PALIMPZEST using the\nReal Estate Search workload, which consists of 100 manually scraped\nreal estate listings from Boston and Cambridge, MA"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-18",
+      "text": "Of the listings, 23 met all criteria.",
+      "kind": "result",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m07",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 28148,
+          "char_end": 28184,
+          "quote": "Of the listings, 23 met all\ncriteria"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-19",
+      "text": "We chose these plans as baselines because they represent the performance one might expect if they naively implemented the system using a single model without tuning or optimizing individual operators.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 28844,
+          "char_end": 29043,
+          "quote": "We chose\nthese plans as baselines because they represent the performance\none might expect if they naively implemented the system using a\nsingle model without tuning or optimizing individual operators"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-20",
+      "text": "During sample-based statistics collection, we used 5% of the workload’s total input size to run our sentinel plans, which gathered data to help estimate the cost of all plans.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 29485,
+          "char_end": 29659,
+          "quote": "During sample-based statistics collection, we used\n5% of the workload’s total input size to run our sentinel plans, which\ngathered data to help estimate the cost of all plans"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-21",
+      "text": "It is worth mentioning that the GPT-4 baseline plan occasionally failed to format its output(s) correctly, which contributed to its lower F1-score.",
+      "kind": "result",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m09",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 31029,
+          "char_end": 31175,
+          "quote": "It is worth mentioning that the GPT-4 baseline plan occasionally\nfailed to format its output(s) correctly, which contributed to its lower\nF1-score"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-22",
+      "text": "users rarely know ahead of time whether a model will succeed for a given prompt and input",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m09",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 31304,
+          "char_end": 31393,
+          "quote": "users rarely know ahead of time whether a model will succeed\nfor a given prompt and input"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-23",
+      "text": "A key benefit of using PALIMPZEST is that it can detect bad plans for the user at runtime, and select better ones instead.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m09",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 31395,
+          "char_end": 31516,
+          "quote": "A key benefit of using PALIMPZEST is\nthat it can detect bad plans for the user at runtime, and select better\nones instead"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-g53",
+      "text": "It integrates logical and physical planning for optimal execution and uses sample data to balance runtime, cost, and quality",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "candidate",
+      "merge_group": null,
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 37193,
+          "char_end": 37317,
+          "quote": "It integrates logical and physical planning for optimal execution and uses sample\ndata to balance runtime, cost, and quality"
+        }
+      ]
+    },
+    {
+      "gold_id": "palimpzest-missed-01",
+      "text": "a high-quality open source LLM on a modern GPU processes about 100-125 tokens per second, yielding a throughput of less than 1 KB per second, assuming that each token averages 5 bytes",
+      "kind": "result",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m01",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 3337,
+          "char_end": 3520,
+          "quote": "a high-quality open source\nLLM on a modern GPU processes about 100-125 tokens per second,\nyielding a throughput of less than 1 KB per second, assuming that\neach token averages 5 bytes"
+        }
+      ],
+      "note": "throughput figure is dated to the paper; cite with the paper's date"
+    },
+    {
+      "gold_id": "palimpzest-missed-02",
+      "text": "These numbers are many orders of magnitude worse than any other component of the modern data processing stack, such as storage, network bandwidth, SQL query processing time, and so on.",
+      "kind": "assertion",
+      "adjudication": "accept",
+      "origin": "missed",
+      "merge_group": "pz-m01",
+      "anchors": [
+        {
+          "source_format": "pdf",
+          "paper_sha256": "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+          "char_start": 3623,
+          "char_end": 3806,
+          "quote": "These numbers are many orders of magnitude worse than any other\ncomponent of the modern data processing stack, such as storage,\nnetwork bandwidth, SQL query processing time, and so on"
+        }
+      ]
+    }
+  ],
+  "pending": [],
+  "excluded": [
+    {
+      "gold_id": "palimpzest-g01",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g02",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g03",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g05",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g08",
+      "verdict": "collapse",
+      "collapsed_into": "palimpzest-g07"
+    },
+    {
+      "gold_id": "palimpzest-g09",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g10",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g13",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g14",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g16",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g21",
+      "verdict": "collapse",
+      "collapsed_into": "palimpzest-g06"
+    },
+    {
+      "gold_id": "palimpzest-g31",
+      "verdict": "collapse",
+      "collapsed_into": "palimpzest-g04"
+    },
+    {
+      "gold_id": "palimpzest-g32",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g33",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g34",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g35",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g36",
+      "verdict": "exclude",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g40",
+      "verdict": "collapse",
+      "collapsed_into": "palimpzest-g41"
+    },
+    {
+      "gold_id": "palimpzest-g43",
+      "verdict": "exclude",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g47",
+      "verdict": "collapse",
+      "collapsed_into": "palimpzest-missed-16"
+    },
+    {
+      "gold_id": "palimpzest-g49",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g50",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g51",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g52",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g54",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-missed-14",
+      "verdict": "reject",
+      "note": "Reject, no result, just a fact"
+    },
+    {
+      "gold_id": "palimpzest-g27",
+      "verdict": "reject",
+      "collapsed_into": null
+    },
+    {
+      "gold_id": "palimpzest-g46",
+      "verdict": "collapse",
+      "collapsed_into": "palimpzest-g48"
+    }
+  ],
+  "dedupe_candidates": [
+    {
+      "idea": "operator independence assumption",
+      "members": [
+        "palimpzest-g23",
+        "palimpzest-g28",
+        "palimpzest-missed-08"
+      ]
+    },
+    {
+      "idea": "sentinel plans sample execution statistics to estimate plan costs",
+      "members": [
+        "palimpzest-g29",
+        "palimpzest-missed-09",
+        "palimpzest-missed-20"
+      ]
+    },
+    {
+      "idea": "PALIMPZEST plans beat the GPT-4 baseline on runtime, cost and F1",
+      "members": [
+        "palimpzest-g38",
+        "palimpzest-g45",
+        "palimpzest-g48"
+      ]
+    }
+  ]
+}

@@ -96,3 +96,14 @@ def test_load_labeled_clusters_keeps_dedupe_and_merge_apart(tmp_path):
     assert merge_clusters == {"m1": ["g1", "g2"]}
     assert gold_version == "g3"
     assert {c.gold_id for c in gold} == {"g1", "g2", "g3"}
+
+
+def test_a_merge_finding_recovers_a_dedupe_label_and_is_never_spurious_there():
+    """D59: D58 routes a number-divergent dedupe to merge, so a merge over >= 2 of a dedupe label's
+    members recovers it; a routed merge that matches no dedupe label is not a dedupe false positive."""
+    result = score(
+        [], DEDUPE_CLUSTERS, label_kind="dedupe", claim_texts=CLAIM_TEXTS, doc_text=DOC_TEXT,
+        gold=GOLD, source_format=SOURCE_FORMAT, paper_sha256=SHA, gold_version="g1",
+        routed=[[0, 1], [3, 5]],
+    )
+    assert (result.recovered, result.spurious, result.unjudgeable) == (1, 0, 0)
