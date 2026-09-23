@@ -1,12 +1,10 @@
-"""eval/cluster_score.py: per-label-kind cluster recovery (D51, D55) — recovered, spurious, split,
-unjudgeable, never pooled across dedupe_candidates and merge_group.
+"""eval/cluster_score.py: the digest scorer (D64) — reachable, covered, fragmented, conflated,
+no_idea, unjudgeable, over the D65 `idea` gold shape. One hand-built case per count.
 """
 
 from __future__ import annotations
 
-import json
-
-from eval.cluster_score import load_labeled_clusters, score
+from eval.cluster_score import score_digest
 from eval.score_recall import Anchor, GoldClaim
 
 SOURCE_FORMAT = "pdf"
@@ -20,90 +18,80 @@ def _span(text: str) -> tuple[int, int]:
     return start, start + len(text)
 
 
-def _gold_claim(gold_id: str, text: str, *, merge_group: str | None = None) -> GoldClaim:
+def _gold(gold_id: str, text: str, *, idea: str | None) -> GoldClaim:
     start, end = _span(text)
     return GoldClaim(
-        gold_id=gold_id, text=text, merge_group=merge_group,
+        gold_id=gold_id, text=text, merge_group=None,
         anchors=[Anchor(source_format=SOURCE_FORMAT, paper_sha256=SHA, char_start=start, char_end=end)],
+        idea=idea,
     )
 
 
+# g1 -> idea i1 (fragmentable across two findings); g2/g3 -> idea i2 (one finding, conflatable);
+# g4 -> idea:null (setup, D62); g5 -> unreachable (no hub claim ever locates it).
 GOLD = [
-    _gold_claim("g1", "Sentence A here."),
-    _gold_claim("g2", "Sentence B here.", merge_group="m1"),
-    _gold_claim("g3", "Sentence C here.", merge_group="m1"),
-    _gold_claim("g4", "Sentence D here."),
-    _gold_claim("g5", "Sentence F here."),
+    _gold("g1", "Sentence A here.", idea="i1"),
+    _gold("g2", "Sentence B here.", idea="i2"),
+    _gold("g3", "Sentence C here.", idea="i2"),
+    _gold("g4", "Sentence D here.", idea=None),
+    _gold("g5", "Sentence F here.", idea="i3"),
 ]
-DEDUPE_CLUSTERS = {"d1": ["g1", "g4"], "d2": ["g1", "g5"]}
-MERGE_CLUSTERS = {"m1": ["g2", "g3"]}
 
 CLAIM_TEXTS = [
-    "Sentence A here.",     # 0 -> g1
-    "Sentence D here.",     # 1 -> g4
-    "Sentence B here.",     # 2 -> g2
-    "Sentence C here.",     # 3 -> g3
-    "Unrelated nonsense.",  # 4 -> no match
-    "Sentence F here.",     # 5 -> g5
-    "Also unrelated junk.", # 6 -> no match
+    "Sentence A here.",     # 0 -> g1 (idea i1)
+    "Sentence B here.",     # 1 -> g2 (idea i2)
+    "Sentence C here.",     # 2 -> g3 (idea i2)
+    "Sentence D here.",     # 3 -> g4 (idea:null)
+    "Unrelated nonsense.",  # 4 -> no gold match
 ]
+# Sentence F (g5, idea i3) is never extracted: i3 stays unreachable.
+
+COMMON = {
+    "paper_id": 1, "run_id": "r1", "claim_texts": CLAIM_TEXTS, "doc_text": DOC_TEXT,
+    "source_format": SOURCE_FORMAT, "paper_sha256": SHA, "gold_version": "g2",
+}
 
 
-def test_dedupe_recovered_spurious_split_unjudgeable():
-    proposed = [[0, 1], [3, 5], [4, 6]]
-    result = score(
-        proposed, DEDUPE_CLUSTERS, label_kind="dedupe", claim_texts=CLAIM_TEXTS, doc_text=DOC_TEXT,
-        gold=GOLD, source_format=SOURCE_FORMAT, paper_sha256=SHA, gold_version="g1",
-    )
-    assert result.labeled_total == 2
-    assert result.recovered == 1  # d1: [0, 1] -> g1, g4, both members
-    assert result.spurious == 1  # [3, 5] -> g3, g5: no label has both
-    assert result.split == 1  # d2 (g1, g5): touched by two separate proposals, never together
-    assert result.unjudgeable == 1  # [4, 6]: neither claim locates in doc_text
+def test_reachable_ceiling_excludes_unextracted_idea() -> None:
+    # i1 and i2 have an extracted member each; i3 (g5) is never extracted -> not reachable.
+    result = score_digest([[0]], GOLD, **COMMON)
+    assert result.reachable == 2
 
 
-def test_merge_never_pools_with_dedupe_labels():
-    proposed = [[2, 3], [0, 2]]
-    result = score(
-        proposed, MERGE_CLUSTERS, label_kind="merge", claim_texts=CLAIM_TEXTS, doc_text=DOC_TEXT,
-        gold=GOLD, source_format=SOURCE_FORMAT, paper_sha256=SHA, gold_version="g1",
-    )
-    assert result.labeled_total == 1
-    assert result.recovered == 1  # [2, 3] -> g2, g3, m1's whole membership
-    assert result.spurious == 1  # [0, 2] -> g1, g2: not 2 members of any labeled merge group
-    assert result.split == 0
-    assert result.unjudgeable == 0
+def test_covered_when_a_finding_touches_the_idea() -> None:
+    result = score_digest([[0]], GOLD, **COMMON)
+    assert result.covered == 1  # i1 covered; i2 untouched
 
 
-def test_load_labeled_clusters_keeps_dedupe_and_merge_apart(tmp_path):
-    gold_path = tmp_path / "g.json"
-    gold_path.write_text(
-        json.dumps(
-            {
-                "gold_version": "g3",
-                "claims": [
-                    {"gold_id": "g1", "text": "x", "adjudication": "blind", "merge_group": "m1", "anchors": []},
-                    {"gold_id": "g2", "text": "y", "adjudication": "blind", "merge_group": "m1", "anchors": []},
-                    {"gold_id": "g3", "text": "z", "adjudication": "blind", "merge_group": None, "anchors": []},
-                ],
-                "dedupe_candidates": [{"idea": "d1", "members": ["g1", "g3"]}],
-            }
-        ),
-        encoding="utf-8",
-    )
-    gold, dedupe_clusters, merge_clusters, gold_version = load_labeled_clusters(gold_path, None)
-    assert dedupe_clusters == {"dc0": ["g1", "g3"]}
-    assert merge_clusters == {"m1": ["g1", "g2"]}
-    assert gold_version == "g3"
-    assert {c.gold_id for c in gold} == {"g1", "g2", "g3"}
+def test_fragmented_when_idea_members_split_across_two_findings() -> None:
+    # i2's two members (g2, g3) land in two separate findings.
+    result = score_digest([[1], [2]], GOLD, **COMMON)
+    assert result.fragmented == 1
+    assert result.covered == 1  # i2 still covered (>= 1 finding touches it)
 
 
-def test_a_merge_finding_recovers_a_dedupe_label_and_is_never_spurious_there():
-    """D59: D58 routes a number-divergent dedupe to merge, so a merge over >= 2 of a dedupe label's
-    members recovers it; a routed merge that matches no dedupe label is not a dedupe false positive."""
-    result = score(
-        [], DEDUPE_CLUSTERS, label_kind="dedupe", claim_texts=CLAIM_TEXTS, doc_text=DOC_TEXT,
-        gold=GOLD, source_format=SOURCE_FORMAT, paper_sha256=SHA, gold_version="g1",
-        routed=[[0, 1], [3, 5]],
-    )
-    assert (result.recovered, result.spurious, result.unjudgeable) == (1, 0, 0)
+def test_conflated_when_one_finding_spans_two_idea_units() -> None:
+    result = score_digest([[0, 1]], GOLD, **COMMON)  # g1 (i1) + g2 (i2) in one finding
+    assert result.conflated == 1
+
+
+def test_no_idea_when_support_maps_only_to_idea_null_claims() -> None:
+    result = score_digest([[3]], GOLD, **COMMON)  # g4, idea: null
+    assert result.no_idea == 1
+
+
+def test_unjudgeable_when_support_maps_to_no_gold_claim() -> None:
+    result = score_digest([[4]], GOLD, **COMMON)  # "Unrelated nonsense." locates nowhere in gold
+    assert result.unjudgeable == 1
+
+
+def test_claims_in_findings_counts_distinct_support_indices() -> None:
+    result = score_digest([[0, 1], [1, 2]], GOLD, **COMMON)
+    assert result.findings == 2
+    assert result.claims_in_findings == 3  # {0, 1, 2}
+
+
+def test_reject_counts_pass_through_when_given() -> None:
+    result = score_digest([[0]], GOLD, **COMMON, reject_counts={"overlap_dropped": 2})
+    assert result.overlap_dropped == 2
+    assert result.verbatim_mismatch is None
