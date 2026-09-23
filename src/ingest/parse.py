@@ -18,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from src.hub.models import SpanInput
+from src.ingest.anchor import ANCHOR_RULES_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -351,4 +352,7 @@ def _version(package: str) -> str:
         base = version(package)
     except PackageNotFoundError:
         base = "unknown"
-    return f"{package} {base}+wl{WORDLIST_META['wordlist_version']}+pr{PARSE_RULES_VERSION}"
+    return (
+        f"{package} {base}+wl{WORDLIST_META['wordlist_version']}+pr{PARSE_RULES_VERSION}"
+        f"+{ANCHOR_RULES_VERSION}"
+    )

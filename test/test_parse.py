@@ -228,3 +228,9 @@ def test_the_abstract_is_absent_without_one(tmp_path):
                     encoding="utf-8")
     doc = parse_html(path)
     assert doc.spans[0].locator == "§1Introduction"
+
+
+def test_the_anchor_rules_version_travels_in_the_extractor_version():
+    from src.ingest.anchor import ANCHOR_RULES_VERSION
+
+    assert parse_pdf(PDF).extractor_version.endswith(f"+{ANCHOR_RULES_VERSION}")

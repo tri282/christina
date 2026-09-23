@@ -6,7 +6,7 @@ constraint and as a real check: previously the span index was assigned by the ca
 resolved and the reject rate could not fail (P0-F34).
 
 Matching is whitespace-normalized because a PDF line break turns one sentence into two lines, and an
-exact substring test fails on text the model quoted correctly.
+exact substring test fails on text the model quoted correctly. See D41, D90.
 """
 
 from __future__ import annotations
@@ -17,6 +17,14 @@ import unicodedata
 from src.hub.models import SpanInput
 
 _WHITESPACE = re.compile(r"\s+")
+
+#: Bumped when a rule here changes which quotes locate. Stamped into `extractor_version` beside the
+#: parse rules, because it decides which claims reach the spine. a2 = D90's math fold.
+ANCHOR_RULES_VERSION = "a2"
+
+#: D90: the PDF extractor breaks lines inside formulas ("√\ndk", "(Q, K, V )"), so a space next to one of
+#: these is formatting, not content. Applied to quote and document alike; letters stay separated.
+_MATH_SYMBOLS = frozenset("√^=+-*/()[]{}·×∑Σ∏<>≤≥|")
 
 #: Models emit typographic hyphens (U+2011 from gpt-oss) where the PDF has ASCII `-` (P0-F47).
 _HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2212": "-"})
@@ -48,6 +56,22 @@ def normalize_with_map(text: str) -> tuple[str, list[int]]:
     return "".join(out), offsets
 
 
+def _fold_math_spaces(text: str, offsets: list[int]) -> tuple[str, list[int]]:
+    """Drop a space adjacent to a math symbol, keeping the offset map aligned (D90)."""
+    out: list[str] = []
+    kept: list[int] = []
+    last = len(text) - 1
+    for index, char in enumerate(text):
+        if char == " " and (
+            (index > 0 and text[index - 1] in _MATH_SYMBOLS)
+            or (index < last and text[index + 1] in _MATH_SYMBOLS)
+        ):
+            continue
+        out.append(char)
+        kept.append(offsets[index])
+    return "".join(out), kept
+
+
 #: Trimmed from both ends of a quote before matching. A model that drops a stray closing paren from
 #: `...future work).` is quoting correctly; rejecting it loses a true claim to one character
 #: (P0-F35). Interior punctuation is untouched, so this cannot admit a paraphrase.
@@ -56,10 +80,12 @@ _EDGE_PUNCTUATION = " \t\n\r.,;:!?\"'()[]{}<>«»\u2018\u2019\u201c\u201d\u2013\
 
 def locate(quote: str, haystack: str, haystack_map: list[int], normalized_haystack: str) -> tuple[int, int] | None:
     """Return `(char_start, char_end)` in the original text, or None if the quote is not there."""
-    needle, _ = normalize_with_map(quote)
+    needle, needle_offsets = normalize_with_map(quote)
+    needle, _ = _fold_math_spaces(needle, needle_offsets)
     needle = needle.strip(_EDGE_PUNCTUATION)
     if not needle:
         return None
+    normalized_haystack, haystack_map = _fold_math_spaces(normalized_haystack, haystack_map)
 
     # Word boundaries at both ends: `zations can be easily added` is a verbatim substring of
     # `optimizations can be easily added` and is not a quotable citation (P0-F37). Later occurrences
