@@ -17,7 +17,7 @@ _HERE = Path(__file__).parent
 SCHEMA_PATH = _HERE / "schema.sql"
 MIGRATIONS_DIR = _HERE / "migrations"
 
-EXPECTED_USER_VERSION = 4
+EXPECTED_USER_VERSION = 5
 
 
 def connect(path: Path | str, *, busy_timeout_ms: int, read_only: bool = False) -> sqlite3.Connection:

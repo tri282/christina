@@ -16,8 +16,7 @@ ENV = {
     "CHRISTINA_SECTION_CHAR_FLOOR": "500",
     "CHRISTINA_SECTION_CHAR_CEILING": "12000",
     "CHRISTINA_RETRIEVER_LIMIT": "10",
-    "CHRISTINA_CONSOLIDATION_RULES_VERSION": "cr2",
-    "CHRISTINA_CONSOLIDATION_ARM": "listing",
+    "CHRISTINA_CONSOLIDATION_RULES_VERSION": "cr3",
     "CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS": "4096",
     "CHRISTINA_HUB_PATH": "hub.db",
     "CHRISTINA_CHECKPOINT_PATH": "checkpoints.db",
@@ -69,14 +68,6 @@ def test_an_env_rules_version_that_disagrees_with_the_code_is_refused():
 
 def test_config_version_ignores_a_fanout_limit_change():
     assert settings().config_version() == settings(CHRISTINA_FANOUT_LIMIT="8").config_version()
-
-
-def test_config_version_moves_when_the_consolidation_arm_changes():
-    """The tier-2 arm selector is answer-affecting (D51, D55)."""
-    assert (
-        settings().config_version()
-        != settings(CHRISTINA_CONSOLIDATION_ARM="tier1_only").config_version()
-    )
 
 
 def test_config_version_moves_when_consolidate_max_output_tokens_changes():

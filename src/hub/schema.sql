@@ -1,7 +1,7 @@
--- hub.db schema, version 4. See docs/04-data-model.md.
+-- hub.db schema, version 5. See docs/04-data-model.md.
 -- citation, author and embedding tables are out of scope by decision, not omission.
 
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;
 
 -- ---------------------------------------------------------------- spine
 
@@ -99,25 +99,30 @@ CREATE TABLE prose (
 );
 
 -- Consolidated over claims, not spine (D46). Never in claim, never re-extracted; the only DELETE
--- reaching it outside a paper cascade is the consolidate-entry replace branch (D47 B).
+-- reaching it outside a paper cascade is the consolidate-entry replace branch (D47 B). `kind` is
+-- text provenance (verbatim = byte-equal to its canonical claim, synthesized = model-written over
+-- >= 2 claims); `role` is the reader-facing four-value set, model-supplied, report-only (D61).
 CREATE TABLE finding (
     id                 INTEGER PRIMARY KEY,
     paper_id           INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
     text               TEXT    NOT NULL,
-    kind               TEXT    NOT NULL CHECK (kind IN ('dedupe', 'merge')),          -- D48
-    tier               INTEGER NOT NULL CHECK (tier IN (1, 2, 3)),
+    kind               TEXT    NOT NULL CHECK (kind IN ('verbatim', 'synthesized')),
+    role               TEXT    NOT NULL CHECK (role IN ('problem', 'approach', 'result', 'limitation')),
     rules_version      TEXT    NOT NULL,
     run_id             TEXT    NOT NULL REFERENCES run(id),
-    canonical_claim_id INTEGER REFERENCES claim(id)                                   -- nullable, dedupe only
+    canonical_claim_id INTEGER REFERENCES claim(id),                                  -- nullable, verbatim only
+    CHECK ((kind = 'verbatim') = (canonical_claim_id IS NOT NULL))
 );
 CREATE INDEX finding_paper_idx ON finding(paper_id);
 
--- Support set, PK both columns; both FKs NOT NULL, cascade from finding (D46).
+-- Support set, PK both columns; both FKs NOT NULL, cascade from finding (D46). The unique index is
+-- D63's backstop: one claim resolves to at most one finding, a DB constraint, not trusted app code.
 CREATE TABLE finding_claim (
     finding_id INTEGER NOT NULL REFERENCES finding(id) ON DELETE CASCADE,
     claim_id   INTEGER NOT NULL REFERENCES claim(id),
     PRIMARY KEY (finding_id, claim_id)
 );
+CREATE UNIQUE INDEX finding_claim_claim_idx ON finding_claim(claim_id);
 
 -- No spine_fts row for finding.text (D52 item 4).
 
@@ -185,7 +190,8 @@ CREATE TABLE rejects (
     node         TEXT    NOT NULL,
     kind         TEXT    NOT NULL CHECK (kind IN ('unresolvable_span', 'schema_invalid',
                                                   'empty_extraction', 'duplicate_claim',
-                                                  'unresolved_support', 'number_not_in_support')),
+                                                  'unresolved_support', 'number_not_in_support',
+                                                  'verbatim_mismatch', 'overlapping_support')),
     payload_json TEXT    NOT NULL,
     reason       TEXT    NOT NULL,
     created_at   TEXT    NOT NULL

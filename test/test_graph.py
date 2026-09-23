@@ -52,7 +52,7 @@ def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: st
     state = asyncio.run(
         run_ingest(state, conn, executor, path=PDF, checkpoint_path=checkpoints(conn),
                    char_floor=500, char_ceiling=12_000,
-                   temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024, replace=replace)
+                   temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidate_max_output_tokens=1024, replace=replace)
     )
     append_steps(conn, executor.steps)
     finish_run(conn, run_id, status=state.status, totals=totals_from_steps(executor.steps), partial=bool(state.holes))
@@ -84,7 +84,9 @@ def test_the_index_is_searchable_after_ingest(conn):
 def test_every_model_call_left_a_step_row(conn):
     state, executor = ingest(conn)
     rows = get_steps(conn, RUN_ID)
-    assert len(rows) == len(executor.steps) == 2 * len(state.sections)
+    # + 1: the digest call over the persisted claims (D60), on top of one extract + one summarize
+    # per section.
+    assert len(rows) == len(executor.steps) == 2 * len(state.sections) + 1
     assert {r["tool"] for r in rows} == {"model.complete:deep", "model.complete:cheap"}
     assert all(r["checks_applied"] == "capability,budget" for r in rows)
 
@@ -136,7 +138,9 @@ def test_every_model_step_records_which_prompt_produced_it(conn):
     """§IV.4: a metric taken under two prompt versions is two experiments wearing one name."""
     ingest(conn)
     rows = get_steps(conn, RUN_ID)
-    assert {(r["prompt_id"], r["prompt_version"]) for r in rows} == {("extract", "4"), ("summarize", "1")}
+    assert {(r["prompt_id"], r["prompt_version"]) for r in rows} == {
+        ("extract", "4"), ("summarize", "1"), ("digest", "1"),
+    }
     assert all(r["prompt_id"] is not None for r in rows)
 
 
@@ -156,7 +160,7 @@ def test_each_step_is_persisted_as_it_happens(conn):
     state = RunState(run_id="run-live", target=str(PDF), source="local", source_format="pdf")
     asyncio.run(run_ingest(state, conn, executor, path=PDF, checkpoint_path=checkpoints(conn),
                            char_floor=500, char_ceiling=12_000,
-                           temperature=0.0, max_output_tokens=512, fanout_limit=4, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024, replace=False))
+                           temperature=0.0, max_output_tokens=512, fanout_limit=4, consolidate_max_output_tokens=1024, replace=False))
 
     rows = get_steps(conn, "run-live")
     assert len(rows) == len(executor.steps) > 0
@@ -240,7 +244,7 @@ def fanout_ingest(
             run_ingest(RunState(run_id=run_id, target=str(path), source="local", source_format="html"),
                        conn, executor, path=path, checkpoint_path=tmp_path / "checkpoints.db",
                        char_floor=200, char_ceiling=5_000,
-                       temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024)
+                       temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidate_max_output_tokens=1024)
         )
     finally:
         conn.close()
@@ -358,7 +362,7 @@ def resume_ingest(tmp_path, conn, *, run_id, thread_id, provider, resumed_from=N
         run_ingest(state, CrashAtPersist(conn) if crash else conn, executor, path=path,
                    checkpoint_path=tmp_path / "checkpoints.db",
                    char_floor=200, char_ceiling=5_000, temperature=0.0, max_output_tokens=512,
-                   fanout_limit=SECTIONS, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024)
+                   fanout_limit=SECTIONS, consolidate_max_output_tokens=1024)
     )
 
 
@@ -399,13 +403,15 @@ def test_an_extracted_section_is_not_re_run_on_resume(tmp_path, resume_hub):
     """The whole point of the checkpointer: a resume never re-pays for finished LLM work."""
     first = OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3)
     crashed_first_run(tmp_path, resume_hub, first)
-    assert first.calls == 2 * SECTIONS - 1  # the held section never reached summarize
+    assert first.calls == 2 * SECTIONS - 1  # the held section never reached summarize; the paper is
+    # partial, so consolidate is skipped before the crash (no digest call, D47 item 5)
 
     second = OrderedFake([0.0] * (2 * SECTIONS))
     resume_ingest(tmp_path, resume_hub, run_id="run-b", thread_id="run-a", provider=second,
                   resumed_from="run-a")
 
-    assert second.calls == 2, "only the held section is dispatched again: extract + summarize"
+    # extract + summarize for the held section, + 1: consolidate's own digest call (D60).
+    assert second.calls == 3, "only the held section is dispatched again: extract + summarize"
 
 
 def test_the_resumed_run_is_a_new_row_carrying_resumed_from(tmp_path, resume_hub):
@@ -471,7 +477,7 @@ def test_every_fan_out_call_names_its_section_in_the_trace(tmp_path, resume_hub)
         run_ingest(RunState(run_id="run-w", target=str(path), source="local", source_format="html"),
                    resume_hub, executor, path=path, checkpoint_path=tmp_path / "checkpoints.db",
                    char_floor=200, char_ceiling=5_000, temperature=0.0, max_output_tokens=512,
-                   fanout_limit=2, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024)
+                   fanout_limit=2, consolidate_max_output_tokens=1024)
     )
 
     failed = resume_hub.execute(

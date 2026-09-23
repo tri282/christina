@@ -72,6 +72,46 @@ CREATE INDEX rejects_run_idx ON rejects(run_id);
 PRAGMA user_version = 3;
 """
 
+# `005` inverted the same way: applied after `schema.sql` it yields the v4 (tier-based) shape.
+_DOWNGRADE_TO_V4 = """
+DROP INDEX finding_claim_claim_idx;
+DROP TABLE finding_claim;
+DROP TABLE finding;
+CREATE TABLE finding (
+    id                 INTEGER PRIMARY KEY,
+    paper_id           INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    text               TEXT    NOT NULL,
+    kind               TEXT    NOT NULL CHECK (kind IN ('dedupe', 'merge')),
+    tier               INTEGER NOT NULL CHECK (tier IN (1, 2, 3)),
+    rules_version      TEXT    NOT NULL,
+    run_id             TEXT    NOT NULL REFERENCES run(id),
+    canonical_claim_id INTEGER REFERENCES claim(id)
+);
+CREATE INDEX finding_paper_idx ON finding(paper_id);
+CREATE TABLE finding_claim (
+    finding_id INTEGER NOT NULL REFERENCES finding(id) ON DELETE CASCADE,
+    claim_id   INTEGER NOT NULL REFERENCES claim(id),
+    PRIMARY KEY (finding_id, claim_id)
+);
+CREATE TABLE rejects_v4 (
+    id           INTEGER PRIMARY KEY,
+    paper_id     INTEGER REFERENCES paper(id) ON DELETE CASCADE,
+    run_id       TEXT    NOT NULL REFERENCES run(id),
+    node         TEXT    NOT NULL,
+    kind         TEXT    NOT NULL CHECK (kind IN ('unresolvable_span', 'schema_invalid',
+                                                  'empty_extraction', 'duplicate_claim',
+                                                  'unresolved_support', 'number_not_in_support')),
+    payload_json TEXT    NOT NULL,
+    reason       TEXT    NOT NULL,
+    created_at   TEXT    NOT NULL
+);
+INSERT INTO rejects_v4 SELECT * FROM rejects;
+DROP TABLE rejects;
+ALTER TABLE rejects_v4 RENAME TO rejects;
+CREATE INDEX rejects_run_idx ON rejects(run_id);
+PRAGMA user_version = 4;
+"""
+
 
 def test_migrate_is_idempotent(tmp_path):
     path = tmp_path / "hub.db"
@@ -229,11 +269,11 @@ def test_a_reader_sees_the_pre_commit_snapshot_while_a_write_is_open(tmp_path):
 
 # --- migration 004: finding, rejects.kind (P1b B0, C0) ---------------------
 
-def test_fresh_hub_is_at_user_version_4(conn):
-    assert user_version(conn) == 4 == EXPECTED_USER_VERSION
+def test_fresh_hub_is_at_user_version_5(conn):
+    assert user_version(conn) == 5 == EXPECTED_USER_VERSION
 
 
-def test_v3_hub_migrates_to_v4_with_rejects_rows_byte_equal(tmp_path):
+def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
     path = tmp_path / "hub.db"
     pre = sqlite3.connect(path)
     pre.row_factory = sqlite3.Row
@@ -251,9 +291,46 @@ def test_v3_hub_migrates_to_v4_with_rejects_rows_byte_equal(tmp_path):
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == 4
+    assert user_version(migrated) == 5
     after = [tuple(r) for r in migrated.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
     assert after == before
+    migrated.close()
+
+
+def test_v4_hub_migrates_to_v5_dropping_the_old_findings(tmp_path):
+    """D61: `005` does not carry the 62-shaped rows over; `finding`/`finding_claim` land empty."""
+    path = tmp_path / "hub.db"
+    pre = sqlite3.connect(path)
+    pre.row_factory = sqlite3.Row
+    pre.execute("PRAGMA foreign_keys = ON")
+    pre.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    pre.executescript(_DOWNGRADE_TO_V4)
+    assert int(pre.execute("PRAGMA user_version").fetchone()[0]) == 4
+    _run(pre)
+    paper_id = _paper(pre)
+    span_id = _span(pre, paper_id)
+    claim_id = int(
+        pre.execute(
+            "INSERT INTO claim (paper_id, text, kind, span_id) VALUES (?, 'c', 'result', ?)",
+            (paper_id, span_id),
+        ).lastrowid
+    )
+    finding_id = int(
+        pre.execute(
+            "INSERT INTO finding (paper_id, text, kind, tier, rules_version, run_id) "
+            "VALUES (?, 'old finding', 'dedupe', 1, 'cr1', 'r1')", (paper_id,),
+        ).lastrowid
+    )
+    pre.execute("INSERT INTO finding_claim (finding_id, claim_id) VALUES (?, ?)", (finding_id, claim_id))
+    pre.commit()
+    pre.close()
+
+    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    assert user_version(migrated) == 5
+    assert migrated.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
+    assert migrated.execute("SELECT count(*) FROM finding_claim").fetchone()[0] == 0
+    # the claim itself is untouched: 005 drops derived findings, never spine rows
+    assert migrated.execute("SELECT count(*) FROM claim WHERE id = ?", (claim_id,)).fetchone()[0] == 1
     migrated.close()
 
 
@@ -286,9 +363,9 @@ def test_finding_cascades_from_paper(conn):
     _run(conn)
     finding_id = int(
         conn.execute(
-            "INSERT INTO finding (paper_id, text, kind, tier, rules_version, run_id) "
-            "VALUES (?, 'f', 'merge', 1, 'cr1', 'r1')",
-            (paper_id,),
+            "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
+            "VALUES (?, 'c', 'verbatim', 'result', 'cr3', 'r1', ?)",
+            (paper_id, claim_id),
         ).lastrowid
     )
     conn.execute("INSERT INTO finding_claim (finding_id, claim_id) VALUES (?, ?)", (finding_id, claim_id))
@@ -302,18 +379,92 @@ def test_finding_kind_is_a_closed_set(conn):
     _run(conn)
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute(
-            "INSERT INTO finding (paper_id, text, kind, tier, rules_version, run_id) "
-            "VALUES (?, 'f', 'bogus', 1, 'cr1', 'r1')",
+            "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id) "
+            "VALUES (?, 'f', 'bogus', 'result', 'cr3', 'r1')",
             (paper_id,),
         )
 
 
-def test_finding_tier_is_a_closed_set(conn):
+def test_finding_role_is_a_closed_set(conn):
     paper_id = _paper(conn)
     _run(conn)
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute(
-            "INSERT INTO finding (paper_id, text, kind, tier, rules_version, run_id) "
-            "VALUES (?, 'f', 'merge', 9, 'cr1', 'r1')",
+            "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id) "
+            "VALUES (?, 'f', 'synthesized', 'bogus', 'cr3', 'r1')",
             (paper_id,),
+        )
+
+
+def test_a_verbatim_finding_with_no_canonical_is_refused(conn):
+    paper_id = _paper(conn)
+    _run(conn)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
+            "VALUES (?, 'f', 'verbatim', 'result', 'cr3', 'r1', NULL)",
+            (paper_id,),
+        )
+
+
+def test_a_synthesized_finding_with_a_canonical_is_refused(conn):
+    paper_id = _paper(conn)
+    span_id = _span(conn, paper_id)
+    claim_id = int(
+        conn.execute(
+            "INSERT INTO claim (paper_id, text, kind, span_id) VALUES (?, 'c', 'result', ?)",
+            (paper_id, span_id),
+        ).lastrowid
+    )
+    _run(conn)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
+            "VALUES (?, 'f', 'synthesized', 'result', 'cr3', 'r1', ?)",
+            (paper_id, claim_id),
+        )
+
+
+def test_a_second_finding_claim_for_one_claim_is_refused(conn):
+    """D63's structural backstop: `finding_claim_claim_idx` is UNIQUE on `claim_id`."""
+    paper_id = _paper(conn)
+    span_id = _span(conn, paper_id)
+    claim_id = int(
+        conn.execute(
+            "INSERT INTO claim (paper_id, text, kind, span_id) VALUES (?, 'c', 'result', ?)",
+            (paper_id, span_id),
+        ).lastrowid
+    )
+    _run(conn)
+    first = int(
+        conn.execute(
+            "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
+            "VALUES (?, 'a', 'verbatim', 'result', 'cr3', 'r1', ?)", (paper_id, claim_id),
+        ).lastrowid
+    )
+    conn.execute("INSERT INTO finding_claim (finding_id, claim_id) VALUES (?, ?)", (first, claim_id))
+    second = int(
+        conn.execute(
+            "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
+            "VALUES (?, 'b', 'verbatim', 'result', 'cr3', 'r1', ?)", (paper_id, claim_id),
+        ).lastrowid
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO finding_claim (finding_id, claim_id) VALUES (?, ?)", (second, claim_id))
+
+
+def test_migration_005_accepts_new_reject_kinds_and_refuses_unknown(conn):
+    _run(conn)
+    conn.execute(
+        "INSERT INTO rejects (paper_id, run_id, node, kind, payload_json, reason, created_at) "
+        "VALUES (NULL, 'r1', 'persist', 'verbatim_mismatch', '{}', 'x', '2026-09-15T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO rejects (paper_id, run_id, node, kind, payload_json, reason, created_at) "
+        "VALUES (NULL, 'r1', 'consolidate', 'overlapping_support', '{}', 'x', '2026-09-15T00:00:00Z')"
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO rejects (paper_id, run_id, node, kind, payload_json, reason, created_at) "
+            "VALUES (NULL, 'r1', 'persist', 'bogus_kind', '{}', 'x', '2026-09-15T00:00:00Z')"
         )

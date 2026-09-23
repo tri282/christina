@@ -18,6 +18,7 @@ from pathlib import Path
 from src.hub.db import open_hub
 from src.hub.models import RunStep
 from src.hub.runs import append_steps, finish_run, get_run, start_run
+from src.ingest.consolidate import EVAL_ARM_LABEL
 from src.ingest.graph import run_ingest
 from src.ingest.nodes import load_consolidate_entry
 from src.ingest.state import RunState
@@ -107,7 +108,6 @@ def ingest(args: argparse.Namespace) -> int:
                     char_floor=settings.section_char_floor, char_ceiling=settings.section_char_ceiling,
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
                     fanout_limit=settings.fanout_limit, replace=args.replace,
-                    consolidation_arm=settings.consolidation_arm,
                     consolidate_max_output_tokens=settings.consolidate_max_output_tokens,
                 )
             )
@@ -133,13 +133,6 @@ def consolidate(args: argparse.Namespace) -> int:
     resumed (D57): a failed run is re-run from scratch, never continued."""
     configure_logging(logging.INFO)
     settings = Settings.from_env()
-    # The arm that runs is the configured one; `--eval-arm` only labels the row. A label that
-    # disagrees would stamp one arm's findings with another's name.
-    if args.kind == "eval" and args.eval_arm != settings.consolidation_arm:
-        raise SystemExit(
-            f"--eval-arm {args.eval_arm!r} does not match CHRISTINA_CONSOLIDATION_ARM "
-            f"{settings.consolidation_arm!r}"
-        )
     budget = TrajectoryBudget(
         max_steps=args.max_steps, max_wall_s=args.max_wall_s,
         max_tokens=args.max_tokens, max_usd=args.max_usd,
@@ -155,7 +148,7 @@ def consolidate(args: argparse.Namespace) -> int:
     conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
     state = load_consolidate_entry(conn, args.paper_id, run_id=run_id)
     state.run_kind = args.kind
-    state.eval_arm = args.eval_arm if args.kind == "eval" else None
+    state.eval_arm = EVAL_ARM_LABEL if args.kind == "eval" else None
 
     with scope(run_id=run_id):
         start_run(
@@ -177,7 +170,6 @@ def consolidate(args: argparse.Namespace) -> int:
                     char_floor=settings.section_char_floor, char_ceiling=settings.section_char_ceiling,
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
                     fanout_limit=settings.fanout_limit,
-                    consolidation_arm=settings.consolidation_arm,
                     consolidate_max_output_tokens=settings.consolidate_max_output_tokens,
                 )
             )
@@ -205,7 +197,7 @@ def _eval_output_json(state: RunState) -> str:
         {
             "findings": [
                 {
-                    "text": f.text, "kind": f.kind, "tier": f.tier, "rules_version": f.rules_version,
+                    "text": f.text, "kind": f.kind, "role": f.role, "rules_version": f.rules_version,
                     "claim_indices": f.claim_indices, "canonical_claim_index": f.canonical_claim_index,
                 }
                 for f in state.findings
@@ -255,8 +247,6 @@ def main(argv: list[str] | None = None) -> int:
     cons = sub.add_parser("consolidate", help="enter the ingest graph at consolidate for one persisted paper")
     cons.add_argument("paper_id", type=int)
     cons.add_argument("--kind", choices=("ingest", "eval"), required=True)
-    cons.add_argument("--eval-arm", default=None,
-                      help="stamped on run.eval_arm; required with --kind eval")
     cons.add_argument("--dry-run", action="store_true", help="fake adapter: no network, no spend")
     cons.add_argument("--max-steps", type=int, required=True)
     cons.add_argument("--max-wall-s", type=float, required=True)
@@ -265,8 +255,6 @@ def main(argv: list[str] | None = None) -> int:
     cons.set_defaults(func=consolidate)
 
     args = parser.parse_args(argv)
-    if getattr(args, "command", None) == "consolidate" and args.kind == "eval" and args.eval_arm is None:
-        parser.error("--kind eval requires --eval-arm")
     return int(args.func(args))
 
 

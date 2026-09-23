@@ -80,7 +80,7 @@ def test_ingest_kind_replace_branch_touches_only_this_papers_findings_and_no_spi
     start_run(conn, run_id="c1", kind="ingest", target=f"paper:{p1}", config_version="c1",
               prompt_set_version="p1", code_rev="abc")
     state = nodes.load_consolidate_entry(conn, p1, run_id="c1")
-    state.findings = [FindingInput("a finding", "dedupe", 1, "cr1", [0, 1], 1)]
+    state.findings = [FindingInput("a finding", "synthesized", "result", "cr3", [0, 1], None)]
     nodes.persist(state, conn)
 
     assert _spine_counts(conn, p1) == before_p1
@@ -93,7 +93,7 @@ def test_ingest_kind_replace_branch_touches_only_this_papers_findings_and_no_spi
     start_run(conn, run_id="c2", kind="ingest", target=f"paper:{p1}", config_version="c1",
               prompt_set_version="p1", code_rev="abc")
     state2 = nodes.load_consolidate_entry(conn, p1, run_id="c2")
-    state2.findings = [FindingInput("a different finding", "dedupe", 1, "cr1", [1, 2], 2)]
+    state2.findings = [FindingInput("a different finding", "synthesized", "result", "cr3", [1, 2], None)]
     nodes.persist(state2, conn)
     rows = conn.execute("SELECT text, run_id FROM finding WHERE paper_id = ?", (p1,)).fetchall()
     assert [r["text"] for r in rows] == ["a different finding"]
@@ -103,11 +103,11 @@ def test_ingest_kind_replace_branch_touches_only_this_papers_findings_and_no_spi
 def test_eval_kind_writes_no_finding_row(conn):
     p1 = _persisted_paper(conn, run_id="r1", target="t1.pdf")
     start_run(conn, run_id="e1", kind="eval", target=f"paper:{p1}", config_version="c1",
-              prompt_set_version="p1", code_rev="abc", eval_arm="listing")
+              prompt_set_version="p1", code_rev="abc", eval_arm="digest")
     state = nodes.load_consolidate_entry(conn, p1, run_id="e1")
     state.run_kind = "eval"
-    state.eval_arm = "listing"
-    state.findings = [FindingInput("would-be finding", "dedupe", 1, "cr1", [0, 1], 1)]
+    state.eval_arm = "digest"
+    state.findings = [FindingInput("would-be finding", "synthesized", "result", "cr3", [0, 1], None)]
     nodes.persist(state, conn)
     assert conn.execute("SELECT count(*) AS n FROM finding").fetchone()["n"] == 0
 
@@ -137,7 +137,7 @@ def test_full_graph_run_at_consolidate_entry_leaves_the_spine_untouched(conn, tm
         run_ingest(
             state, conn, executor, checkpoint_path=tmp_path / "checkpoints.db",
             char_floor=500, char_ceiling=12_000, temperature=0.0, max_output_tokens=512,
-            fanout_limit=2, consolidation_arm="tier1_only", consolidate_max_output_tokens=1024,
+            fanout_limit=2, consolidate_max_output_tokens=1024,
         )
     )
 

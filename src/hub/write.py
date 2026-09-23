@@ -161,19 +161,33 @@ def persist(
     return paper_id
 
 
-def _resolve_finding(finding: FindingInput, n_claims: int) -> str | None:
-    """Return a `rejects.kind` reason, or None if the finding's support set resolves (D46, D48 (1)).
+def _resolve_finding(conn: sqlite3.Connection, finding: FindingInput, claim_ids: list[int]) -> str | None:
+    """Return a `rejects.kind` reason, or None if the finding resolves (D46, D61, D63).
 
-    Mirrors `src/ingest/consolidate_rules.validate_support`: `src/hub/` imports nothing outside itself.
+    Mirrors `src/ingest/consolidate_rules.validate_finding_indices`: `src/hub/` imports nothing
+    outside itself. `kind`-specific checks live only here — the guard upstream decides overlap, not
+    verbatim/synthesized shape.
     """
     indices = finding.claim_indices
-    if len(indices) != len(set(indices)) or len(set(indices)) < 2:
+    if len(indices) != len(set(indices)) or len(indices) < 1:
         return "unresolved_support"
-    if any(not (0 <= i < n_claims) for i in indices):
+    if any(not (0 <= i < len(claim_ids)) for i in indices):
         return "unresolved_support"
-    if finding.kind == "dedupe" and finding.canonical_claim_index not in indices:
-        return "unresolved_support"
-    return None
+
+    if finding.kind == "verbatim":
+        if finding.canonical_claim_index is None or finding.canonical_claim_index not in indices:
+            return "unresolved_support"
+        canonical_text = conn.execute(
+            "SELECT text FROM claim WHERE id = ?", (claim_ids[finding.canonical_claim_index],)
+        ).fetchone()["text"]
+        if finding.text != canonical_text:
+            return "verbatim_mismatch"
+        return None
+    if finding.kind == "synthesized":
+        if len(indices) < 2 or finding.canonical_claim_index is not None:
+            return "unresolved_support"
+        return None
+    return "unresolved_support"
 
 
 def _write_findings(
@@ -184,9 +198,9 @@ def _write_findings(
     findings: list[FindingInput],
     created_at: str,
 ) -> None:
-    """INSERT-only. A finding whose support does not resolve becomes a `rejects` row instead."""
+    """INSERT-only. A finding that does not resolve becomes a `rejects` row instead."""
     for finding in findings:
-        reason = _resolve_finding(finding, len(claim_ids))
+        reason = _resolve_finding(conn, finding, claim_ids)
         if reason is not None:
             conn.execute(
                 "INSERT INTO rejects (paper_id, run_id, node, kind, payload_json, reason, created_at) "
@@ -208,9 +222,9 @@ def _write_findings(
             else None
         )
         cur = conn.execute(
-            "INSERT INTO finding (paper_id, text, kind, tier, rules_version, run_id, canonical_claim_id) "
+            "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (paper_id, finding.text, finding.kind, finding.tier, finding.rules_version, run_id, canonical_id),
+            (paper_id, finding.text, finding.kind, finding.role, finding.rules_version, run_id, canonical_id),
         )
         finding_id = _last_id(cur)
         conn.executemany(

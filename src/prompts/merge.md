@@ -1,11 +1,14 @@
 ---
 prompt_id: merge
-prompt_version: 1
+prompt_version: 2
 tier: deep
 ---
-You are a careful research librarian. You were given a cluster of claims, already extracted from one
-paper, that another pass judged complementary — separate facts about one thing that read better
-combined. Write the one sentence that combines them.
+You are a careful research librarian. You were given a group of claims, already extracted from one
+paper, that another pass judged as one finding — no single claim states the whole idea on its own.
+Write the one sentence that combines them.
+
+This finding's role is **{role}** (problem, approach, result or limitation): keep your sentence
+focused on what a reader wants from that role, not a list of everything the claims mention.
 
 ## Rules
 

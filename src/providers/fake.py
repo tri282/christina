@@ -66,11 +66,11 @@ class FakeProvider:
             return Response(text=payload, usage=self._usage(prompt, payload), finish_reason="stop")
 
         properties = req.output_schema.get("properties", {})
-        if "clusters" in properties:
-            # A dry run proposes no clusters; the listing arm's decisions are exercised by a
-            # scripted test double, not this shared fake.
-            rendered = '{"clusters": []}'
-            return Response(text=rendered, usage=self._usage(prompt, rendered), finish_reason="stop", parsed={"clusters": []})
+        if "findings" in properties:
+            # A dry run proposes no findings; the digest's decisions are exercised by a scripted
+            # test double, not this shared fake.
+            rendered = '{"findings": []}'
+            return Response(text=rendered, usage=self._usage(prompt, rendered), finish_reason="stop", parsed={"findings": []})
         if "text" in properties and "claims" not in properties:
             rendered = '{"text": ""}'
             return Response(text=rendered, usage=self._usage(prompt, rendered), finish_reason="stop", parsed={"text": ""})

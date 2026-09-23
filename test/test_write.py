@@ -168,22 +168,46 @@ def two_claim_record(*, sha256: str = "b" * 64) -> IngestRecord:
     )
 
 
-def test_persist_writes_a_resolved_dedupe_finding(conn):
+def test_persist_writes_a_resolved_verbatim_finding(conn):
     _run(conn)
     finding = FindingInput(
-        text="Attention suffices.", kind="dedupe", tier=1, rules_version="cr1",
+        text="Attention suffices.", kind="verbatim", role="result", rules_version="cr3",
         claim_indices=[0, 1], canonical_claim_index=0,
     )
     persist(conn, two_claim_record(), findings=[finding], run_id="r1")
-    row = conn.execute("SELECT kind, tier, rules_version, run_id FROM finding").fetchone()
-    assert (row["kind"], row["tier"], row["rules_version"], row["run_id"]) == ("dedupe", 1, "cr1", "r1")
+    row = conn.execute("SELECT kind, role, rules_version, run_id FROM finding").fetchone()
+    assert (row["kind"], row["role"], row["rules_version"], row["run_id"]) == ("verbatim", "result", "cr3", "r1")
     assert conn.execute("SELECT count(*) FROM finding_claim").fetchone()[0] == 2
     assert conn.execute("SELECT count(*) FROM rejects").fetchone()[0] == 0
 
 
-def test_persist_rejects_a_finding_with_fewer_than_two_claims(conn):
+def test_persist_writes_a_single_claim_verbatim_finding(conn):
+    """D61: the support floor is 1 for verbatim."""
     _run(conn)
-    finding = FindingInput(text="x", kind="merge", tier=2, rules_version="cr1", claim_indices=[0])
+    finding = FindingInput(
+        text="Attention suffices.", kind="verbatim", role="result", rules_version="cr3",
+        claim_indices=[0], canonical_claim_index=0,
+    )
+    persist(conn, two_claim_record(), findings=[finding], run_id="r1")
+    assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 1
+    assert conn.execute("SELECT count(*) FROM finding_claim").fetchone()[0] == 1
+
+
+def test_persist_rejects_a_verbatim_whose_text_differs_from_its_canonical(conn):
+    """D61: verbatim text must be byte-equal to the canonical claim's text."""
+    _run(conn)
+    finding = FindingInput(
+        text="Not what claim 0 says.", kind="verbatim", role="result", rules_version="cr3",
+        claim_indices=[0, 1], canonical_claim_index=0,
+    )
+    persist(conn, two_claim_record(), findings=[finding], run_id="r1")
+    assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
+    assert conn.execute("SELECT kind FROM rejects").fetchone()["kind"] == "verbatim_mismatch"
+
+
+def test_persist_rejects_a_synthesized_finding_with_fewer_than_two_claims(conn):
+    _run(conn)
+    finding = FindingInput(text="x", kind="synthesized", role="result", rules_version="cr3", claim_indices=[0])
     persist(conn, two_claim_record(), findings=[finding], run_id="r1")
     assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
     assert conn.execute("SELECT kind FROM rejects").fetchone()["kind"] == "unresolved_support"
@@ -191,16 +215,16 @@ def test_persist_rejects_a_finding_with_fewer_than_two_claims(conn):
 
 def test_persist_rejects_a_finding_with_an_out_of_range_index(conn):
     _run(conn)
-    finding = FindingInput(text="x", kind="merge", tier=2, rules_version="cr1", claim_indices=[0, 5])
+    finding = FindingInput(text="x", kind="synthesized", role="result", rules_version="cr3", claim_indices=[0, 5])
     persist(conn, two_claim_record(), findings=[finding], run_id="r1")
     assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
     assert conn.execute("SELECT kind FROM rejects").fetchone()["kind"] == "unresolved_support"
 
 
-def test_persist_rejects_a_dedupe_whose_canonical_is_not_in_support(conn):
+def test_persist_rejects_a_verbatim_whose_canonical_is_not_in_support(conn):
     _run(conn)
     finding = FindingInput(
-        text="x", kind="dedupe", tier=1, rules_version="cr1",
+        text="x", kind="verbatim", role="result", rules_version="cr3",
         claim_indices=[0, 1], canonical_claim_index=None,
     )
     persist(conn, two_claim_record(), findings=[finding], run_id="r1")
@@ -209,9 +233,30 @@ def test_persist_rejects_a_dedupe_whose_canonical_is_not_in_support(conn):
 
 
 def test_persist_findings_requires_a_run_id(conn):
-    finding = FindingInput(text="x", kind="merge", tier=2, rules_version="cr1", claim_indices=[0, 1])
+    finding = FindingInput(text="x", kind="synthesized", role="result", rules_version="cr3", claim_indices=[0, 1])
     with pytest.raises(ValueError, match="run_id"):
         persist(conn, two_claim_record(), findings=[finding])
+
+
+def test_a_second_finding_claim_row_for_one_claim_is_an_integrity_error(conn):
+    """D63's backstop: the unique index on finding_claim.claim_id, not trusted app code."""
+    _run(conn)
+    paper_id = persist(conn, two_claim_record())
+    claim_ids = [r["id"] for r in conn.execute("SELECT id FROM claim ORDER BY id").fetchall()]
+    first_id = conn.execute(
+        "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
+        "VALUES (?, 'a', 'verbatim', 'result', 'cr3', 'r1', ?)", (paper_id, claim_ids[0]),
+    ).lastrowid
+    conn.execute("INSERT INTO finding_claim (finding_id, claim_id) VALUES (?, ?)", (first_id, claim_ids[0]))
+    conn.commit()
+
+    second_id = conn.execute(
+        "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
+        "VALUES (?, 'b', 'verbatim', 'result', 'cr3', 'r1', ?)", (paper_id, claim_ids[1]),
+    ).lastrowid
+    conn.commit()
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO finding_claim (finding_id, claim_id) VALUES (?, ?)", (second_id, claim_ids[0]))
 
 
 def test_replace_findings_touches_only_finding_tables(conn):
@@ -222,7 +267,7 @@ def test_replace_findings_touches_only_finding_tables(conn):
     claim_ids = [r["id"] for r in conn.execute("SELECT id FROM claim ORDER BY id").fetchall()]
 
     first = FindingInput(
-        text="a", kind="dedupe", tier=1, rules_version="cr1",
+        text="Attention suffices.", kind="verbatim", role="result", rules_version="cr3",
         claim_indices=[0, 1], canonical_claim_index=0,
     )
     replace_findings(conn, paper_id, "r1", claim_ids, [first])
@@ -233,7 +278,7 @@ def test_replace_findings_touches_only_finding_tables(conn):
         for table in ("paper", "span", "claim")
     }
     second = FindingInput(
-        text="b", kind="dedupe", tier=1, rules_version="cr1",
+        text="Attention is sufficient.", kind="verbatim", role="result", rules_version="cr3",
         claim_indices=[0, 1], canonical_claim_index=1,
     )
     replace_findings(conn, paper_id, "r2", claim_ids, [second])

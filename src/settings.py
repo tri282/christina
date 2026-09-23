@@ -30,10 +30,7 @@ ANSWER_AFFECTING = frozenset(
         "section_char_ceiling",
         "retriever_limit",
         "consolidation_rules_version",
-        #: `tier1_only` | `listing` (`src/ingest/consolidate.py` ARM_*). D51/D55: which tier-2
-        #: mechanism a run uses. Changes what a run's findings can contain.
-        "consolidation_arm",
-        #: The `cluster`/`merge` listing calls' own output ceiling — separate from `max_output_tokens`
+        #: The `digest`/`merge` calls' own output ceiling — separate from `max_output_tokens`
         #: (extract's), because a per-paper cluster listing is a different shape of call.
         "consolidate_max_output_tokens",
     }
@@ -71,7 +68,6 @@ class Settings(BaseModel):
     #: Must equal the code's `CONSOLIDATION_RULES_VERSION`, which stamps every finding: an env value
     #: that disagrees would put one rule set in `config_version` and another on the rows (D46, D50).
     consolidation_rules_version: str
-    consolidation_arm: str
     consolidate_max_output_tokens: int
 
     hub_path: str

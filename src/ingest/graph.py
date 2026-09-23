@@ -47,7 +47,6 @@ def build_graph(
     replace: bool,
     wordlist: frozenset[str] | None,
     checkpointer: Any,
-    consolidation_arm: str,
     consolidate_max_output_tokens: int,
 ) -> Any:
     """Compile the ingest graph. Node extras are closed over; a node takes state and returns state.
@@ -100,7 +99,7 @@ def build_graph(
     async def consolidate_node(state: RunState) -> RunState:
         with scope(node="consolidate"):
             await nodes.consolidate(
-                state, executor, arm=consolidation_arm,
+                state, executor,
                 max_output_tokens=consolidate_max_output_tokens, temperature=temperature,
             )
         return state
@@ -166,7 +165,6 @@ async def run_ingest(
     temperature: float,
     max_output_tokens: int,
     fanout_limit: int,
-    consolidation_arm: str,
     consolidate_max_output_tokens: int,
     replace: bool = False,
     wordlist: frozenset[str] | None = None,
@@ -195,7 +193,6 @@ async def run_ingest(
             replace=replace,
             wordlist=wordlist,
             checkpointer=saver,
-            consolidation_arm=consolidation_arm,
             consolidate_max_output_tokens=consolidate_max_output_tokens,
         )
         config = {"configurable": {"thread_id": state.thread_id}}

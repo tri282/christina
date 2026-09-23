@@ -1,7 +1,9 @@
-"""The `consolidate` node: tier 1 -> 2 -> 3, D52 wiring, the partial/budget-trip skip (D44, D47).
+"""The `consolidate` node: one `digest` call, the D63 guard, one `merge` call per synthesized
+finding (D60, D63, D67).
 
-`ScriptedProvider` returns canned tier-2/tier-3 responses keyed by which schema a call carries
-(`clusters` vs `text`), enough to script keep_one/merge/split and a D52 reject with no real model.
+`ScriptedProvider` returns canned digest/merge responses keyed by which schema a call carries
+(`findings` vs `text`), enough to script the guard and D58's verbatim/synthesized split with no
+real model.
 """
 
 from __future__ import annotations
@@ -10,7 +12,7 @@ import asyncio
 import json
 from dataclasses import dataclass, field
 
-from src.ingest.consolidate import ARM_LISTING, ARM_TIER1_ONLY, consolidate
+from src.ingest.consolidate import consolidate
 from src.ingest.state import RunState
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import Executor
@@ -20,17 +22,16 @@ from src.providers.fake import FAKE_CAPS
 
 @dataclass
 class ScriptedProvider:
-    """Pops one canned response per call, keyed by schema shape: `clusters` -> the listing call,
+    """Pops one canned response per call, keyed by schema shape: `findings` -> the digest call,
     `text` -> a merge call. Exhausting a queue is a test bug, not a runtime fallback."""
 
-    cluster_responses: list[dict] = field(default_factory=list)
+    digest_response: dict = field(default_factory=lambda: {"findings": []})
     merge_responses: list[dict] = field(default_factory=list)
     name: str = "scripted"
     model: str = "scripted-1"
     caps: Capabilities = field(default_factory=lambda: FAKE_CAPS)
 
     def __post_init__(self) -> None:
-        self._cluster_i = 0
         self._merge_i = 0
 
     def estimate_notional(self, req):
@@ -38,9 +39,8 @@ class ScriptedProvider:
 
     async def complete(self, req) -> Response:
         properties = (req.output_schema or {}).get("properties", {})
-        if "clusters" in properties:
-            payload = self.cluster_responses[self._cluster_i]
-            self._cluster_i += 1
+        if "findings" in properties:
+            payload = self.digest_response
         else:
             payload = self.merge_responses[self._merge_i]
             self._merge_i += 1
@@ -75,185 +75,148 @@ CLAIMS = [
 ]
 
 
-def _run(state, executor, arm):
-    return asyncio.run(consolidate(state, executor, arm=arm, max_output_tokens=1024, temperature=0.0))
+def _run(state, executor):
+    return asyncio.run(consolidate(state, executor, max_output_tokens=1024, temperature=0.0))
 
 
-def test_tier1_only_arm_makes_no_model_call():
+def test_no_findings_makes_one_call_and_commits_nothing():
     state = _state(CLAIMS)
     executor = _executor(ScriptedProvider())
-    _run(state, executor, ARM_TIER1_ONLY)
-    assert executor.steps == []
-    assert state.findings == []  # no near-verbatim pair among CLAIMS
+    _run(state, executor)
+    assert state.findings == []
+    assert len(executor.steps) == 1
 
 
-def test_listing_arm_exercises_keep_one_merge_split_and_a_d52_reject():
-    cluster_response = {
-        "clusters": [
-            {"indices": [0, 1], "shape": "same_idea", "decision": "keep_one", "canonical_index": 0},
-            {"indices": [2, 3], "shape": "complementary", "decision": "merge", "canonical_index": -1},
-            {"indices": [4, 5], "shape": "same_idea", "decision": "split", "canonical_index": -1},
-            # out-of-range index -> unresolved_support (D52 item 1), never a partial insert
-            {"indices": [0, 99], "shape": "same_idea", "decision": "keep_one", "canonical_index": 0},
+def test_a_two_member_finding_whose_canonical_carries_every_number_is_verbatim():
+    digest_response = {
+        "findings": [
+            {"role": "result", "claim_indices": [0, 1], "canonical_index": 0},
+        ]
+    }
+    state = _run(_state(CLAIMS), _executor(ScriptedProvider(digest_response)))
+    assert [(f.kind, f.role, f.claim_indices, f.canonical_claim_index) for f in state.findings] == [
+        ("verbatim", "result", [0, 1], 0)
+    ]
+    assert state.findings[0].text == CLAIMS[0]
+
+
+def test_a_finding_with_no_canonical_is_synthesized_by_one_merge_call():
+    digest_response = {
+        "findings": [
+            {"role": "approach", "claim_indices": [2, 3], "canonical_index": -1},
         ]
     }
     merge_response = {"text": "Using a cache reduces latency and cuts tail latency significantly."}
-    provider = ScriptedProvider(cluster_responses=[cluster_response], merge_responses=[merge_response])
-    state = _state(CLAIMS)
-    executor = _executor(provider)
+    provider = ScriptedProvider(digest_response, merge_responses=[merge_response])
+    state = _run(_state(CLAIMS), _executor(provider))
 
-    _run(state, executor, ARM_LISTING)
+    assert len(state.findings) == 1
+    finding = state.findings[0]
+    assert finding.kind == "synthesized"
+    assert finding.role == "approach"
+    assert finding.text == merge_response["text"]
+    assert finding.claim_indices == [2, 3]
+    assert finding.canonical_claim_index is None
 
-    kinds = sorted((f.kind, f.tier) for f in state.findings)
-    assert kinds == [("dedupe", 2), ("merge", 3)]
 
-    keep_one = next(f for f in state.findings if f.kind == "dedupe")
-    assert keep_one.canonical_claim_index == 0
-    assert keep_one.claim_indices == [0, 1]
+def test_a_canonical_that_drops_a_members_number_is_synthesized_not_verbatim():
+    """D58: verbatim only if the canonical already carries every member's numbers."""
+    claims = [
+        "The reranked system reaches 36.5 BLEU, close to the best result.",
+        "We obtain 36.5 BLEU, improving the baseline by 3.2 points.",
+        "Training took 3 days on 8 GPUs.",
+    ]
+    digest_response = {
+        "findings": [
+            {"role": "result", "claim_indices": [0, 1], "canonical_index": 0},
+        ]
+    }
+    merge_response = {"text": "The reranked system reaches 36.5 BLEU, 3.2 points over the baseline."}
+    provider = ScriptedProvider(digest_response, merge_responses=[merge_response])
+    state = _run(_state(claims), _executor(provider))
+    assert [(f.kind, f.claim_indices) for f in state.findings] == [("synthesized", [0, 1])]
 
-    merged = next(f for f in state.findings if f.kind == "merge")
-    assert merged.text == merge_response["text"]
-    assert merged.claim_indices == [2, 3]
-    assert merged.canonical_claim_index is None
 
-    # split -> no finding; the out-of-range cluster -> a reject, not a silent drop
-    reasons = [r.kind for r in state.rejects]
-    assert "unresolved_support" in reasons
+def test_a_one_claim_finding_is_verbatim_with_that_claim_canonical():
+    """D63: a finding left with one claim after the guard is verbatim, no merge call spent."""
+    digest_response = {"findings": [{"role": "limitation", "claim_indices": [4], "canonical_index": 4}]}
+    state = _run(_state(CLAIMS), _executor(ScriptedProvider(digest_response)))
+    assert [(f.kind, f.claim_indices, f.canonical_claim_index) for f in state.findings] == [
+        ("verbatim", [4], 4)
+    ]
 
-    # every consolidate model call left a run_step naming the tier and the prompt
-    assert executor.steps  # at least the listing call and the one merge call
-    for step in executor.steps:
-        assert step.tier == "deep"
-        assert step.prompt_id in {"cluster", "merge"}
+
+def test_overlap_is_first_wins_and_counted():
+    """D63: the guard drops the later membership; the earlier finding keeps it."""
+    digest_response = {
+        "findings": [
+            {"role": "result", "claim_indices": [0, 1], "canonical_index": 0},
+            {"role": "approach", "claim_indices": [1, 2], "canonical_index": -1},
+        ]
+    }
+    merge_response = {"text": "Using a cache reduces latency."}
+    provider = ScriptedProvider(digest_response, merge_responses=[merge_response])
+    state = _run(_state(CLAIMS), _executor(provider))
+
+    # claim 1 stayed with the first finding; the second is left with claim 2 alone -> verbatim
+    assert [(f.kind, f.claim_indices) for f in state.findings] == [("verbatim", [0, 1]), ("verbatim", [2])]
+    assert [r.kind for r in state.rejects] == ["overlapping_support"]
+
+
+def test_an_out_of_range_index_is_rejected_never_a_partial_insert():
+    digest_response = {"findings": [{"role": "result", "claim_indices": [0, 99], "canonical_index": 0}]}
+    state = _run(_state(CLAIMS), _executor(ScriptedProvider(digest_response)))
+    assert state.findings == []
+    assert [r.kind for r in state.rejects] == ["unresolved_support"]
 
 
 def test_a_number_the_support_does_not_carry_is_rejected():
     """D52 item 2: `number_not_in_support`, never a partial insert."""
-    cluster_response = {
-        "clusters": [
-            {"indices": [2, 3], "shape": "complementary", "decision": "merge", "canonical_index": -1},
-        ]
-    }
+    digest_response = {"findings": [{"role": "approach", "claim_indices": [2, 3], "canonical_index": -1}]}
     merge_response = {"text": "The cache cuts tail latency by 30%, a number neither claim states."}
-    provider = ScriptedProvider(cluster_responses=[cluster_response], merge_responses=[merge_response])
-    state = _state(CLAIMS)
-    executor = _executor(provider)
-
-    _run(state, executor, ARM_LISTING)
-
+    provider = ScriptedProvider(digest_response, merge_responses=[merge_response])
+    state = _run(_state(CLAIMS), _executor(provider))
     assert state.findings == []
     assert [r.kind for r in state.rejects] == ["number_not_in_support"]
+
+
+def test_an_empty_merge_is_a_schema_reject_not_a_number_reject():
+    digest_response = {"findings": [{"role": "approach", "claim_indices": [2, 3], "canonical_index": -1}]}
+    provider = ScriptedProvider(digest_response, merge_responses=[{"text": "  "}])
+    state = _run(_state(CLAIMS), _executor(provider))
+    assert state.findings == []
+    assert [r.kind for r in state.rejects] == ["schema_invalid"]
 
 
 def test_a_partial_paper_commits_zero_findings_and_a_skip_marker():
     state = _state(CLAIMS)
     state.status = "partial"
     executor = _executor(ScriptedProvider())
-
-    _run(state, executor, ARM_LISTING)
-
+    _run(state, executor)
     assert state.findings == []
     assert len(executor.steps) == 1
     assert executor.steps[0].tool == "consolidate:skipped-partial"
     assert executor.steps[0].node == "consolidate"
 
 
-def test_a_budget_trip_mid_tier_keeps_findings_built_so_far():
-    cluster_response = {
-        "clusters": [
-            {"indices": [2, 3], "shape": "complementary", "decision": "merge", "canonical_index": -1},
-        ]
-    }
-    provider = ScriptedProvider(cluster_responses=[cluster_response], merge_responses=[{"text": "never reached"}])
+def test_a_budget_trip_mid_run_keeps_findings_built_so_far():
+    digest_response = {"findings": [{"role": "approach", "claim_indices": [2, 3], "canonical_index": -1}]}
+    provider = ScriptedProvider(digest_response, merge_responses=[{"text": "never reached"}])
     state = _state(CLAIMS)
-    # One call's worth of tokens only: the listing call leases fine, the merge call trips.
+    # One call's worth of tokens only: the digest call leases fine, the merge call trips.
     executor = _executor(provider, max_tokens=1)
-
-    _run(state, executor, ARM_LISTING)
-
-    assert state.findings == []  # the merge call never landed; nothing to commit from tier 3
+    _run(state, executor)
+    assert state.findings == []  # the merge call never landed; nothing to commit
     assert executor.ledger.tripped == "tokens"
 
 
-def test_a_tier1_cluster_reaches_tier_2_as_its_canonical_and_is_absorbed():
-    """D44: tier 2 sees a tier-1 cluster as one unit (its longer member). When tier 2 folds that
-    unit into a wider cluster, the finding carries the whole tier-1 cluster and the tier-1 finding
-    goes: one idea, one finding."""
-    claims = [
-        "Beam search beats best-of-N at low budgets.",
-        "We find that beam search beats best-of-N at low budgets.",
-        "At small compute budgets, beam search is the stronger strategy.",
-        "Training took 3 days on 8 GPUs.",
-    ]
-    provider = ScriptedProvider(
-        cluster_responses=[{"clusters": [
-            {"indices": [1, 2], "shape": "same_idea", "decision": "keep_one", "canonical_index": 1},
-        ]}],
-    )
-    state = _run(_state(claims), _executor(provider), ARM_LISTING)
-
-    assert [(f.tier, f.claim_indices, f.canonical_claim_index) for f in state.findings] == [(2, [0, 1, 2], 1)]
-
-
-def test_a_tier1_member_that_is_not_the_canonical_is_not_shown_to_tier_2():
-    claims = [
-        "Beam search beats best-of-N at low budgets.",
-        "We find that beam search beats best-of-N at low budgets.",
-        "Training took 3 days on 8 GPUs.",
-    ]
-    provider = ScriptedProvider(
-        cluster_responses=[{"clusters": [
-            {"indices": [0, 2], "shape": "same_idea", "decision": "keep_one", "canonical_index": 0},
-        ]}],
-    )
-    state = _run(_state(claims), _executor(provider), ARM_LISTING)
-
-    assert [(f.tier, f.claim_indices) for f in state.findings] == [(1, [0, 1])]
-    assert [r.kind for r in state.rejects] == ["unresolved_support"]
-
-
-def test_an_empty_merge_is_a_schema_reject_not_a_number_reject():
-    provider = ScriptedProvider(
-        cluster_responses=[{"clusters": [
-            {"indices": [2, 3], "shape": "complementary", "decision": "merge", "canonical_index": -1},
-        ]}],
-        merge_responses=[{"text": "  "}],
-    )
-    state = _run(_state(CLAIMS), _executor(provider), ARM_LISTING)
-
-    assert state.findings == []
-    assert [r.kind for r in state.rejects] == ["schema_invalid"]
-
-
-def test_a_keep_one_whose_canonical_drops_a_members_number_becomes_a_merge():
-    """D58: a dedupe quotes one member, so every member's numbers must be in it."""
-    claims = [
-        "The reranked system reaches 36.5 BLEU, close to the best result.",
-        "We obtain 36.5 BLEU, improving the baseline by 3.2 points.",
-        "Training took 3 days on 8 GPUs.",
-    ]
-    provider = ScriptedProvider(
-        cluster_responses=[{"clusters": [
-            {"indices": [0, 1], "shape": "same_idea", "decision": "keep_one", "canonical_index": 0},
-        ]}],
-        merge_responses=[{"text": "The reranked system reaches 36.5 BLEU, 3.2 points over the baseline."}],
-    )
-    state = _run(_state(claims), _executor(provider), ARM_LISTING)
-
-    assert [(f.kind, f.tier, f.claim_indices) for f in state.findings] == [("merge", 3, [0, 1])]
-
-
-def test_a_keep_one_whose_canonical_carries_every_number_stays_a_dedupe():
-    claims = [
-        "We obtain 36.5 BLEU, improving the baseline by 3.2 points.",
-        "The reranked system reaches 36.5 BLEU.",
-        "Training took 3 days on 8 GPUs.",
-    ]
-    provider = ScriptedProvider(
-        cluster_responses=[{"clusters": [
-            {"indices": [0, 1], "shape": "same_idea", "decision": "keep_one", "canonical_index": 0},
-        ]}],
-    )
-    state = _run(_state(claims), _executor(provider), ARM_LISTING)
-
-    assert [(f.kind, f.canonical_claim_index) for f in state.findings] == [("dedupe", 0)]
+def test_every_consolidate_call_stamps_the_prompt_and_tier():
+    digest_response = {"findings": [{"role": "approach", "claim_indices": [2, 3], "canonical_index": -1}]}
+    merge_response = {"text": "Using a cache reduces latency and cuts tail latency significantly."}
+    provider = ScriptedProvider(digest_response, merge_responses=[merge_response])
+    executor = _executor(provider)
+    _run(_state(CLAIMS), executor)
+    assert len(executor.steps) == 2  # one digest call, one merge call
+    for step in executor.steps:
+        assert step.tier == "deep"
+        assert step.prompt_id in {"digest", "merge"}

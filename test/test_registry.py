@@ -9,9 +9,9 @@ from src.prompts.registry import get, load_all, prompt_set_version
 
 def test_every_prompt_loads():
     prompts = load_all()
-    assert set(prompts) == {"extract", "summarize", "cluster", "merge"}
+    assert set(prompts) == {"extract", "summarize", "digest", "merge"}
     assert {p.prompt_id: p.tier for p in prompts.values()} == {
-        "extract": "deep", "summarize": "cheap", "cluster": "deep", "merge": "deep",
+        "extract": "deep", "summarize": "cheap", "digest": "deep", "merge": "deep",
     }
 
 

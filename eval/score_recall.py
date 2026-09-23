@@ -46,6 +46,7 @@ class GoldClaim:
     text: str
     merge_group: str | None
     anchors: list[Anchor]
+    idea: str | None = None  # D65: idea-unit id, g2+ only; absent (None) on g1 files
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,7 @@ def load_gold(
                 )
                 for a in c["anchors"]
             ],
+            idea=c.get("idea"),
         )
         for c in data["claims"]
         if c["adjudication"] in wanted or not wanted
@@ -122,7 +124,12 @@ def build_clusters(
     blind: list[GoldClaim], dedupe_candidates: list[DedupeCandidate]
 ) -> list[list[str]]:
     """Union merge_group co-membership with dedupe_candidates co-membership (blind members
-    only) via union-find; each connected component is one idea unit (D44)."""
+    only) via union-find; each connected component is one idea unit (D44).
+
+    g2+ files carry no `merge_group`/`dedupe_candidates` (retired, D65) but populate `idea`
+    instead — unioned here too, so this one function serves both shapes; g1 files have no `idea`
+    and are unaffected. A claim with `idea: null` stays its own singleton, per D65.
+    """
     blind_ids = {c.gold_id for c in blind}
     parent = {gid: gid for gid in blind_ids}
 
@@ -136,6 +143,14 @@ def build_clusters(
         ra, rb = find(a), find(b)
         if ra != rb:
             parent[ra] = rb
+
+    idea_groups: dict[str, list[str]] = {}
+    for c in blind:
+        if c.idea:
+            idea_groups.setdefault(c.idea, []).append(c.gold_id)
+    for ids in idea_groups.values():
+        for gid in ids[1:]:
+            union(ids[0], gid)
 
     groups: dict[str, list[str]] = {}
     for c in blind:
@@ -318,7 +333,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    classes = None if args.adjudication == "all" else frozenset(args.adjudication.split(","))
+    classes = frozenset() if args.adjudication == "all" else frozenset(args.adjudication.split(","))
     blind, dedupe_candidates = load_gold(args.gold_file, classes)
     clusters = build_clusters(blind, dedupe_candidates)
     hub = fetch_hub_record(args.db, args.paper_id)

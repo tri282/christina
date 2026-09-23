@@ -88,6 +88,21 @@ def test_cluster_genuinely_missed() -> None:
     assert set(clusters[0]) == {"b1", "b2"}
 
 
+def test_build_clusters_reads_idea_partition_for_g2_plus() -> None:
+    # D65 shape: no merge_group/dedupe_candidates, one `idea` id per claim, idea:null its own class.
+    blind = [
+        GoldClaim(gold_id="a1", text="idea one, restated", merge_group=None, anchors=[], idea="i1"),
+        GoldClaim(gold_id="a2", text="idea one, again", merge_group=None, anchors=[], idea="i1"),
+        GoldClaim(gold_id="a3", text="a setup fact", merge_group=None, anchors=[], idea=None),
+    ]
+    clusters = build_clusters(blind, dedupe_candidates=[])
+    assert {frozenset(c) for c in clusters} == {frozenset({"a1", "a2"}), frozenset({"a3"})}
+
+
+def test_load_gold_parses_idea_field_and_leaves_it_none_on_g1_shape() -> None:
+    assert GoldClaim(gold_id="x", text="t", merge_group=None, anchors=[]).idea is None
+
+
 def test_merge_group_and_dedupe_candidate_union() -> None:
     # b25c/b30 share a merge_group; the dedupe cluster also links b25c to b04 and b32 (as in
     # the real gold set) — union-find must merge all four into one idea unit.

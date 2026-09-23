@@ -59,15 +59,15 @@ class ProseInput:
 
 @dataclass(frozen=True)
 class FindingInput:
-    """A consolidation node's proposed finding. Claims referenced by local index into the claim
-    list the tier ran over, never by id (docs/03-security-model.md §V; D47 item 3)."""
+    """A `digest` node's proposed finding. Claims referenced by local index into the claim list the
+    node ran over, never by id (docs/03-security-model.md §V; D47 item 3)."""
 
     text: str
-    kind: str  # 'dedupe' | 'merge' (D48)
-    tier: int  # 1 | 2 | 3
+    kind: str  # 'verbatim' | 'synthesized' (D61)
+    role: str  # 'problem' | 'approach' | 'result' | 'limitation' (D61), model-supplied, report-only
     rules_version: str
     claim_indices: list[int]
-    canonical_claim_index: int | None = None  # local index, dedupe only (D48)
+    canonical_claim_index: int | None = None  # local index, verbatim only (D61)
 
 
 @dataclass(frozen=True)
