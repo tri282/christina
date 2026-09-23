@@ -1,6 +1,6 @@
 {
   "gold_version": "g2",
-  "status": "draft — awaiting operator adjudication",
+  "status": "frozen 2026-09-23T04:02:19Z",
   "paper": {
     "slug": "test-time-compute",
     "source_format": "pdf",
@@ -11,7 +11,8 @@
     "blind_frozen": "eval/gold/g1/test-time-compute-blind.frozen.md",
     "blind_sha256": "12410f0d01b8ddf2650e9ec8fe6267532d1ad13100f9194eefb5ebdd20e30bf6",
     "g1": "eval/gold/g1/test-time-compute.json",
-    "relabel_review": "eval/gold/relabel-d65-review.md"
+    "relabel_review": "eval/gold/relabel-d65-review.md",
+    "label_review": "eval/gold/relabel-d65-review.md"
   },
   "claims": [
     {
@@ -31,7 +32,7 @@
           "quote": "Enabling LLMs to improve their outputs by using more test-time computation is a critical step towards\nbuilding generally self-improving agents that can operate on open-ended natural language"
         }
       ],
-      "idea": "test-time-compute-i01"
+      "idea": null
     },
     {
       "gold_id": "test-time-compute-b02",
@@ -1015,7 +1016,7 @@
           "quote": "While we combined verifiers with revisions in Section 6, we did not experiment with PRM tree-search\ntechniques in combination with revisions"
         }
       ],
-      "idea": "test-time-compute-i12"
+      "idea": null
     },
     {
       "gold_id": "test-time-compute-b34",
@@ -1282,7 +1283,7 @@
           "quote": "Neither did we study other techniques such as critique and\nrevise [23"
         }
       ],
-      "idea": "test-time-compute-i12"
+      "idea": null
     }
   ],
   "pending": [],
@@ -1298,10 +1299,6 @@
     }
   ],
   "ideas": [
-    {
-      "id": "test-time-compute-i01",
-      "title": "Letting an LLM spend more compute at inference time is a route to models that improve their own outputs"
-    },
     {
       "id": "test-time-compute-i02",
       "title": "Revisions: finetune a model to revise its own answer step by step, because prompting off-the-shelf models does not work"
@@ -1341,10 +1338,6 @@
     {
       "id": "test-time-compute-i11",
       "title": "Estimating question difficulty itself costs non-trivial test-time compute, which the experiments do not count"
-    },
-    {
-      "id": "test-time-compute-i12",
-      "title": "Not studied: PRM tree search combined with revisions, or critique-and-revise methods"
     }
   ],
   "decisions_log": [
@@ -1355,6 +1348,12 @@
     "25 kinds confirmed",
     "agent suggestions accepted; grouped only where the group stays at 2 claims",
     "2026-09-22 D65 relabel (agent draft, blind to findings): dedupe_candidates and merge_group retired; 12 ideas, one idea per claim, setup/background/minor claims idea=null; overlaps b23d, b25a, b25c, b30 resolved to one idea each; see eval/gold/relabel-d65-review.md. Claims byte-identical to g1 minus merge_group.",
-    "2026-09-22 the 12 claims unanchorable in HTML are NOT adjudicated in this edit; the operator may adjudicate them (format-specific or not) in the same g2 edit (D45, D49, D65)."
+    "2026-09-22 the 12 claims unanchorable in HTML are NOT adjudicated in this edit; the operator may adjudicate them (format-specific or not) in the same g2 edit (D45, D49, D65).",
+    {
+      "date": "2026-09-23T04:02:19Z",
+      "by": "operator (author of record, D25)",
+      "entry": "D65 relabel frozen. Agent-drafted, agent pre-reviewed (rulings marked 'agent ruling' in eval/gold/relabel-d65-review.md), operator adjudicated the items left open and signed. Review sheet: eval/gold/relabel-d65-review.md.",
+      "detail": "Operator rejected idea(s) test-time-compute-i01, test-time-compute-i12 (their claims -> null); accepted all large folds; no null promotions; the 12 HTML-unanchorable claims are deferred, not adjudicated."
+    }
   ]
 }

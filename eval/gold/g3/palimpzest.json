@@ -1,6 +1,6 @@
 {
   "gold_version": "g3",
-  "status": "draft — awaiting operator adjudication",
+  "status": "frozen 2026-09-23T04:02:19Z",
   "paper": {
     "slug": "palimpzest",
     "source_format": "pdf",
@@ -12,7 +12,7 @@
     "agent_draft": "eval/gold/palimpzest-verdicts-draft.md",
     "candidate_run": "05c4e44005af",
     "g1": "eval/gold/g1/palimpzest.json",
-    "label_review": "eval/gold/g2/palimpzest-labels-review.md",
+    "label_review": "eval/gold/relabel-d65-review.md",
     "g2": "eval/gold/g2/palimpzest.json",
     "relabel_review": "eval/gold/relabel-d65-review.md"
   },
@@ -423,7 +423,7 @@
           "quote": "the majority of the cost and runtime on this\nworkload are dominated by calls to the vision model — which cannot\nbe optimized away using the methods in our current prototype"
         }
       ],
-      "idea": "palimpzest-i12"
+      "idea": null
     },
     {
       "gold_id": "palimpzest-g45",
@@ -1039,13 +1039,15 @@
     {
       "id": "palimpzest-i11",
       "title": "Palimpzest catches bad plans at runtime (e.g. the GPT-4 baseline's formatting failures) that users could not foresee"
-    },
-    {
-      "id": "palimpzest-i12",
-      "title": "Vision-model calls dominate cost and runtime, and the prototype cannot optimize them away"
     }
   ],
   "decisions_log": [
-    "2026-09-22 D65 relabel (agent draft, blind to findings) from frozen g2 (b8b9763e): dedupe_candidates and merge_group retired; 12 ideas, one idea per claim; pz-m07 -> idea null (setup, D65); overlaps g28, g38, g48 resolved by folding their groups into one idea each; see eval/gold/relabel-d65-review.md. Claims byte-identical to g2 minus merge_group."
+    "2026-09-22 D65 relabel (agent draft, blind to findings) from frozen g2 (b8b9763e): dedupe_candidates and merge_group retired; 12 ideas, one idea per claim; pz-m07 -> idea null (setup, D65); overlaps g28, g38, g48 resolved by folding their groups into one idea each; see eval/gold/relabel-d65-review.md. Claims byte-identical to g2 minus merge_group.",
+    {
+      "date": "2026-09-23T04:02:19Z",
+      "by": "operator (author of record, D25)",
+      "entry": "D65 relabel frozen. Agent-drafted, agent pre-reviewed (rulings marked 'agent ruling' in eval/gold/relabel-d65-review.md), operator adjudicated the items left open and signed. Review sheet: eval/gold/relabel-d65-review.md.",
+      "detail": "Operator rejected idea(s) palimpzest-i12 (its claim -> null); accepted all folds and new ideas; no null promotions."
+    }
   ]
 }

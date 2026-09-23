@@ -1,6 +1,6 @@
 {
   "gold_version": "g2",
-  "status": "draft — awaiting operator adjudication",
+  "status": "frozen 2026-09-23T04:02:19Z",
   "paper": {
     "slug": "attention",
     "arxiv_id": "1706.03762v7",
@@ -16,7 +16,7 @@
   },
   "adjudicated_from": {
     "candidates": "hub paper 12 claim rows (ids 451-502, n=52), data/hub/hub.db",
-    "label_review": "eval/gold/g2/attention-review.md",
+    "label_review": "eval/gold/relabel-d65-review.md",
     "draft": "eval/gold/g2/attention.draft.json",
     "spotcheck": "eval/gold/g2/attention-spotcheck.md",
     "relabel_review": "eval/gold/relabel-d65-review.md"
@@ -1172,9 +1172,9 @@
     },
     {
       "gold_id": "attention-c464",
-      "verdict": "collapse",
-      "collapsed_into": "attention-c460",
-      "note": "restates the N = 6 stack depth for the decoder; the decoder's own content is c465"
+      "verdict": "reject",
+      "collapsed_into": null,
+      "note": "restates the N = 6 stack depth for the decoder: configuration, the same class as c460/c463"
     },
     {
       "gold_id": "attention-c468",
@@ -1311,6 +1311,12 @@
   "decisions_log": [
     "2026-09-22 operator spot-check (eval/gold/g2/attention-spotcheck.md) applied: c460, c487, c474, c480 rejected into excluded; at-m09, at-m10, at-m15, at-m16 dropped; at-m11 -> idea null; the 4-member 'relies entirely on attention' dedupe kept as one idea.",
     "2026-09-22 c491's collapse target moved c487 -> c452, as the spot-check's c487 line states. c464 still collapses into c460, now rejected: left as is, operator to rule.",
-    "2026-09-22 D65 relabel (agent draft, blind to findings): dedupe_candidates and merge_group retired; 11 ideas, one idea per claim; see eval/gold/relabel-d65-review.md. Claims byte-identical to attention.draft.json minus merge_group; freezes once, at g2, in this shape (D65)."
+    "2026-09-22 D65 relabel (agent draft, blind to findings): dedupe_candidates and merge_group retired; 11 ideas, one idea per claim; see eval/gold/relabel-d65-review.md. Claims byte-identical to attention.draft.json minus merge_group; freezes once, at g2, in this shape (D65).",
+    {
+      "date": "2026-09-23T04:02:19Z",
+      "by": "operator (author of record, D25)",
+      "entry": "D65 relabel frozen. Agent-drafted, agent pre-reviewed (rulings marked 'agent ruling' in eval/gold/relabel-d65-review.md), operator adjudicated the items left open and signed. Review sheet: eval/gold/relabel-d65-review.md.",
+      "detail": "Operator's spot-check ticks applied (c460, c487, c474, c480 rejected; at-m09/m10/m15/m16 dropped; at-m11 -> null). Agent ruling: c464 plain reject. All ideas accepted as drafted, incl. at-m09 claims in the parallelization idea; no null promotions."
+    }
   ]
 }
