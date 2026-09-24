@@ -245,7 +245,7 @@ def _report(state: RunState, executor: Executor, run_id: str, status: str) -> No
 def serve(args: argparse.Namespace) -> int:
     """`christina serve` — the granular MCP tools over stdio (D101 boot contract, B1 scope).
 
-    Reads `hub_path`/`busy_timeout_ms` by name, never via `Settings.from_env` (which requires
+    Reads `hub_path`/`busy_timeout_ms`/`retriever_limit` by name, never via `Settings.from_env` (which requires
     `api_key` and would crash a keyless boot). Never calls `open_hub`: a missing or mismatched hub is
     a boot refusal, never an on-open migration of the hub of record (`christina migrate` is the only
     migration entry point outside ingest). One `run` row, `kind='session'`, closed on stdin EOF.
@@ -253,10 +253,12 @@ def serve(args: argparse.Namespace) -> int:
     configure_logging(logging.INFO)
     hub_path = os.environ.get("CHRISTINA_HUB_PATH")
     busy_timeout_raw = os.environ.get("CHRISTINA_BUSY_TIMEOUT_MS")
-    if not hub_path or not busy_timeout_raw:
-        logger.error("CHRISTINA_HUB_PATH and CHRISTINA_BUSY_TIMEOUT_MS are required")
+    retriever_limit_raw = os.environ.get("CHRISTINA_RETRIEVER_LIMIT")
+    if not hub_path or not busy_timeout_raw or not retriever_limit_raw:
+        logger.error("CHRISTINA_HUB_PATH, CHRISTINA_BUSY_TIMEOUT_MS and CHRISTINA_RETRIEVER_LIMIT are required")
         return 2
     busy_timeout_ms = int(busy_timeout_raw)
+    retriever_limit = int(retriever_limit_raw)
     path = Path(hub_path)
     if not path.exists():
         logger.error("no hub at %s; serve never creates or migrates one", path)
@@ -278,15 +280,15 @@ def serve(args: argparse.Namespace) -> int:
     executor = Executor(
         run_id=run_id, providers={}, ledger=BudgetLedger(SESSION_BUDGET),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS),
-        hub_conn=conn, retriever=Fts5Retriever(conn),
+        hub_conn=conn, retriever=Fts5Retriever(conn), retriever_limit=retriever_limit,
     )
 
     with scope(run_id=run_id):
         start_run(
             conn, run_id=run_id, kind="session", target="mcp.stdio",
-            # No Settings is loaded (D101): a session makes no model call, so no answer-affecting
-            # config applies to it. Stamped literally rather than silently NULL.
-            config_version="n/a", prompt_set_version="n/a", code_rev=code_rev(), retriever="fts5",
+            # No Settings is loaded (D101). The session's only answer-affecting knob is the hit
+            # count (D103), stamped literally rather than as a hash over config it never read.
+            config_version=f"retriever_limit={retriever_limit}", prompt_set_version="n/a", code_rev=code_rev(), retriever="fts5",
         )
 
         def persist_step(row: RunStep) -> None:

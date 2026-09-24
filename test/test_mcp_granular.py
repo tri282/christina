@@ -100,6 +100,14 @@ def test_get_digest_returns_the_finding_with_its_support(hub):
 
 # --- executor: step 1/2/3 end to end, through the real dispatch --------------
 
+def test_search_hub_returns_at_most_retriever_limit_hits(hub):
+    conn, _, _, _ = hub
+    assert len(call(executor(conn), "search_hub", query="attention")["hits"]) > 1
+    limited = executor(conn)
+    limited.retriever_limit = 1
+    assert len(call(limited, "search_hub", query="attention")["hits"]) == 1
+
+
 def test_step_1_denies_a_tool_outside_the_node(hub):
     conn, _, _, _ = hub
     ex = executor(conn)

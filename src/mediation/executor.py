@@ -119,6 +119,9 @@ class Executor:
     #: `mcp.granular`'s hub, opened read-write by `serve` (D101). None for every non-session run.
     hub_conn: sqlite3.Connection | None = None
     retriever: Fts5Retriever | None = None
+    #: `search_hub`'s hit count (D103). `serve` binds it from `CHRISTINA_RETRIEVER_LIMIT`; None falls
+    #: back to the retriever's own default.
+    retriever_limit: int | None = None
     #: Nodes whose calls carry a `RunState`-shaped identity, so decide() step 3 applies to them
     #: (D96 ruling 3, D105). An ingest node passes state_ids=None and is exempt by construction.
     nodes_with_state: frozenset[str] = frozenset({"mcp.granular"})
@@ -204,7 +207,12 @@ class Executor:
         conn = self.hub_conn
 
         if tool == "search_hub":
-            hits = (self.retriever or Fts5Retriever(conn)).search(args["query"], args.get("kind"))
+            retriever = self.retriever or Fts5Retriever(conn)
+            hits = (
+                retriever.search(args["query"], args.get("kind"))
+                if self.retriever_limit is None
+                else retriever.search(args["query"], args.get("kind"), self.retriever_limit)
+            )
             details = [
                 HitDetail(**dataclasses.asdict(h), suspect=h.span_id is not None and is_suspect(conn, h.span_id))
                 for h in hits

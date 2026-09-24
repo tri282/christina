@@ -23,7 +23,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 
 
 def _serve_one_call(hub: Path) -> subprocess.Popen[str]:
-    env = dict(os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000")
+    env = dict(os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000", CHRISTINA_RETRIEVER_LIMIT="10")
     proc = subprocess.Popen(
         [sys.executable, "-m", "src.cli", "serve"], cwd=_ROOT, env=env, text=True,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -56,7 +56,8 @@ def test_serve_finishes_its_session_run_however_the_client_ends_it(tmp_path: Pat
     assert proc.wait(timeout=15) == 0
 
     conn = sqlite3.connect(hub)
-    status, steps, ended = conn.execute(
-        "SELECT status, steps, ended_at IS NOT NULL FROM run WHERE kind = 'session'"
+    status, steps, ended, config_version = conn.execute(
+        "SELECT status, steps, ended_at IS NOT NULL, config_version FROM run WHERE kind = 'session'"
     ).fetchone()
     assert (status, steps, ended) == ("completed", 1, 1)
+    assert config_version == "retriever_limit=10"
