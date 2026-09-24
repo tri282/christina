@@ -16,7 +16,7 @@ import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel
 
@@ -31,7 +31,7 @@ from src.hub.read import (
 )
 from src.hub.retriever import Fts5Retriever
 from src.mediation.budget import BudgetExceeded, BudgetLedger
-from src.mediation.decide import CallContext, Decision, decide
+from src.mediation.decide import CallContext, Decision, args_hash, decide
 from src.providers.arxiv import ArxivFetcher, Fetched
 from src.providers.contract import (
     Message,
@@ -51,7 +51,10 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     # strict-schema JSON, while the deep model found 5 of 5 target concepts (P0-F29).
     "extract": frozenset({"model.complete:deep"}),
     "summarize": frozenset({"model.complete:cheap"}),
-    "synthesize": frozenset({"model.complete:deep"}),
+    # D113: deep first, retried on cheap only after a non-fatal deep-tier failure at call time
+    # (CHEAP_SYNTH). Both tiers held so decide() step 1 does not itself force the GAP a dead deep
+    # tier would otherwise cause.
+    "synthesize": frozenset({"model.complete:deep", "model.complete:cheap"}),
     # Constrained JSON over a support set is the failure mode the cheap model has (D39's reading,
     # applied by D47 item 2); a cheap-tier arm is P3's O5, not P1b's.
     "consolidate": frozenset({"model.complete:deep"}),
@@ -90,11 +93,13 @@ _DEFAULT_PAGE_SIZE = 10
 
 
 class ModelCompleteArgs(BaseModel):
-    """Argument shape `_model_call` already assumes (D95); `messages` is provider `Message` pairs."""
+    """Argument shape `_model_call` already assumes (D95); `messages` is provider `Message` pairs
+    - a plain `(role, content)` tuple for the ordinary case, or a dict carrying `tool_calls`/
+    `tool_call_id` for an assistant tool-call turn or a `tool`-role result (D112 worker protocol)."""
 
     model_config = {"arbitrary_types_allowed": True}
 
-    messages: list[tuple[str, str]]
+    messages: list[tuple[str, str] | dict[str, Any]]
     max_output_tokens: int
     temperature: float
     output_schema: dict[str, Any] | None = None
@@ -160,6 +165,16 @@ class Executor:
     #: The session's issued-id set (D105), keyed by kind: paper, claim, span, finding. Mutated as
     #: tool results come back; never persisted, a new session starts empty.
     issued_ids: dict[str, set[int]] = field(default_factory=dict)
+    #: Nodes whose calls carry a repeat memo (decide() step 4, D112). Scoped per `(node,
+    #: worker_idx)`, so two workers' trajectories never share a memo.
+    nodes_with_memo: frozenset[str] = frozenset({"worker"})
+    #: The per-worker repeat-memo threshold, `Settings.consult_loop_n`. `None` on an ingest or
+    #: session executor: step 4 does not apply to them (D112).
+    loop_n: int | None = None
+    #: `(tool, args_hash) -> result` served so far, per `(node, worker_idx)`. Never persisted.
+    _memo: dict[tuple[str, int | None], dict[tuple[str, str], Any]] = field(default_factory=dict)
+    #: Distinct memo keys served `allow:memo` so far, per `(node, worker_idx)` (D112's `memo_hits`).
+    _memo_hits: dict[tuple[str, int | None], int] = field(default_factory=dict)
     steps: list[RunStep] = field(default_factory=list)
     operator_target: str | None = None
     #: Set by a budget trip, and by the operator's signal at B3. Once set it is never cleared: a run
@@ -186,6 +201,10 @@ class Executor:
 
     async def call(self, node: str, tool: str, args: dict[str, Any], *, worker_idx: int | None = None) -> Any:
         state_ids = _frozen(self.issued_ids) if node in self.nodes_with_state else None
+        memo_key = (node, worker_idx)
+        memoed = node in self.nodes_with_memo
+        call_key = (tool, args_hash(args))
+        prior_calls = tuple(self._memo.get(memo_key, {})) if memoed else ()
         ctx = CallContext(
             node=node,
             tool=tool,
@@ -196,13 +215,32 @@ class Executor:
             operator_target=self.operator_target,
             budget_remaining=self.ledger.tripped is None,
             budget_reason="budget" if self.ledger.tripped else None,
+            call_key=call_key,
+            prior_calls=prior_calls,
+            memo_hits=self._memo_hits.get(memo_key, 0),
+            loop_n=self.loop_n if memoed else None,
         )
         verdict = decide(ctx)
+
+        if verdict.verdict == "allow:memo":
+            # Step 4 (D112): served from the memo, no dispatch, no second budget lease.
+            self._memo_hits[memo_key] = self._memo_hits.get(memo_key, 0) + 1
+            self._row(node, tool, args, verdict, worker_idx=worker_idx)
+            return self._memo[memo_key][call_key]
+
         if verdict.verdict != "allow":
             if tool not in _ROWLESS:
                 self._row(node, tool, args, verdict, worker_idx=worker_idx)
             raise Denied(verdict)
 
+        result = await self._dispatch(node, tool, args, verdict, worker_idx=worker_idx)
+        if memoed:
+            self._memo.setdefault(memo_key, {})[call_key] = result
+        return result
+
+    async def _dispatch(
+        self, node: str, tool: str, args: dict[str, Any], verdict: Decision, *, worker_idx: int | None
+    ) -> Any:
         if tool.startswith("model.complete"):
             return await self._model_call(node, tool, args, verdict, worker_idx=worker_idx)
 
@@ -215,7 +253,7 @@ class Executor:
             return self.status_probe()
 
         if tool in _GRANULAR_TOOLS:
-            return await self._granular(node, tool, args, verdict)
+            return await self._granular(node, tool, args, verdict, worker_idx=worker_idx)
 
         if tool == "ask_hub":
             return await self._ask_hub(node, tool, args, verdict)
@@ -246,26 +284,35 @@ class Executor:
         provider = self.providers.get(tier)
         return True if provider is None else provider.caps.supports_system_role
 
-    async def _granular(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> dict[str, Any]:
+    async def _granular(
+        self, node: str, tool: str, args: dict[str, Any], verdict: Decision, *, worker_idx: int | None = None
+    ) -> dict[str, Any]:
         """A READ dispatch, writing a row on every exit - allow, hub error - the deny path already
-        wrote its row above."""
+        wrote its row above. `worker_idx` threads through so a consult worker's `search_hub`/
+        `get_span`/... rows say which worker made the call (F9), not only its model calls."""
         started = time.monotonic()
         try:
             result, ids = self._read_granular(tool, args)
         except LookupError as exc:
             self._row(
                 node, tool, args, verdict,
-                latency_ms=_elapsed_ms(started), error="not_found",
+                latency_ms=_elapsed_ms(started), error="not_found", worker_idx=worker_idx,
             )
             raise CallFailed(f"not_found: {exc}") from exc
         except CallFailed:
-            self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started), error="hub_unavailable")
+            self._row(
+                node, tool, args, verdict, latency_ms=_elapsed_ms(started), error="hub_unavailable",
+                worker_idx=worker_idx,
+            )
             raise
         except sqlite3.Error as exc:
-            self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started), error="hub_unavailable")
+            self._row(
+                node, tool, args, verdict, latency_ms=_elapsed_ms(started), error="hub_unavailable",
+                worker_idx=worker_idx,
+            )
             raise CallFailed(f"hub_unavailable: {exc}") from exc
 
-        self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started))
+        self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started), worker_idx=worker_idx)
         for kind, value in ids:
             self.issued_ids.setdefault(kind, set()).add(value)
         return result
@@ -369,7 +416,7 @@ class Executor:
         tier = tool.partition(":")[2] or "cheap"
         provider = self.providers[tier]
         req = Request(
-            messages=[Message(role=role, content=content) for role, content in args["messages"]],
+            messages=[_to_message(m) for m in args["messages"]],
             max_output_tokens=args["max_output_tokens"],
             temperature=args["temperature"],
             output_schema=args.get("output_schema"),
@@ -466,7 +513,7 @@ class Executor:
             seq=len(self.steps) + 1,
             node=node,
             tool=tool,
-            args_hash=_args_hash(args),
+            args_hash=args_hash(args),
             decision=verdict.decision,
             decide_version=verdict.decide_version,
             checks_applied=verdict.checks_applied,
@@ -523,17 +570,28 @@ def _budget_denial(verdict: Decision, exc: BudgetExceeded) -> Decision:
 
 
 def _estimate(req: Request) -> int:
-    return sum(len(m.content) for m in req.messages) // 4 + req.max_output_tokens
+    return sum(len(m.content or "") for m in req.messages) // 4 + req.max_output_tokens
 
 
-def _args_hash(args: dict[str, Any]) -> str:
-    """Canonical-JSON hash (D104): `get_claim(5)` and `get_claim(6)` now hash differently, which is
-    what P2's trace needs to say which id was read. `default=str` covers any non-JSON value."""
-    import hashlib
-    import json
+_ROLES = frozenset({"system", "user", "assistant", "tool"})
 
-    payload = json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+def _to_message(entry: tuple[str, str] | dict[str, Any]) -> Message:
+    """A `ModelCompleteArgs.messages` entry into a provider `Message` (D112): a plain `(role,
+    content)` tuple, or a dict for an assistant tool-call turn (`tool_calls`, `content` possibly
+    `None`) or a `tool`-role result (`tool_call_id`)."""
+    if isinstance(entry, tuple):
+        role, content = entry
+        if role not in _ROLES:
+            raise ValueError(f"unknown message role: {role!r}")
+        return Message(role=cast(Literal["system", "user", "assistant", "tool"], role), content=content)
+    role = entry["role"]
+    if role not in _ROLES:
+        raise ValueError(f"unknown message role: {role!r}")
+    return Message(
+        role=cast(Literal["system", "user", "assistant", "tool"], role), content=entry.get("content"),
+        tool_calls=entry.get("tool_calls"), tool_call_id=entry.get("tool_call_id"),
+    )
 
 
 def _elapsed_ms(started: float) -> float:

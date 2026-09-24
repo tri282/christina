@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from src.consult.graph import run_consult
+from src.consult.graph import ConsultAborted, run_consult
 from src.consult.ladder import Readiness
 from src.consult.scorer import CITATION_SCORER_VERSION
 from src.hub.models import RunStep
@@ -93,6 +93,9 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
     executor.schemas |= GRANULAR_SCHEMAS
     executor.hub_conn = deps.conn
     executor.retriever_limit = settings.retriever_limit
+    #: D112: only a consult executor binds a loop threshold; an ingest executor's stays None and
+    #: decide() step 4 does not apply to it.
+    executor.loop_n = settings.consult_loop_n
 
     # Settings.from_env already required provider, both tier models and the key, and deps.conn is
     # not None past the guard above, so every readiness axis but budget is already established.
@@ -122,8 +125,17 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
                 worker_max_output_tokens=settings.max_output_tokens,
                 judge_max_output_tokens=settings.max_output_tokens,
                 synthesize_max_output_tokens=settings.consolidate_max_output_tokens,
+                worker_max_turns=settings.consult_worker_max_turns,
                 readiness=snapshot,
+                fanout_limit=settings.consult_fanout_limit,
             )
+        except ConsultAborted as exc:
+            # D113 abort rule: a fatal provider failure, or zero successful model calls by judge
+            # time - `is_error model_unavailable` on the caller's row, never a degraded GAP.
+            finish_run(
+                deps.conn, run_id, status="failed", totals=totals_from_steps(executor.steps), partial=True,
+            )
+            raise CallFailed(str(exc)) from exc
         except Exception as exc:
             # A consult run left running by an exception is the P2-F4 defect class repeated: close
             # it as failed with whatever steps it left, then report the failure on the caller's row.

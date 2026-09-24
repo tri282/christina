@@ -34,6 +34,9 @@ export CHRISTINA_LOG_LEVEL=INFO
 # (decide() step 4 and propose are unbuilt), but Settings.from_env requires every field.
 export CHRISTINA_CONSULT_SUBQUESTION_CAP=1
 export CHRISTINA_CONSULT_LOOP_N=3
+# D114 (operator 2026-09-24): both measured workers used all 6 of 6 turns and never returned a
+# final note (P3-F3), so the bound stays at the measured value pending the tool-message protocol fix.
+export CHRISTINA_CONSULT_WORKER_MAX_TURNS=6
 export CHRISTINA_CONSULT_MAX_PROPOSALS=3
 export CHRISTINA_CONSULT_FANOUT_LIMIT=4
 # The four consult ceilings, operator-ruled (D108, 2026-09-24), per consult run.

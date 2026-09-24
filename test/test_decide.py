@@ -95,16 +95,12 @@ def test_every_decision_carries_its_stamps():
 
 
 def test_all_six_checks_are_present_in_order():
-    """D24: an unbuilt control is visible in the function, never absent from it."""
+    """D24: an unbuilt control is visible in the function, never absent from it - step 4 (loop)
+    went live under D112/p3.1, so none remain unbuilt."""
     source = inspect.getsource(decide_module.decide)
     positions = [source.index(f"# {n}.") for n in range(1, 7)]
     assert positions == sorted(positions)
-    assert source.count("unbuilt(") == 1
-
-
-def test_the_unbuilt_check_names_its_phase():
-    source = inspect.getsource(decide_module.decide)
-    assert 'unbuilt("loop", phase="P3")' in source
+    assert source.count("unbuilt(") == 0
 
 
 @pytest.mark.parametrize(
@@ -156,3 +152,42 @@ def test_an_optional_id_is_checked_only_when_present(args, issued, expected):
     d = decide(ctx(node="mcp.granular", tool="search_hub", capabilities=frozenset({"search_hub"}),
                    schema=_OptionalPaperIdArgs, args=args, state_ids=issued))
     assert d.decision == expected
+
+
+# --- step 4: the per-worker repeat memo (D112) ---------------------------------------------------
+
+
+def test_loop_none_means_step_4_does_not_apply():
+    """No worker trajectory carried (an ingest or plan/judge/synthesize call): a repeated key is
+    an ordinary allow, never a memo hit."""
+    d = decide(ctx(call_key=("get_span", "h1"), prior_calls=(("get_span", "h1"),), loop_n=None))
+    assert d.decision == "allow"
+
+
+def test_a_first_seen_key_is_an_ordinary_allow():
+    d = decide(ctx(call_key=("get_span", "h1"), prior_calls=(), loop_n=3))
+    assert d.decision == "allow"
+
+
+def test_a_repeated_key_under_the_threshold_is_allow_memo():
+    d = decide(ctx(call_key=("get_span", "h1"), prior_calls=(("get_span", "h1"),), memo_hits=0, loop_n=3))
+    assert d.decision == "allow:memo"
+
+
+def test_a_repeated_key_at_the_threshold_is_deny_loop():
+    d = decide(ctx(call_key=("get_span", "h1"), prior_calls=(("get_span", "h1"),), memo_hits=2, loop_n=3))
+    assert d.decision == "deny:loop"
+
+
+def test_step_1_denial_never_reaches_step_5():
+    """capability first: a call the node does not even hold is deny:capability, not deny:budget,
+    even though budget_remaining=False would also deny it (order is the point)."""
+    d = decide(ctx(tool="model.complete:deep", capabilities=CHEAP, budget_remaining=False, loop_n=3))
+    assert d.decision == "deny:capability"
+
+
+def test_step_4_denial_never_reaches_the_budget_lease():
+    """A loop-detected call is denied before the budget check runs, even with budget exhausted."""
+    d = decide(ctx(call_key=("get_span", "h1"), prior_calls=(("get_span", "h1"),), memo_hits=2,
+                    loop_n=3, budget_remaining=False))
+    assert d.decision == "deny:loop"

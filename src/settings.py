@@ -57,6 +57,7 @@ ANSWER_AFFECTING_CONSULT = _ANSWER_AFFECTING_SHARED | frozenset(
     {
         "consult_subquestion_cap",
         "consult_loop_n",
+        "consult_worker_max_turns",
         "consult_max_proposals",
         "max_output_tokens",
         "consolidate_max_output_tokens",
@@ -127,6 +128,9 @@ class Settings(BaseModel):
     consult_subquestion_cap: int
     #: The per-worker-trajectory repeat-memo threshold, `decide()` step 4 (design.md §VI.4).
     consult_loop_n: int
+    #: The worker tool loop's turn bound (D114), the second terminator beside `consult_loop_n`:
+    #: `loop_n` ends a worker that repeats itself, this ends one that neither repeats nor stops.
+    consult_worker_max_turns: int
     #: `propose`'s cap on proposals per consult (design.md §V.2 node 4b).
     consult_max_proposals: int
     #: Worker fan-out concurrency bound (OPERATIONAL: it bounds *how* the answer is computed, not

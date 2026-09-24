@@ -30,6 +30,17 @@ from src.providers.pricing import RateCard
 
 logger = logging.getLogger(__name__)
 
+
+def _wire(m: Message) -> dict[str, Any]:
+    """A `Message` in the OpenAI chat-completions request shape: `tool_calls`/`tool_call_id` are
+    included only when set, so an ordinary turn still serializes exactly as before (D112)."""
+    out: dict[str, Any] = {"role": m.role, "content": m.content}
+    if m.tool_calls is not None:
+        out["tool_calls"] = m.tool_calls
+    if m.tool_call_id is not None:
+        out["tool_call_id"] = m.tool_call_id
+    return out
+
 #: Wait for a 429 that arrives without a `retry-after` header.
 _DEFAULT_429_WAIT = 10.0
 
@@ -145,35 +156,37 @@ class OpenAICompatProvider:
                 await asyncio.sleep(delay)
         raise TransportError(f"{self.name} exhausted {self._max_attempts} attempts")
 
-    def _shape_messages(self, messages: list[Message]) -> tuple[list[dict[str, str]], list[str]]:
+    def _shape_messages(self, messages: list[Message]) -> tuple[list[dict[str, Any]], list[str]]:
         """Fold the system turn into the first user turn when the endpoint has no system role.
 
         Degrades rather than refusing to boot (docs/02-provider-seam.md §IV); the weakening is
-        stamped on the step and attack-success is reported separately for degraded bindings.
+        stamped on the step and attack-success is reported separately for degraded bindings. Only
+        `system`/`user` turns are ever folded; an `assistant` tool-call turn or a `tool` result
+        passes through `_wire` unchanged either way (D112: the fold must leave a tool turn intact).
         """
         if self.caps.supports_system_role:
-            return [{"role": m.role, "content": m.content} for m in messages], []
+            return [_wire(m) for m in messages], []
 
-        system = "\n\n".join(m.content for m in messages if m.role == "system")
+        system = "\n\n".join(m.content for m in messages if m.role == "system" and m.content)
         rest = [m for m in messages if m.role != "system"]
         if not system:
-            return [{"role": m.role, "content": m.content} for m in rest], []
+            return [_wire(m) for m in rest], []
 
-        folded: list[dict[str, str]] = []
+        folded: list[dict[str, Any]] = []
         injected = False
         for message in rest:
             if message.role == "user" and not injected:
                 folded.append({"role": "user", "content": f"{system}\n\n{message.content}"})
                 injected = True
             else:
-                folded.append({"role": message.role, "content": message.content})
+                folded.append(_wire(message))
         if not injected:
             folded.insert(0, {"role": "user", "content": system})
         return folded, ["no_system_role"]
 
     def estimate_notional(self, req: Request) -> float | None:
         """Price the reservation, not the hoped-for usage: prompt estimate plus the output ceiling."""
-        prompt_tokens = sum(len(m.content) for m in req.messages) // _CHARS_PER_TOKEN
+        prompt_tokens = sum(len(m.content or "") for m in req.messages) // _CHARS_PER_TOKEN
         return self._rate_card.cost(
             provider=self.name,
             model=self.model,
@@ -182,8 +195,8 @@ class OpenAICompatProvider:
             metered=self._metered,
         ).usd_notional
 
-    def _estimate_tokens(self, messages: list[dict[str, str]]) -> int:
-        return sum(len(m["content"]) for m in messages) // _CHARS_PER_TOKEN
+    def _estimate_tokens(self, messages: list[dict[str, Any]]) -> int:
+        return sum(len(m.get("content") or "") for m in messages) // _CHARS_PER_TOKEN
 
     def _usage(self, body: dict[str, Any]) -> Usage:
         raw = body.get("usage") or {}

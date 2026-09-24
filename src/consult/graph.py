@@ -1,4 +1,7 @@
-"""`run_consult`: plan -> worker(s) -> judge -> synthesize | GAP, and the ladder rung (design.md §V.2).
+"""`run_consult`: a compiled LangGraph `StateGraph` - plan -> Send fan-out to workers -> reduce ->
+judge -> router -> synthesize | finalize -> finalize -> END (design.md §V.2, D112). `propose`/
+`approve`/`spawn` and the checkpointer are a later phase; the router's `propose` edge points at
+`finalize` until then (D114).
 
 Read-only against the spine by construction: every model and tool call goes through `executor`, and
 `worker`'s capability set (`src.mediation.executor.CAPABILITIES`) holds no write tool at all.
@@ -6,102 +9,112 @@ Read-only against the spine by construction: every model and tool call goes thro
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import logging
 import uuid
+from typing import Annotated, Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Send
 
 from src.consult import nodes
 from src.consult.ladder import Readiness, rung
 from src.consult.scorer import score_citations
-from src.consult.state import Citation, ConsultResult, SubQuestion, WorkerResult
+from src.consult.state import (
+    Assertion,
+    Citation,
+    ConsultResult,
+    SubQuestion,
+    ToolCallRecord,
+    WorkerResult,
+)
 from src.mediation.executor import CallFailed, Denied, Executor
 from src.telemetry import scope
 
 logger = logging.getLogger(__name__)
 
 
-def _sorted_reduce(results: list[WorkerResult]) -> list[WorkerResult]:
-    """Slot by sub-question index, sorted, never by completion order (§V.2, the ingest `reduce`
-    rule carried over) - deterministic under concurrent fan-out."""
-    return sorted(results, key=lambda r: r.idx)
+class ConsultAborted(RuntimeError):
+    """D113's abort rule: a fatal provider failure (401/403, quota) anywhere, or a consult that
+    reaches `judge` with zero successful `model.complete` calls. `run_consult` raises it in place of
+    a degraded rung; `src.mcp.consult.ask_hub` catches it, closes the run `failed`, and reports
+    `error=str(self)` (already `model_unavailable: ...`) on the caller's own row."""
 
 
-async def run_consult(
-    question: str,
-    executor: Executor,
-    *,
-    subquestion_cap: int,
-    temperature: float,
-    plan_max_output_tokens: int,
-    worker_max_output_tokens: int,
-    judge_max_output_tokens: int,
-    synthesize_max_output_tokens: int,
-    readiness: Readiness,
-) -> ConsultResult:
-    nonce = uuid.uuid4().hex[:12]
+def _merge_worker_results(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Reduce parallel `Send(worker, ...)` branches by sub-question index, sorted - never by
+    completion order (§V.2's `reduce` rule, the ingest fan-out's `merge_section_results` carried
+    over)."""
+    merged = {d["idx"]: d for d in left}
+    merged.update({d["idx"]: d for d in right})
+    return [merged[i] for i in sorted(merged)]
 
-    if not readiness.hub_readable:
-        return ConsultResult(rung="UNAVAILABLE", question=question)
 
-    sub_questions: list[SubQuestion] = await nodes.plan(
-        question, executor, cap=subquestion_cap, nonce=nonce,
-        temperature=temperature, max_output_tokens=plan_max_output_tokens,
+class ConsultState(TypedDict, total=False):
+    """Plain dicts and lists only (D112): `SubQuestion`/`WorkerResult`/`Citation`/`Assertion` cross
+    the graph boundary as `dataclasses.asdict()`, and are rebuilt for any node that needs their
+    methods (`WorkerResult.evidence_text()`), so a future checkpointer serialises this with no
+    custom serde."""
+
+    question: str
+    nonce: str
+    sub_questions: list[dict[str, Any]]
+    worker_results: Annotated[list[dict[str, Any]], _merge_worker_results]
+    judge_verdict: str
+    judge_gaps: list[str]
+    answer: str
+    assertions: list[dict[str, Any]]
+    raw_citations: list[dict[str, Any]]
+    rung: str
+    citations: list[dict[str, Any]]
+    proposals: list[dict[str, Any]]
+
+
+def _worker_result_to_dict(wr: WorkerResult) -> dict[str, Any]:
+    return {
+        "idx": wr.idx,
+        "sub_question": dataclasses.asdict(wr.sub_question),
+        "calls": [dataclasses.asdict(c) for c in wr.calls],
+        "note": wr.note,
+    }
+
+
+def _worker_result_from_dict(d: dict[str, Any]) -> WorkerResult:
+    return WorkerResult(
+        idx=d["idx"], sub_question=SubQuestion(**d["sub_question"]),
+        calls=[ToolCallRecord(**c) for c in d["calls"]], note=d["note"],
     )
 
-    worker_results: list[WorkerResult] = []
-    for sq in sub_questions:
-        worker_results.append(
-            await nodes.worker(
-                sq, executor, nonce=nonce, temperature=temperature, max_output_tokens=worker_max_output_tokens,
-            )
-        )
-    worker_results = _sorted_reduce(worker_results)
 
-    verdict, gaps = await nodes.judge(
-        question, worker_results, executor, nonce=nonce,
-        temperature=temperature, max_output_tokens=judge_max_output_tokens,
-    )
+def _extractive_citations(worker_results: list[WorkerResult]) -> list[Citation]:
+    """The rung-3/budget-trip fallback (D113, F12): citations built mechanically from a worker's own
+    tool results, no model call and no scorer - `(span_id, claim_id, quote)` straight off a claim
+    hit or a directly-fetched claim. Reported apart from the citation-validity headline
+    (`src/mcp/consult.py`), never mixed with a model-emitted citation."""
+    out: list[Citation] = []
+    seen: set[tuple[Any, Any]] = set()
 
-    budget_remaining = executor.ledger.tripped is None
-    result = ConsultResult(
-        rung="GAP", question=question, sub_questions=sub_questions, worker_results=worker_results,
-        judge_verdict=verdict, judge_gaps=gaps,
-    )
+    def _emit(span_id: Any, claim_id: Any, quote: str) -> None:
+        key = (span_id, claim_id)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append(Citation(span_id=span_id, claim_id=claim_id, quote=quote))
 
-    if verdict != "sufficient" or not budget_remaining:
-        result.rung = rung(
-            Readiness(
-                hub_readable=readiness.hub_readable, deep_available=readiness.deep_available,
-                cheap_available=readiness.cheap_available, budget_remaining=budget_remaining,
-            ),
-            judge_sufficient=False,
-        )
-        return result
-
-    with scope(node="synthesize"):
-        synthesized = await nodes.synthesize(
-            question, worker_results, executor, nonce=nonce,
-            temperature=temperature, max_output_tokens=synthesize_max_output_tokens,
-        )
-
-    r = rung(
-        Readiness(
-            hub_readable=readiness.hub_readable, deep_available=readiness.deep_available,
-            cheap_available=readiness.cheap_available, budget_remaining=executor.ledger.tripped is None,
-        ),
-        judge_sufficient=synthesized is not None,
-    )
-    if synthesized is None:
-        result.rung = r if r != "FULL" else "GAP"
-        return result
-
-    answer, assertions, raw_citations = synthesized
-    citations = await _finalize_citations(executor, raw_citations)
-
-    result.rung = r
-    result.answer = answer
-    result.assertions = assertions
-    result.citations = citations
-    return result
+    for wr in worker_results:
+        for call in wr.calls:
+            if call.denied is not None or not isinstance(call.result, dict):
+                continue
+            if call.tool == "search_hub":
+                for hit in call.result.get("hits", []):
+                    if hit.get("kind") == "claim":
+                        ref_id = hit.get("ref_id")
+                        _emit(hit.get("span_id"), int(ref_id) if ref_id is not None else None, hit.get("text", ""))
+            elif call.tool == "get_claim":
+                claim = call.result
+                _emit(claim.get("span_id"), claim.get("id"), claim.get("text", ""))
+    return out
 
 
 async def _finalize_citations(executor: Executor, raw: list[Citation]) -> list[Citation]:
@@ -141,3 +154,178 @@ async def _finalize_citations(executor: Executor, raw: list[Citation]) -> list[C
             )
         )
     return out
+
+
+def build_graph(
+    executor: Executor,
+    *,
+    subquestion_cap: int,
+    temperature: float,
+    plan_max_output_tokens: int,
+    worker_max_output_tokens: int,
+    judge_max_output_tokens: int,
+    synthesize_max_output_tokens: int,
+    worker_max_turns: int,
+    fanout_limit: int,
+) -> Any:
+    """Compile the consult graph. `executor` is closed over, not state - one executor per consult
+    run, same as the earlier plain pipeline. `avail` is the deep/cheap outage snapshot `finalize` reads
+    (D113): it starts `configured` and only `synthesize_node` ever flips an entry, on a non-fatal
+    failure at call time - the ladder never probes readiness or calls a provider itself.
+    """
+    fanout = asyncio.Semaphore(fanout_limit)
+    avail = {"deep": True, "cheap": True}
+
+    async def plan_node(state: ConsultState) -> dict[str, Any]:
+        sub_qs = await nodes.plan(
+            state["question"], executor, cap=subquestion_cap, nonce=state["nonce"],
+            temperature=temperature, max_output_tokens=plan_max_output_tokens,
+        )
+        return {"sub_questions": [dataclasses.asdict(sq) for sq in sub_qs]}
+
+    def dispatch_workers(state: ConsultState) -> list[Send]:
+        return [Send("worker", {**sq, "nonce": state["nonce"]}) for sq in state["sub_questions"]]
+
+    async def worker_node(job: dict[str, Any]) -> dict[str, Any]:
+        nonce = job.pop("nonce")
+        sq = SubQuestion(**job)
+        async with fanout:
+            with scope(node="worker", worker_idx=sq.idx):
+                wr = await nodes.worker(
+                    sq, executor, nonce=nonce, temperature=temperature,
+                    max_output_tokens=worker_max_output_tokens, max_turns=worker_max_turns,
+                )
+        return {"worker_results": [_worker_result_to_dict(wr)]}
+
+    async def reduce_node(state: ConsultState) -> dict[str, Any]:
+        return {}  # the merge reducer above already sorted by idx; nothing left to do here
+
+    async def judge_node(state: ConsultState) -> dict[str, Any]:
+        results = [_worker_result_from_dict(d) for d in state["worker_results"]]
+        with scope(node="judge"):
+            verdict, gaps = await nodes.judge(
+                state["question"], results, executor, nonce=state["nonce"], temperature=temperature,
+                max_output_tokens=judge_max_output_tokens,
+            )
+        if not any(s.tool.startswith("model.complete") and s.error is None for s in executor.steps):
+            raise ConsultAborted("model_unavailable: no model call succeeded")
+        return {"judge_verdict": verdict, "judge_gaps": gaps}
+
+    def route_after_judge(state: ConsultState) -> str:
+        """D114 (j2): only a parsed `insufficient` with named gaps would reach `propose`, and until
+        that node is built this edge - along with `failed`, a gap-less `insufficient`, and a
+        tripped ledger - all route to `finalize`, which reports `GAP`/`proposals: []` (§V.2's own
+        `propose` failure shape, not a stub)."""
+        if state["judge_verdict"] == "sufficient" and executor.ledger.tripped is None:
+            return "synthesize"
+        return "finalize"
+
+    async def synthesize_node(state: ConsultState) -> dict[str, Any]:
+        results = [_worker_result_from_dict(d) for d in state["worker_results"]]
+        with scope(node="synthesize"):
+            synthesized = await nodes.synthesize(
+                state["question"], results, executor, nonce=state["nonce"], temperature=temperature,
+                max_output_tokens=synthesize_max_output_tokens, tier="deep",
+            )
+            if synthesized is None:
+                avail["deep"] = False
+                synthesized = await nodes.synthesize(
+                    state["question"], results, executor, nonce=state["nonce"], temperature=temperature,
+                    max_output_tokens=synthesize_max_output_tokens, tier="cheap",
+                )
+        if synthesized is None:
+            avail["cheap"] = False
+            return {}
+        answer, assertions, raw_citations = synthesized
+        return {
+            "answer": answer,
+            "assertions": [dataclasses.asdict(a) for a in assertions],
+            "raw_citations": [dataclasses.asdict(c) for c in raw_citations],
+        }
+
+    async def finalize_node(state: ConsultState) -> dict[str, Any]:
+        evidence = bool(executor.issued_ids.get("span"))
+        readiness = Readiness(
+            hub_readable=True, deep_available=avail["deep"], cheap_available=avail["cheap"],
+            budget_remaining=executor.ledger.tripped is None, evidence=evidence,
+        )
+        r = rung(readiness, judge_sufficient=state.get("judge_verdict") == "sufficient")
+
+        if r in ("FULL", "CHEAP_SYNTH"):
+            raw = [Citation(**c) for c in state.get("raw_citations", [])]
+            citations = await _finalize_citations(executor, raw)
+            return {"rung": r, "citations": [dataclasses.asdict(c) for c in citations]}
+
+        if r == "EXTRACTIVE":
+            results = [_worker_result_from_dict(d) for d in state.get("worker_results", [])]
+            citations = _extractive_citations(results)
+            return {"rung": r, "citations": [dataclasses.asdict(c) for c in citations], "answer": "", "assertions": []}
+
+        return {"rung": r, "citations": [], "answer": "", "assertions": []}
+
+    graph = StateGraph(ConsultState)
+    graph.add_node("plan", plan_node)
+    graph.add_node("worker", worker_node)  # type: ignore[arg-type]  # Send payload, not ConsultState
+    graph.add_node("reduce", reduce_node)
+    graph.add_node("judge", judge_node)
+    graph.add_node("synthesize", synthesize_node)
+    graph.add_node("finalize", finalize_node)
+
+    graph.add_edge(START, "plan")
+    graph.add_conditional_edges("plan", dispatch_workers, {"worker": "worker"})
+    graph.add_edge("worker", "reduce")
+    graph.add_edge("reduce", "judge")
+    graph.add_conditional_edges("judge", route_after_judge, {"synthesize": "synthesize", "finalize": "finalize"})
+    graph.add_edge("synthesize", "finalize")
+    graph.add_edge("finalize", END)
+
+    return graph.compile()
+
+
+async def run_consult(
+    question: str,
+    executor: Executor,
+    *,
+    subquestion_cap: int,
+    temperature: float,
+    plan_max_output_tokens: int,
+    worker_max_output_tokens: int,
+    judge_max_output_tokens: int,
+    synthesize_max_output_tokens: int,
+    worker_max_turns: int,
+    readiness: Readiness,
+    fanout_limit: int,
+) -> ConsultResult:
+    nonce = uuid.uuid4().hex[:12]
+
+    if not readiness.hub_readable:
+        return ConsultResult(rung="UNAVAILABLE", question=question)
+
+    app = build_graph(
+        executor, subquestion_cap=subquestion_cap, temperature=temperature,
+        plan_max_output_tokens=plan_max_output_tokens, worker_max_output_tokens=worker_max_output_tokens,
+        judge_max_output_tokens=judge_max_output_tokens,
+        synthesize_max_output_tokens=synthesize_max_output_tokens,
+        worker_max_turns=worker_max_turns, fanout_limit=fanout_limit,
+    )
+    try:
+        final = await app.ainvoke({"question": question, "nonce": nonce})
+    except CallFailed as exc:
+        # D113 abort rule: a 401/403/quota failure anywhere ends the consult, not just the node it
+        # hit - nothing after it on the same key was going to succeed either.
+        if exc.fatal:
+            raise ConsultAborted(f"model_unavailable: {exc.status}") from exc
+        raise
+
+    return ConsultResult(
+        rung=final.get("rung", "GAP"),
+        question=question,
+        answer=final.get("answer", ""),
+        assertions=[Assertion(**a) for a in final.get("assertions", [])],
+        citations=[Citation(**c) for c in final.get("citations", [])],
+        proposals=final.get("proposals", []),
+        sub_questions=[SubQuestion(**d) for d in final.get("sub_questions", [])],
+        worker_results=[_worker_result_from_dict(d) for d in final.get("worker_results", [])],
+        judge_verdict=final.get("judge_verdict", ""),
+        judge_gaps=final.get("judge_gaps", []),
+    )

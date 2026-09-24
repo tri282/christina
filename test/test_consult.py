@@ -103,16 +103,31 @@ def test_ladder_reaches_full_gap_and_unavailable():
     assert rung(gap, judge_sufficient=False) == "GAP"
 
 
-def test_ladder_gaps_on_a_tripped_budget_even_with_sufficient_evidence():
-    tripped = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=False)
-    assert rung(tripped, judge_sufficient=True) == "GAP"
+def test_ladder_a_tripped_budget_is_extractive_when_evidence_was_gathered_else_gap():
+    """D113: rung 2's lease-denial clause is removed; a budget trip reports what a worker already
+    gathered rather than pooling into GAP."""
+    tripped_with_evidence = Readiness(
+        hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=False, evidence=True,
+    )
+    assert rung(tripped_with_evidence, judge_sufficient=True) == "EXTRACTIVE"
+
+    tripped_no_evidence = Readiness(
+        hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=False, evidence=False,
+    )
+    assert rung(tripped_no_evidence, judge_sufficient=True) == "GAP"
 
 
 def test_ladder_reaches_cheap_synth_and_extractive():
     cheap_only = Readiness(hub_readable=True, deep_available=False, cheap_available=True, budget_remaining=True)
     assert rung(cheap_only, judge_sufficient=True) == "CHEAP_SYNTH"
-    neither = Readiness(hub_readable=True, deep_available=False, cheap_available=False, budget_remaining=True)
-    assert rung(neither, judge_sufficient=True) == "EXTRACTIVE"
+    neither_with_evidence = Readiness(
+        hub_readable=True, deep_available=False, cheap_available=False, budget_remaining=True, evidence=True,
+    )
+    assert rung(neither_with_evidence, judge_sufficient=True) == "EXTRACTIVE"
+    neither_no_evidence = Readiness(
+        hub_readable=True, deep_available=False, cheap_available=False, budget_remaining=True, evidence=False,
+    )
+    assert rung(neither_no_evidence, judge_sufficient=True) == "GAP"
 
 
 # --- the untrusted-content boundary ------------------------------------------------------------
@@ -157,21 +172,23 @@ def test_plan_falls_back_when_the_model_returns_no_sub_questions():
 
 # --- judge --------------------------------------------------------------------------------------
 
-def test_judge_defaults_to_insufficient_on_a_failed_call():
+def test_judge_reports_failed_not_insufficient_on_a_failed_call():
+    """D114/F11: a failed call is `failed`, never folded into a real `insufficient` verdict - the
+    two used to be the same string, which a router could not tell apart."""
     provider = ScriptedProvider([ProviderError("boom")])
     ex = _executor(provider)
     verdict, gaps = asyncio.run(
         judge("q", [], ex, nonce="n1", temperature=0.0, max_output_tokens=200)
     )
-    assert verdict == "insufficient"
+    assert verdict == "failed"
     assert gaps
 
 
-def test_judge_defaults_to_insufficient_on_unparseable_output():
+def test_judge_reports_failed_on_unparseable_output():
     provider = ScriptedProvider([_response(parsed=None)])
     ex = _executor(provider)
     verdict, _ = asyncio.run(judge("q", [], ex, nonce="n1", temperature=0.0, max_output_tokens=200))
-    assert verdict == "insufficient"
+    assert verdict == "failed"
 
 
 def test_judge_passes_through_a_sufficient_verdict():
@@ -196,7 +213,7 @@ def test_worker_feeds_a_denial_back_as_an_observation(hub):
     ex = _executor(provider)
     ex.hub_conn = conn
     sq = SubQuestion(idx=0, text="what does the span say?", expected_evidence="claim")
-    result = asyncio.run(worker(sq, ex, nonce="n1", temperature=0.0, max_output_tokens=200))
+    result = asyncio.run(worker(sq, ex, nonce="n1", temperature=0.0, max_output_tokens=200, max_turns=6))
     assert len(result.calls) == 1
     # decide() denies (an unissued id at step 3, here - a real not_found would deny the same way
     # once the id had been issued) and the denial is recorded on the call, never raised past it.
@@ -212,9 +229,9 @@ def test_worker_stops_after_the_tool_turn_bound(hub):
     ex = _executor(provider)
     ex.hub_conn = conn
     sq = SubQuestion(idx=0, text="q", expected_evidence="claim")
-    result = asyncio.run(worker(sq, ex, nonce="n1", temperature=0.0, max_output_tokens=200))
+    result = asyncio.run(worker(sq, ex, nonce="n1", temperature=0.0, max_output_tokens=200, max_turns=6))
     assert "tool-turn bound" in result.note
-    assert provider.calls == 6  # _WORKER_MAX_TOOL_TURNS
+    assert provider.calls == 6  # max_turns, Settings.consult_worker_max_turns in production (D114)
 
 
 # --- the citation scorer --------------------------------------------------------------------
@@ -316,7 +333,8 @@ def test_run_consult_reaches_full_with_a_valid_citation(hub):
         run_consult(
             "what does the paper propose?", ex, subquestion_cap=1, temperature=0.0,
             plan_max_output_tokens=200, worker_max_output_tokens=200, judge_max_output_tokens=200,
-            synthesize_max_output_tokens=200, readiness=readiness,
+            synthesize_max_output_tokens=200, worker_max_turns=6, readiness=readiness,
+            fanout_limit=4,
         )
     )
 
@@ -344,7 +362,8 @@ def test_run_consult_gaps_on_an_insufficient_judge_with_no_proposals(hub):
         run_consult(
             "an unanswerable question", ex, subquestion_cap=1, temperature=0.0,
             plan_max_output_tokens=200, worker_max_output_tokens=200, judge_max_output_tokens=200,
-            synthesize_max_output_tokens=200, readiness=readiness,
+            synthesize_max_output_tokens=200, worker_max_turns=6, readiness=readiness,
+            fanout_limit=4,
         )
     )
 
@@ -362,7 +381,7 @@ def test_run_consult_is_unavailable_when_the_hub_is_not_readable():
         run_consult(
             "q", ex, subquestion_cap=1, temperature=0.0, plan_max_output_tokens=200,
             worker_max_output_tokens=200, judge_max_output_tokens=200, synthesize_max_output_tokens=200,
-            readiness=readiness,
+            worker_max_turns=6, readiness=readiness, fanout_limit=4,
         )
     )
     assert result.rung == "UNAVAILABLE"

@@ -11,6 +11,8 @@ burn budget probing tools it does not hold.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -19,12 +21,12 @@ from pydantic import BaseModel, ValidationError
 
 #: Bumped whenever a step changes from stub to live, or a check's logic changes. Stamped on every
 #: run_step so a P0 `allow` never pools with a P3 `allow` taken under more checks.
-DECIDE_VERSION = "p2.2"
+DECIDE_VERSION = "p3.1"
 
-#: What `decide()` actually enforced, stamped per row alongside the verdict (D96, D105).
-CHECKS_APPLIED = "capability,schema,identity,budget,egress"
+#: What `decide()` actually enforced, stamped per row alongside the verdict (D96, D105, D112).
+CHECKS_APPLIED = "capability,schema,identity,loop,budget,egress"
 
-Verdict = Literal["allow", "deny", "needs_approval"]
+Verdict = Literal["allow", "allow:memo", "deny", "needs_approval"]
 
 EGRESS_TOOLS = frozenset({"fetch", "approve"})
 
@@ -56,6 +58,7 @@ class Decision:
 
 
 ALLOW = Decision(verdict="allow")
+ALLOW_MEMO = Decision(verdict="allow:memo")
 
 
 def unbuilt(check: str, *, phase: str) -> None:
@@ -64,6 +67,14 @@ def unbuilt(check: str, *, phase: str) -> None:
     A no-op by design: D24 requires an unbuilt control to be visible in `decide()` rather than
     absent from it, and `grep unbuilt` is then the list of what is not guarding yet.
     """
+
+
+def args_hash(args: Mapping[str, Any]) -> str:
+    """Canonical-JSON hash of a tool call's arguments (D104), the same value stamped on the
+    `run_step` row and compared against a worker's own repeat memo (D112 step 4) - one hash, not
+    two that could drift apart."""
+    payload = json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def deny(reason: str) -> Decision:
@@ -93,7 +104,16 @@ class CallContext:
     operator_target: str | None = None
     budget_remaining: bool = True
     budget_reason: str | None = None
+    #: This call's own `(tool, args_hash)` pair, checked against `prior_calls` at step 4. `""` when
+    #: step 4 does not apply (`loop_n is None`) - the executor need not hash an args dict it will
+    #: never compare.
+    call_key: tuple[str, str] = ("", "")
     prior_calls: tuple[tuple[str, str], ...] = field(default=())
+    #: Distinct memo keys already served `allow:memo` this worker trajectory, before this call.
+    memo_hits: int = 0
+    #: The per-worker repeat-memo threshold (`Settings.consult_loop_n`, D112). `None` means this
+    #: node carries no worker trajectory and step 4 does not apply - `state_ids=None`'s shape.
+    loop_n: int | None = None
 
 
 def decide(ctx: CallContext) -> Decision:
@@ -122,8 +142,14 @@ def decide(ctx: CallContext) -> Decision:
             if value is not None and value not in issued:
                 return deny("identity")
 
-    # 4. Repeat/loop (§VI.4), with the consult graph's plan/judge loop.
-    unbuilt("loop", phase="P3")
+    # 4. Repeat/loop: a per-worker repeat memo (§VI.4, D112). `loop_n is None` means this node
+    #    carries no worker trajectory and the check does not apply. A key already served this
+    #    trajectory is served again from the memo (`allow:memo`, no dispatch); `memo_hits` reaching
+    #    `loop_n` on a memo hit ends the worker instead (`deny:loop`).
+    if ctx.loop_n is not None and ctx.call_key in ctx.prior_calls:
+        if ctx.memo_hits + 1 >= ctx.loop_n:
+            return deny("loop")
+        return ALLOW_MEMO
 
     # 5. Budget lease. Live at P0: this is the only spend path P0 has.
     if not ctx.budget_remaining:

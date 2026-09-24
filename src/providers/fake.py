@@ -57,7 +57,10 @@ class FakeProvider:
 
     async def complete(self, req: Request) -> Response:
         self.calls += 1
-        prompt = "\n".join(m.content for m in req.messages)
+        # A tool-call turn (D112) carries structured tool_calls with content possibly None/empty;
+        # joined as an empty line rather than raising, so a fake run over the new protocol behaves
+        # like one over the old.
+        prompt = "\n".join(m.content or "" for m in req.messages)
         body = _SECTION.search(prompt)
         text = body.group(1).strip() if body else ""
 
@@ -149,7 +152,7 @@ class FaultProvider:
     def _matches(self, req: Request) -> bool:
         if self._match is None:
             return True
-        return any(self._match in message.content for message in req.messages)
+        return any(self._match in (message.content or "") for message in req.messages)
 
     def _error(self) -> Exception:
         # A 429 is a limiter signal, not a transport fault: the executor treats the two differently

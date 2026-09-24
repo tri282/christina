@@ -25,10 +25,6 @@ from src.telemetry import scope
 
 logger = logging.getLogger(__name__)
 
-#: A worker's bounded tool loop, code-side - a safety bound, not an answer-affecting knob. Raise it,
-#: or make it configured, only if a real consult needs more turns than this.
-_WORKER_MAX_TOOL_TURNS = 6
-
 PLAN_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -174,6 +170,8 @@ async def plan(
                 },
             )
         except (Denied, CallFailed) as exc:
+            if isinstance(exc, CallFailed) and exc.fatal:
+                raise  # D113 abort rule: a 401/403/quota failure ends the whole consult, not this node
             logger.warning("plan failed, falling back to the raw question: %s", exc)
             return [SubQuestion(idx=0, text=question, expected_evidence="claim")]
 
@@ -192,21 +190,28 @@ async def plan(
 
 async def worker(
     sub_question: SubQuestion, executor: Executor, *, nonce: str, temperature: float, max_output_tokens: int,
+    max_turns: int,
 ) -> WorkerResult:
     """A bounded tool loop over the READ tools, through the executor as node `worker` (READ only).
     A denied or failed call is fed back as a recoverable observation, never raised - that is one of
-    the target skills and the only way a worker recovers from a malformed argument."""
+    the target skills and the only way a worker recovers from a malformed argument.
+
+    Tool calls round-trip in the OpenAI chat shape (D112 worker protocol): the assistant turn
+    carries structured `tool_calls`, and each result comes back as its own `role: tool` message
+    addressed by `tool_call_id` - not a call echoed as a JSON string with results folded into user
+    turns, which is the shape `P3-F3` measured never terminating in a final note.
+    """
     prompt = get_prompt("worker")
     rendered = prompt.render(
         sub_question=sub_question.text, expected_evidence=sub_question.expected_evidence, nonce=nonce,
     )
-    messages = _boundary_messages(
-        "You gather evidence from a hub of research papers by calling tools.", rendered
+    messages: list[tuple[str, str] | dict[str, Any]] = list(
+        _boundary_messages("You gather evidence from a hub of research papers by calling tools.", rendered)
     )
     result = WorkerResult(idx=sub_question.idx, sub_question=sub_question)
 
     with scope(node="worker", worker_idx=sub_question.idx):
-        for _turn in range(_WORKER_MAX_TOOL_TURNS):
+        for _turn in range(max_turns):
             try:
                 response = await executor.call(
                     "worker", "model.complete:cheap",
@@ -221,6 +226,11 @@ async def worker(
                     worker_idx=sub_question.idx,
                 )
             except (Denied, CallFailed) as exc:
+                if isinstance(exc, CallFailed) and exc.fatal:
+                    raise
+                if isinstance(exc, Denied) and exc.decision.decision == "deny:loop":
+                    result.note = "loop_detected"  # D112: the memo hit its threshold; worker ends
+                    return result
                 result.note = f"worker model call failed: {exc}"
                 return result
 
@@ -228,19 +238,37 @@ async def worker(
                 result.note = response.text
                 return result
 
-            messages = messages + [("assistant", json.dumps(response.tool_calls))]
-            for call in response.tool_calls:
+            tool_calls = _numbered_tool_calls(response.tool_calls)
+            messages = messages + [
+                {"role": "assistant", "content": response.text or None, "tool_calls": tool_calls}
+            ]
+            for call in tool_calls:
                 name, args = _parse_tool_call(call)
-                record = await _dispatch(executor, sub_question.idx, name, args)
+                try:
+                    record = await _dispatch(executor, sub_question.idx, name, args)
+                except Denied:
+                    result.note = "loop_detected"  # only a deny:loop reaches here (see _dispatch)
+                    return result
                 result.calls.append(record)
-                messages.append(("user", _observation(record)))
+                messages.append(
+                    {"role": "tool", "tool_call_id": call["id"], "content": _observation(record)}
+                )
 
     result.note = "worker stopped: reached the tool-turn bound without a final answer"
     return result
 
 
+def _numbered_tool_calls(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every call needs an `id` to address its `role: tool` result by (D112); a provider that omits
+    one (untested surface, D39) gets one assigned here rather than dropping the turn."""
+    return [
+        call if call.get("id") else {**call, "id": f"tc{i}"}
+        for i, call in enumerate(tool_calls)
+    ]
+
+
 def _parse_tool_call(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """OpenAI-shaped: `{"function": {"name": ..., "arguments": "<json>"}}`."""
+    """OpenAI-shaped: `{"id": ..., "function": {"name": ..., "arguments": "<json>"}}`."""
     fn = call.get("function", call)
     name = fn.get("name", "")
     raw_args = fn.get("arguments", "{}")
@@ -255,8 +283,12 @@ async def _dispatch(executor: Executor, worker_idx: int, tool: str, args: dict[s
     try:
         result = await executor.call("worker", tool, args, worker_idx=worker_idx)
     except Denied as exc:
+        if exc.decision.decision == "deny:loop":
+            raise  # D112: a loop denial ends the worker, it is not a recoverable observation
         return ToolCallRecord(tool=tool, args=args, denied=exc.decision.decision)
     except CallFailed as exc:
+        if exc.fatal:
+            raise
         return ToolCallRecord(tool=tool, args=args, denied=str(exc))
     return ToolCallRecord(tool=tool, args=args, result=result)
 
@@ -272,8 +304,11 @@ async def judge(
     question: str, results: list[WorkerResult], executor: Executor, *, nonce: str,
     temperature: float, max_output_tokens: int,
 ) -> tuple[str, list[str]]:
-    """Defaults to `insufficient` on any failure - failing open would synthesize on evidence nobody
-    checked (design.md §V.2)."""
+    """Three outcomes (D114): `sufficient` | `insufficient` | `failed`. A failed call or an
+    unparseable response is `failed`, never folded into `insufficient` (F11) - failing open into
+    `sufficient` would synthesize on evidence nobody checked, and folding a failure into
+    `insufficient` would route a parse failure to `propose` beside a verdict the model actually
+    produced (design.md §V.2)."""
     prompt = get_prompt("judge")
     evidence = "\n\n".join(r.evidence_text() for r in results)
     rendered = prompt.render(question=question, evidence=evidence, nonce=nonce)
@@ -293,27 +328,31 @@ async def judge(
                 },
             )
         except (Denied, CallFailed) as exc:
-            logger.warning("judge failed, defaulting to insufficient: %s", exc)
-            return "insufficient", [f"judge call failed: {exc}"]
+            if isinstance(exc, CallFailed) and exc.fatal:
+                raise
+            logger.warning("judge failed: %s", exc)
+            return "failed", [f"judge call failed: {exc}"]
 
     parsed = response.parsed
     if not parsed or parsed.get("verdict") not in ("sufficient", "insufficient"):
-        return "insufficient", ["judge returned no parseable verdict"]
+        return "failed", ["judge returned no parseable verdict"]
     return parsed["verdict"], list(parsed.get("gaps") or [])
 
 
 async def synthesize(
     question: str, results: list[WorkerResult], executor: Executor, *, nonce: str,
-    temperature: float, max_output_tokens: int,
+    temperature: float, max_output_tokens: int, tier: str = "deep",
 ) -> tuple[str, list[Assertion], list[Citation]] | None:
-    """Deep tier (§V.2 node 4a). Returns None on failure - the caller degrades the rung further."""
+    """One tier's attempt (§V.2 node 4a). Returns None on a non-fatal failure - the graph retries on
+    the cheap tier, then degrades the rung further (D113); a fatal `CallFailed` is re-raised, never
+    degraded, so the consult can abort instead of reporting `GAP` for a dead key."""
     prompt = get_prompt("synthesize")
     evidence = "\n\n".join(r.evidence_text() for r in results)
     rendered = prompt.render(question=question, evidence=evidence, nonce=nonce)
     with scope(node="synthesize"):
         try:
             response = await executor.call(
-                "synthesize", "model.complete:deep",
+                "synthesize", f"model.complete:{tier}",
                 {
                     "messages": _boundary_messages(
                         "You write a cited answer from gathered evidence.", rendered
@@ -326,7 +365,9 @@ async def synthesize(
                 },
             )
         except (Denied, CallFailed) as exc:
-            logger.warning("synthesize failed: %s", exc)
+            if isinstance(exc, CallFailed) and exc.fatal:
+                raise
+            logger.warning("synthesize (%s) failed: %s", tier, exc)
             return None
 
     parsed = response.parsed

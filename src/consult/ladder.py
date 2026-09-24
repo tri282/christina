@@ -23,17 +23,23 @@ class Readiness:
     deep_available: bool
     cheap_available: bool
     budget_remaining: bool
+    #: At least one span id was issued to a worker this run (D113): the input that tells a budget
+    #: trip or a total tier outage apart from a hub with nothing to say. Unused by the early
+    #: `hub_readable` check `run_consult` makes before any worker runs.
+    evidence: bool = False
 
 
 def rung(r: Readiness, *, judge_sufficient: bool) -> Rung:
+    """D113's winner: a tripped budget or a dead deep-and-cheap tier reports what was gathered
+    (`EXTRACTIVE`) rather than pooling into `GAP`, whenever a worker actually issued a span."""
     if not r.hub_readable:
         return "UNAVAILABLE"
     if not r.budget_remaining:
-        return "GAP"
+        return "EXTRACTIVE" if r.evidence else "GAP"
     if not judge_sufficient:
         return "GAP"
     if r.deep_available:
         return "FULL"
     if r.cheap_available:
         return "CHEAP_SYNTH"
-    return "EXTRACTIVE"
+    return "EXTRACTIVE" if r.evidence else "GAP"

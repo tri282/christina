@@ -30,6 +30,7 @@ ENV = {
     "user_agent": "christina/0.1", "rate_card_path": "pricing/2026-09-15.json",
     "consult_subquestion_cap": 1, "consult_max_steps": 40, "consult_max_wall_s": 600.0,
     "consult_max_tokens": 150_000, "consult_max_usd": "0.05", "retriever_limit": 10,
+    "consult_loop_n": 3, "consult_worker_max_turns": 6, "consult_fanout_limit": 4,
 }
 
 

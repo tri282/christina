@@ -142,8 +142,17 @@ class Usage:
 
 @dataclass(frozen=True)
 class Message:
-    role: Literal["system", "user", "assistant"]
-    content: str
+    """`tool_calls`/`tool_call_id` are OpenAI chat-completions shape (verified against
+    `openai_compat.py`'s own response parsing, `choice["message"]["tool_calls"]`): an `assistant`
+    turn may carry structured `tool_calls` with empty/`None` content (the API allows both), and a
+    `tool` turn reports one call's result, addressed by `tool_call_id` (D112 worker protocol fix).
+    `content` stays a plain string; a `tool` message's content is the JSON-serialized result.
+    """
+
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+    tool_call_id: str | None = None
 
 
 @dataclass(frozen=True)
