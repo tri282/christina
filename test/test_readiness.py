@@ -1,0 +1,64 @@
+"""Readiness (D101): one field per dependency, the two P2-exit failures distinguishable, nothing created."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from pathlib import Path
+
+from src.hub.db import open_hub
+from src.readiness import readiness
+
+KEY = "not-a-real-key-but-secret-shaped"
+
+
+def _env(hub: Path, **extra: str) -> dict[str, str]:
+    return {
+        "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_BUSY_TIMEOUT_MS": "5000",
+        "CHRISTINA_PROVIDER": "baseten", "CHRISTINA_TIER_CHEAP_MODEL": "cheap-m",
+        "CHRISTINA_TIER_DEEP_MODEL": "deep-m", "CHRISTINA_API_KEY": KEY, **extra,
+    }
+
+
+def _hub(tmp_path: Path) -> Path:
+    path = tmp_path / "hub.db"
+    open_hub(path, busy_timeout_ms=5000).close()
+    return path
+
+
+def test_a_ready_hub_and_configured_tiers(tmp_path):
+    r = readiness(_env(_hub(tmp_path)))
+    assert (r.hub_readable, r.cheap_available, r.deep_available) == (True, True, True)
+    assert r.hub.matches and r.hub.fts5
+
+
+def test_hub_missing_is_reported_and_no_file_is_created(tmp_path):
+    missing = tmp_path / "moved-away.db"
+    r = readiness(_env(missing))
+    assert r.hub.exists is False and r.hub_readable is False
+    assert r.deep_available is True
+    assert not missing.exists()
+
+
+def test_no_provider_key_is_distinguishable_from_a_missing_hub(tmp_path):
+    hub = _hub(tmp_path)
+    no_key = readiness({k: v for k, v in _env(hub).items() if k != "CHRISTINA_API_KEY"})
+    no_hub = readiness(_env(tmp_path / "gone.db"))
+    assert no_key.hub_readable is True and no_key.deep_available is False
+    assert no_hub.hub_readable is False and no_hub.deep_available is True
+    assert "CHRISTINA_API_KEY" in no_key.settings.missing
+
+
+def test_a_version_mismatch_is_not_readable(tmp_path):
+    hub = _hub(tmp_path)
+    conn = open_hub(hub, busy_timeout_ms=5000)
+    conn.execute("PRAGMA user_version = 1")
+    conn.close()
+    r = readiness(_env(hub))
+    assert r.hub.openable and not r.hub.matches and not r.hub_readable
+
+
+def test_the_key_value_never_reaches_the_record(tmp_path):
+    r = readiness(_env(_hub(tmp_path)))
+    assert r.settings.api_key_present is True
+    assert KEY not in json.dumps(dataclasses.asdict(r))

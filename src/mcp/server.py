@@ -1,4 +1,4 @@
-"""The stdio MCP server: six granular tools, one executor call each, error mapping only (§II.2).
+"""The stdio MCP server: six granular tools plus `hub_status`, one executor call each, error mapping only (§II.2).
 
 SDK surface per `P2-F1`/`D94`: the low-level `mcp.server.lowlevel.Server`, handlers receive raw
 arguments (no SDK-side validation), so `decide()` step 2 is the one validator (D95).
@@ -40,6 +40,15 @@ _TOOLS = [
             "term, with match counts by kind."
         ),
         input_schema=GRANULAR_SCHEMAS["list_papers"].model_json_schema(),
+    ),
+    types.Tool(
+        name="hub_status",
+        description=(
+            "Readiness of each dependency separately: settings, the hub file and its schema version, "
+            "the search index, and the model configured per tier. Call it when a tool reports "
+            "hub_unavailable."
+        ),
+        input_schema=GRANULAR_SCHEMAS["hub_status"].model_json_schema(),
     ),
     types.Tool(
         name="get_paper",

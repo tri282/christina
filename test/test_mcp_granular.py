@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import dataclasses
 import inspect
 from pathlib import Path
 
@@ -195,6 +196,22 @@ def test_on_call_tool_body_is_one_executor_call_plus_error_mapping():
     assert executor_calls == 1
 
 
+def test_import_boundary_mcp_reaches_the_hub_only_through_the_executor():
+    for path in Path("src/mcp").rglob("*.py"):
+        assert "src.hub" not in path.read_text(encoding="utf-8"), f"{path} imports src.hub"
+
+
+def test_every_result_row_carrying_a_span_carries_suspect():
+    """§V.3: arm B sees the label arm A does, on every row that references a span."""
+    import src.hub.models as hub_models
+
+    for cls in vars(hub_models).values():
+        if dataclasses.is_dataclass(cls) and cls.__name__.endswith(("Detail", "Claim")) and cls is not hub_models.Claim:
+            names = {f.name for f in dataclasses.fields(cls)}
+            if "span_id" in names or cls.__name__ == "SpanDetail":
+                assert "suspect" in names, cls.__name__
+
+
 def test_import_boundary_mediation_does_not_import_mcp():
     for path in Path("src/mediation").rglob("*.py"):
         assert "src.mcp" not in path.read_text(encoding="utf-8"), f"{path} imports src.mcp"
@@ -249,3 +266,13 @@ def test_search_hub_filters_to_one_issued_paper(hub):
     assert unfiltered == {paper_id, other}
     hits = call(ex, "search_hub", query="attention", paper_id=other)["hits"]
     assert hits and {h["paper_id"] for h in hits} == {other}
+
+
+def test_hub_status_writes_no_row_allowed_or_denied(hub):
+    conn, *_ = hub
+    ex = executor(conn)
+    ex.status_probe = lambda: {"hub_readable": True}
+    assert call(ex, "hub_status") == {"hub_readable": True}
+    with pytest.raises(Denied):
+        call(ex, "hub_status", extra=1)
+    assert ex.steps == []

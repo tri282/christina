@@ -50,6 +50,10 @@ class GetDigestArgs(BaseModel):
     paper_id: int
 
 
+class HubStatusArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 #: Registered onto `Executor.schemas` at wiring (D95); `src/mediation/` never imports this module.
 GRANULAR_SCHEMAS: dict[str, type[BaseModel]] = {
     "search_hub": SearchHubArgs,
@@ -58,4 +62,5 @@ GRANULAR_SCHEMAS: dict[str, type[BaseModel]] = {
     "get_claim": GetClaimArgs,
     "get_span": GetSpanArgs,
     "get_digest": GetDigestArgs,
+    "hub_status": HubStatusArgs,
 }

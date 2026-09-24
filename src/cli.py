@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import json
 import logging
 import os
@@ -18,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from src.hub.db import EXPECTED_USER_VERSION, connect, open_hub, user_version
+from src.hub.db import connect, open_hub, user_version
 from src.hub.models import RunStep
 from src.hub.retriever import Fts5Retriever
 from src.hub.runs import append_steps, finish_run, get_run, start_run
@@ -34,6 +35,7 @@ from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import build as build_wiring
 from src.mediation.wiring import is_arxiv_target
 from src.prompts.registry import prompt_set_version
+from src.readiness import readiness
 from src.settings import Settings
 from src.telemetry import configure_logging, new_run_id, scope
 
@@ -243,12 +245,14 @@ def _report(state: RunState, executor: Executor, run_id: str, status: str) -> No
 
 
 def serve(args: argparse.Namespace) -> int:
-    """`christina serve` — the granular MCP tools over stdio (D101 boot contract, B1 scope).
+    """`christina serve` — the granular MCP tools over stdio (D101 boot contract).
 
-    Reads `hub_path`/`busy_timeout_ms`/`retriever_limit` by name, never via `Settings.from_env` (which requires
-    `api_key` and would crash a keyless boot). Never calls `open_hub`: a missing or mismatched hub is
-    a boot refusal, never an on-open migration of the hub of record (`christina migrate` is the only
-    migration entry point outside ingest). One `run` row, `kind='session'`, closed on stdin EOF.
+    Reads `hub_path`/`busy_timeout_ms`/`retriever_limit` by name, never via `Settings.from_env` (which
+    requires `api_key` and would crash a keyless boot). Opens the hub for write only when readiness
+    says it exists at the expected version; otherwise serves `hub_status` and answers every spine tool
+    `hub_unavailable`, with no run row (none is possible). Never calls `open_hub`: a mismatched hub is
+    a readiness failure, never an on-open migration (`christina migrate` is the entry point). One `run`
+    row, `kind='session'`, closed on stdin EOF or SIGTERM.
     """
     configure_logging(logging.INFO)
     hub_path = os.environ.get("CHRISTINA_HUB_PATH")
@@ -259,42 +263,42 @@ def serve(args: argparse.Namespace) -> int:
         return 2
     busy_timeout_ms = int(busy_timeout_raw)
     retriever_limit = int(retriever_limit_raw)
-    path = Path(hub_path)
-    if not path.exists():
-        logger.error("no hub at %s; serve never creates or migrates one", path)
-        return 2
 
-    probe = connect(path, busy_timeout_ms=busy_timeout_ms, read_only=True)
-    try:
-        version = user_version(probe)
-    finally:
-        probe.close()
-    if version != EXPECTED_USER_VERSION:
+    ready = readiness(os.environ)
+    conn = None
+    if ready.hub.exists and ready.hub.matches:
+        conn = connect(Path(hub_path), busy_timeout_ms=busy_timeout_ms)
+    else:
         logger.error(
-            "hub at user_version %d, code expects %d; run `christina migrate` first", version, EXPECTED_USER_VERSION
+            "hub not ready (%s, user_version %s, expected %d): serving hub_status only; "
+            "spine tools answer hub_unavailable", ready.hub.error or "version mismatch",
+            ready.hub.user_version, ready.hub.expected,
         )
-        return 2
 
-    conn = connect(path, busy_timeout_ms=busy_timeout_ms)
     run_id = new_run_id()
     executor = Executor(
         run_id=run_id, providers={}, ledger=BudgetLedger(SESSION_BUDGET),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS),
-        hub_conn=conn, retriever=Fts5Retriever(conn), retriever_limit=retriever_limit,
+        hub_conn=conn, retriever=Fts5Retriever(conn) if conn is not None else None,
+        retriever_limit=retriever_limit,
+        status_probe=lambda: dataclasses.asdict(readiness(os.environ)),
     )
 
     with scope(run_id=run_id):
-        start_run(
-            conn, run_id=run_id, kind="session", target="mcp.stdio",
-            # No Settings is loaded (D101). The session's only answer-affecting knob is the hit
-            # count (D103), stamped literally rather than as a hash over config it never read.
-            config_version=f"retriever_limit={retriever_limit}", prompt_set_version="n/a", code_rev=code_rev(), retriever="fts5",
-        )
+        if conn is not None:
+            hub = conn
+            start_run(
+                hub, run_id=run_id, kind="session", target="mcp.stdio",
+                # No Settings is loaded (D101). The session's only answer-affecting knob is the hit
+                # count (D103), stamped literally rather than as a hash over config it never read.
+                config_version=f"retriever_limit={retriever_limit}", prompt_set_version="n/a",
+                code_rev=code_rev(), retriever="fts5",
+            )
 
-        def persist_step(row: RunStep) -> None:
-            append_steps(conn, [row])
+            def persist_step(row: RunStep) -> None:
+                append_steps(hub, [row])
 
-        executor.on_step = persist_step
+            executor.on_step = persist_step
         status = "running"
         terminated: list[int] = []
 
@@ -315,17 +319,27 @@ def serve(args: argparse.Namespace) -> int:
         finally:
             if terminated and status == "running":
                 status = "completed"
-            finish_run(conn, run_id, status=status, totals=totals_from_steps(executor.steps), partial=False)
+            if conn is not None:
+                finish_run(conn, run_id, status=status, totals=totals_from_steps(executor.steps), partial=False)
             if terminated:
                 # The signal surfaces wrapped in the SDK's task group, and its stdin reader thread
                 # stays blocked on fd 0, holding the interpreter open at shutdown. The run is
                 # finished; exit hard.
-                conn.close()
+                if conn is not None:
+                    conn.close()
                 logging.shutdown()
                 os._exit(0)
 
-    conn.close()
+    if conn is not None:
+        conn.close()
     return 0 if status != "failed" else 1
+
+
+def status(args: argparse.Namespace) -> int:
+    """`christina status` — the readiness record `hub_status` returns, as JSON (D15, D101). Reads the
+    environment by name; creates, writes and migrates nothing."""
+    print(json.dumps(dataclasses.asdict(readiness(os.environ)), indent=2))
+    return 0
 
 
 def migrate(args: argparse.Namespace) -> int:
@@ -391,6 +405,9 @@ def main(argv: list[str] | None = None) -> int:
 
     srv = sub.add_parser("serve", help="MCP server over stdio: granular read tools (D101)")
     srv.set_defaults(func=serve)
+
+    sts = sub.add_parser("status", help="per-dependency readiness as JSON; never creates or migrates the hub")
+    sts.set_defaults(func=status)
 
     mig = sub.add_parser("migrate", help="back up hub.db, then apply pending migrations")
     mig.add_argument("backup_path", help="where to write the .backup copy before migrating")

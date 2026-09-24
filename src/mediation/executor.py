@@ -60,9 +60,14 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     # READ only, no model (D4): the B1/B2 granular MCP tools. hub_status is out of scope for B1
     # (readiness, D101/D15) and is added when it is built.
     "mcp.granular": frozenset(
-        {"search_hub", "list_papers", "get_paper", "get_claim", "get_span", "get_digest"}
+        {"search_hub", "list_papers", "get_paper", "get_claim", "get_span", "get_digest", "hub_status"}
     ),
 }
+
+#: Tools that never write a `run_step` row, allowed or denied: `hub_status` is the probe that says
+#: whether a row can be written at all, so a row that exists in one failure mode and not another would
+#: move the denominator with the failure (D101 item 3).
+_ROWLESS = frozenset({"hub_status"})
 
 #: The retriever's own default hit count, for an executor `serve` did not bind.
 _DEFAULT_PAGE_SIZE = 10
@@ -141,6 +146,8 @@ class Executor:
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     #: Called with each row as it is built, so a killed run still leaves its trace.
     on_step: Callable[[RunStep], None] | None = None
+    #: `hub_status`'s readiness probe, bound by `serve` (D101). None for every other run.
+    status_probe: Callable[[], dict[str, Any]] | None = None
 
     def proxy(self, node: str) -> ToolProxy:
         return ToolProxy(node=node, executor=self)
@@ -167,7 +174,8 @@ class Executor:
         )
         verdict = decide(ctx)
         if verdict.verdict != "allow":
-            self._row(node, tool, args, verdict, worker_idx=worker_idx)
+            if tool not in _ROWLESS:
+                self._row(node, tool, args, verdict, worker_idx=worker_idx)
             raise Denied(verdict)
 
         if tool.startswith("model.complete"):
@@ -175,6 +183,11 @@ class Executor:
 
         if tool == "fetch":
             return await self._fetch(node, tool, args, verdict)
+
+        if node == "mcp.granular" and tool == "hub_status":
+            if self.status_probe is None:
+                raise CallFailed("hub_status: no readiness probe bound to this session")
+            return self.status_probe()
 
         if node == "mcp.granular":
             return await self._granular(node, tool, args, verdict)
