@@ -55,6 +55,28 @@ def request() -> Request:
     return Request(messages=[Message("user", "hello")], max_output_tokens=512, temperature=0.0)
 
 
+def test_no_system_role_folds_the_system_turn_into_the_first_user_turn():
+    """§VII.3 [tier-1 wins]: a provider without a system role degrades rather than refuses to boot.
+    Not reachable on Baseten (BASETEN_CAPS.supports_system_role is True) - exercised offline here."""
+    caps = Capabilities(
+        structured_output="native", tool_calling="native", streaming=False,
+        max_context_tokens=131_072, max_output_tokens=32_768,
+        supports_system_role=False, rate_limit_signal="reset_header",
+    )
+    p, calls = provider([ok_body()])
+    p.caps = caps
+    req = Request(
+        messages=[Message("system", "the instruction"), Message("user", "<<<DATA:n1\nhi\nDATA:n1>>>")],
+        max_output_tokens=512, temperature=0.0,
+    )
+    response = asyncio.run(p.complete(req))
+
+    assert response.degraded_capabilities == ["no_system_role"]
+    assert calls[0]["messages"] == [
+        {"role": "user", "content": "the instruction\n\n<<<DATA:n1\nhi\nDATA:n1>>>"},
+    ]
+
+
 def test_a_429_is_retried_for_the_interval_the_provider_names(monkeypatch):
     slept: list[float] = []
 

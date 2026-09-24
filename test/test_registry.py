@@ -9,15 +9,28 @@ from src.prompts.registry import get, load_all, prompt_set_version
 
 def test_every_prompt_loads():
     prompts = load_all()
-    assert set(prompts) == {"extract", "summarize", "digest", "merge"}
+    assert set(prompts) == {
+        "extract", "summarize", "digest", "merge", "plan", "worker", "judge", "synthesize",
+    }
     assert {p.prompt_id: p.tier for p in prompts.values()} == {
         "extract": "deep", "summarize": "cheap", "digest": "deep", "merge": "deep",
+        "plan": "cheap", "worker": "cheap", "judge": "cheap", "synthesize": "deep",
     }
 
 
+def test_load_all_scopes_to_one_graph():
+    assert set(load_all("ingest")) == {"extract", "summarize", "digest", "merge"}
+    assert set(load_all("consult")) == {"plan", "worker", "judge", "synthesize"}
+
+
 def test_prompt_set_version_is_stable():
-    assert prompt_set_version() == prompt_set_version()
-    assert len(prompt_set_version()) == 16
+    assert prompt_set_version("ingest") == prompt_set_version("ingest")
+    assert len(prompt_set_version("ingest")) == 16
+
+
+def test_prompt_set_version_is_scoped_per_graph():
+    """D111: a consult-only prompt edit never moves the ingest stamp."""
+    assert prompt_set_version("ingest") == "3aaa69aa206e68f3"
 
 
 def test_an_unknown_prompt_raises():
@@ -41,7 +54,7 @@ def test_prompt_set_version_is_identical_across_processes():
     import subprocess
     import sys
 
-    code = "from src.prompts.registry import prompt_set_version; print(prompt_set_version())"
+    code = "from src.prompts.registry import prompt_set_version; print(prompt_set_version('ingest'))"
     out = [
         subprocess.run(
             [sys.executable, "-c", code],
@@ -53,7 +66,7 @@ def test_prompt_set_version_is_identical_across_processes():
         ).stdout.strip()
         for seed in ("0", "12345")
     ]
-    assert out[0] == out[1] == prompt_set_version()
+    assert out[0] == out[1] == prompt_set_version("ingest")
 
 
 def test_a_prompt_carries_its_id_and_version_for_stamping():

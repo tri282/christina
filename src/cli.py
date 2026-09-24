@@ -1,4 +1,4 @@
-"""`christina ingest <target>` — a local file, or an arXiv id fetched per §V.0 (D19).
+"""`christina ingest <target>` - a local file, or an arXiv id fetched per §V.0 (D19).
 
 `--dry-run` binds the fake adapter: no network, no spend, and the real validate/persist path still
 runs, so a dry run exercises the thing rather than a stub. `--resume` opens a new run row on the
@@ -27,7 +27,9 @@ from src.ingest.consolidate import EVAL_ARM_LABEL
 from src.ingest.graph import run_ingest
 from src.ingest.nodes import load_consolidate_entry
 from src.ingest.state import RunState
-from src.mcp.models import GRANULAR_SCHEMAS
+from src.mcp.consult import ConsultDeps
+from src.mcp.consult import ask_hub as run_ask_hub
+from src.mcp.models import CONSULT_SCHEMAS, GRANULAR_SCHEMAS
 from src.mcp.server import serve as mcp_serve
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import DEFAULT_SCHEMAS, Executor
@@ -103,7 +105,7 @@ def ingest(args: argparse.Namespace) -> int:
     with scope(run_id=run_id):
         start_run(
             conn, run_id=run_id, kind="ingest", target=target,
-            config_version=settings.config_version(), prompt_set_version=prompt_set_version(),
+            config_version=settings.config_version('ingest'), prompt_set_version=prompt_set_version('ingest'),
             code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5",
             eval_arm="dry-run" if args.dry_run else ("extract-only" if args.skip_consolidate else None),
             resumed_from=args.resume,
@@ -167,7 +169,7 @@ def consolidate(args: argparse.Namespace) -> int:
     with scope(run_id=run_id):
         start_run(
             conn, run_id=run_id, kind=args.kind, target=f"paper:{args.paper_id}",
-            config_version=settings.config_version(), prompt_set_version=prompt_set_version(),
+            config_version=settings.config_version('ingest'), prompt_set_version=prompt_set_version('ingest'),
             code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5",
             eval_arm=state.eval_arm,
         )
@@ -245,7 +247,7 @@ def _report(state: RunState, executor: Executor, run_id: str, status: str) -> No
 
 
 def serve(args: argparse.Namespace) -> int:
-    """`christina serve` — the granular MCP tools over stdio (D101 boot contract).
+    """`christina serve` - the granular MCP tools over stdio (D101 boot contract).
 
     Reads `hub_path`/`busy_timeout_ms`/`retriever_limit` by name, never via `Settings.from_env` (which
     requires `api_key` and would crash a keyless boot). Opens the hub for write only when readiness
@@ -264,6 +266,16 @@ def serve(args: argparse.Namespace) -> int:
     busy_timeout_ms = int(busy_timeout_raw)
     retriever_limit = int(retriever_limit_raw)
 
+    # D107: serve attempts Settings.from_env() once at boot; on a missing variable it serves the
+    # granular tools and hub_status and refuses ask_hub by name, rather than crashing keyless.
+    consult_settings: Settings | None = None
+    consult_missing: list[str] = []
+    try:
+        consult_settings = Settings.from_env()
+    except ValueError as exc:
+        consult_missing = [name.strip() for name in str(exc).partition(":")[2].split(",") if name.strip()]
+        logger.info("ask_hub unavailable: %s", exc)
+
     ready = readiness(os.environ)
     conn = None
     if ready.hub.exists and ready.hub.matches:
@@ -278,11 +290,16 @@ def serve(args: argparse.Namespace) -> int:
     run_id = new_run_id()
     executor = Executor(
         run_id=run_id, providers={}, ledger=BudgetLedger(SESSION_BUDGET),
-        schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS),
+        schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS) | dict(CONSULT_SCHEMAS),
         hub_conn=conn, retriever=Fts5Retriever(conn) if conn is not None else None,
         retriever_limit=retriever_limit,
         status_probe=lambda: dataclasses.asdict(readiness(os.environ)),
     )
+    consult_deps = ConsultDeps(
+        settings=consult_settings, missing=consult_missing, conn=conn,
+        session_run_id=run_id, code_rev=code_rev(),
+    )
+    executor.consult_handler = lambda args: run_ask_hub(args, consult_deps)
 
     with scope(run_id=run_id):
         if conn is not None:
@@ -336,7 +353,7 @@ def serve(args: argparse.Namespace) -> int:
 
 
 def status(args: argparse.Namespace) -> int:
-    """`christina status` — the readiness record `hub_status` returns, as JSON (D15, D101). Reads the
+    """`christina status` - the readiness record `hub_status` returns, as JSON (D15, D101). Reads the
     environment by name; creates, writes and migrates nothing."""
     print(json.dumps(dataclasses.asdict(readiness(os.environ)), indent=2))
     return 0

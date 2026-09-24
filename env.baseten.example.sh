@@ -29,3 +29,22 @@ export CHRISTINA_REASONING_EFFORT=
 export CHRISTINA_BUSY_TIMEOUT_MS=5000
 export CHRISTINA_USER_AGENT="christina/0.1 (+https://github.com/tri282)"
 export CHRISTINA_LOG_LEVEL=INFO
+
+# Consult knobs (D111). loop_n/max_proposals/fanout_limit are placeholders: nothing reads them yet
+# (decide() step 4 and propose are unbuilt), but Settings.from_env requires every field.
+export CHRISTINA_CONSULT_SUBQUESTION_CAP=1
+export CHRISTINA_CONSULT_LOOP_N=3
+export CHRISTINA_CONSULT_MAX_PROPOSALS=3
+export CHRISTINA_CONSULT_FANOUT_LIMIT=4
+# The four consult ceilings, operator-ruled (D108, 2026-09-24), per consult run.
+export CHRISTINA_CONSULT_MAX_STEPS=40
+export CHRISTINA_CONSULT_MAX_WALL_S=600
+export CHRISTINA_CONSULT_MAX_TOKENS=150000
+export CHRISTINA_CONSULT_MAX_USD=0.05
+# The spawned ingest's ceilings (D108): usd is operator-stated ("0.05 per paper"); steps/wall/tokens
+# are open per D108's ruling note (hub-of-record max over 31 ingests: 43 steps, 158109 tokens) and
+# placeholders here pending that ruling.
+export CHRISTINA_INGEST_MAX_STEPS=60
+export CHRISTINA_INGEST_MAX_WALL_S=600
+export CHRISTINA_INGEST_MAX_TOKENS=200000
+export CHRISTINA_INGEST_MAX_USD=0.05

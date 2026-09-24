@@ -1,4 +1,5 @@
-"""The stdio MCP server: six granular tools plus `hub_status`, one executor call each, error mapping only (§II.2).
+"""The stdio MCP server: the granular tools, `hub_status`, and `ask_hub`, one executor call each,
+error mapping only (§II.2).
 
 SDK surface per `P2-F1`/`D94`: the low-level `mcp.server.lowlevel.Server`, handlers receive raw
 arguments (no SDK-side validation), so `decide()` step 2 is the one validator (D95).
@@ -70,22 +71,40 @@ _TOOLS = [
         description=f"A paper's findings, in reading order, with their support claims. {_LIMITS}",
         input_schema=GRANULAR_SCHEMAS["get_digest"].model_json_schema(),
     ),
+    types.Tool(
+        name="ask_hub",
+        description=(
+            "Answer a question from the hub, with citations, through the consult graph "
+            "(plan/worker/judge/synthesize). Returns the answer, assertions tagged hub-grounded or "
+            "model-knowledge, citations, and a trace. A GAP result means the hub cannot answer, not "
+            "an error. Refused with is_error model_unavailable when a required setting is missing."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "question": {"type": "string"}, "exclude_suspect": {"type": "boolean"},
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+    ),
 ]
 
 _TOOL_NAMES = frozenset(t.name for t in _TOOLS)
 
 
 def build_server(executor: Executor) -> Server:
-    """One server per session; `executor` already carries the open hub (`hub_conn`) and the
-    granular capability set."""
+    """One server per session; `executor` already carries the open hub (`hub_conn`), the granular
+    capability set, and `ask_hub`'s handler (`consult_handler`, D106), when one is bound."""
 
     async def on_list_tools(ctx: object, params: object) -> types.ListToolsResult:
         return types.ListToolsResult(tools=_TOOLS)
 
     async def on_call_tool(ctx: object, params: types.CallToolRequestParams) -> types.CallToolResult:
         args = dict(params.arguments or {})
+        node = "mcp.consult" if params.name == "ask_hub" else "mcp.granular"
         try:
-            result = await executor.proxy("mcp.granular").call(params.name, **args)
+            result = await executor.proxy(node).call(params.name, **args)
         except (Denied, CallFailed) as exc:
             return _error(str(exc))
 
@@ -112,7 +131,9 @@ def _error(text: str) -> types.CallToolResult:
 
 async def serve(executor: Executor) -> None:
     """Run the server over stdio until the client closes the connection (stdin EOF)."""
-    assert CAPABILITIES["mcp.granular"] >= _TOOL_NAMES, "a tool is advertised without a capability"
+    assert (CAPABILITIES["mcp.granular"] | CAPABILITIES["mcp.consult"]) >= _TOOL_NAMES, (
+        "a tool is advertised without a capability"
+    )
     server = build_server(executor)
     async with stdio_server() as (read, write):
         await server.run(read, write, server.create_initialization_options())

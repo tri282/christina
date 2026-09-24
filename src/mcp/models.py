@@ -54,6 +54,13 @@ class HubStatusArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class AskHubArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str
+    exclude_suspect: bool = False
+
+
 #: Registered onto `Executor.schemas` at wiring (D95); `src/mediation/` never imports this module.
 GRANULAR_SCHEMAS: dict[str, type[BaseModel]] = {
     "search_hub": SearchHubArgs,
@@ -63,4 +70,9 @@ GRANULAR_SCHEMAS: dict[str, type[BaseModel]] = {
     "get_span": GetSpanArgs,
     "get_digest": GetDigestArgs,
     "hub_status": HubStatusArgs,
+}
+
+#: D106. `approve_fetch`'s schema arrives with `propose`/`approve`.
+CONSULT_SCHEMAS: dict[str, type[BaseModel]] = {
+    "ask_hub": AskHubArgs,
 }

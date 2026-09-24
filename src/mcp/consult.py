@@ -1,0 +1,166 @@
+"""`ask_hub`'s handler: opens a `kind='consult'` run, drives `src.consult.graph.run_consult`, and
+assembles the trace shape (design.md §V.3, D106, D109). Bound to `Executor.consult_handler`
+(`src/mediation/executor.py`) at `serve` boot, so `src/mcp/server.py` stays error-mapping only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from src.consult.graph import run_consult
+from src.consult.ladder import Readiness
+from src.consult.scorer import CITATION_SCORER_VERSION
+from src.hub.models import RunStep
+from src.hub.runs import append_steps, finish_run, start_run
+from src.ingest.anchor import ANCHOR_RULES_VERSION
+from src.mediation.budget import TrajectoryBudget
+from src.mediation.executor import CallFailed
+from src.mediation.trace import totals_from_steps
+from src.mediation.wiring import build as build_wiring
+from src.prompts.registry import prompt_set_version
+from src.settings import Settings
+from src.telemetry import new_run_id, scope
+
+
+@dataclass(frozen=True)
+class ConsultDeps:
+    """Bound once at `serve` boot (D107). `settings is None` means the environment is incomplete."""
+
+    settings: Settings | None
+    missing: list[str]
+    conn: sqlite3.Connection | None
+    session_run_id: str
+    code_rev: str
+
+
+def _output_json(result: Any, *, partial: bool) -> dict[str, Any]:
+    """`run.output_json` (D109): the citation-validity scorer reads this column."""
+    return {
+        "question": result.question,
+        "answer": result.answer,
+        "assertions": [
+            {"idx": i, "text": a.text, "tag": a.tag, "citations": a.citations}
+            for i, a in enumerate(result.assertions)
+        ],
+        "citations": [
+            {
+                "idx": i, "span_id": c.span_id, "claim_id": c.claim_id, "quote": c.quote,
+                "paper_id": c.paper_id, "locator": c.locator, "locator_kind": c.locator_kind,
+                "suspect": c.suspect, "paper_partial": c.paper_partial, "resolves": c.resolves,
+                "issued": c.issued, "quote_locates": c.quote_locates, "quote_floor": c.quote_floor,
+                "valid": c.valid, "invalid_reason": c.invalid_reason,
+            }
+            for i, c in enumerate(result.citations)
+        ],
+        "citation_scorer_version": CITATION_SCORER_VERSION,
+        "anchor_rules_version": ANCHOR_RULES_VERSION,
+        "degradation_rung": result.rung,
+        "partial": partial,
+        "proposals": result.proposals,
+        "judge_verdict": result.judge_verdict,
+        "judge_gaps": result.judge_gaps,
+    }
+
+
+async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
+    """Raises `CallFailed` for a keyless (D107) or hub-unreadable session, so the one row this call
+    writes on the caller's own run carries the reason - no consult run is opened for either."""
+    if deps.settings is None:
+        raise CallFailed(f"model_unavailable: {', '.join(deps.missing)}")
+    if deps.conn is None:
+        raise CallFailed("hub_unavailable: no hub connection bound to this session")
+
+    question = args["question"]
+    settings = deps.settings
+    run_id = new_run_id()
+    budget = TrajectoryBudget(
+        max_steps=settings.consult_max_steps, max_wall_s=settings.consult_max_wall_s,
+        max_tokens=settings.consult_max_tokens, max_usd=settings.consult_budget_usd(),
+    )
+    wiring = build_wiring(
+        run_id=run_id, provider=settings.provider, tier_cheap_model=settings.tier_cheap_model,
+        tier_deep_model=settings.tier_deep_model, base_url=settings.provider_base_url,
+        api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
+        rate_card_path=settings.rate_card_path, budget=budget, dry_run=False,
+    )
+    executor = wiring.executor
+    executor.hub_conn = deps.conn
+    executor.retriever_limit = settings.retriever_limit
+
+    # Settings.from_env already required provider, both tier models and the key, and deps.conn is
+    # not None past the guard above, so every readiness axis but budget is already established.
+    snapshot = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+
+    started = time.monotonic()
+    with scope(run_id=run_id):
+        start_run(
+            deps.conn, run_id=run_id, kind="consult",
+            target="question:" + hashlib.sha256(question.encode("utf-8")).hexdigest()[:16],
+            config_version=settings.config_version("consult"),
+            prompt_set_version=prompt_set_version("consult"),
+            code_rev=deps.code_rev, rate_card=wiring.rate_card, retriever="fts5",
+            parent_run_id=deps.session_run_id,
+        )
+
+        def persist_step(row: RunStep) -> None:
+            append_steps(deps.conn, [row])  # type: ignore[arg-type]
+
+        executor.on_step = persist_step
+
+        try:
+            result = await run_consult(
+                question, executor, subquestion_cap=settings.consult_subquestion_cap,
+                temperature=settings.temperature,
+                plan_max_output_tokens=settings.max_output_tokens,
+                worker_max_output_tokens=settings.max_output_tokens,
+                judge_max_output_tokens=settings.max_output_tokens,
+                synthesize_max_output_tokens=settings.consolidate_max_output_tokens,
+                readiness=snapshot,
+            )
+        except Exception as exc:
+            # A consult run left running by an exception is the P2-F4 defect class repeated: close
+            # it as failed with whatever steps it left, then report the failure on the caller's row.
+            finish_run(
+                deps.conn, run_id, status="failed", totals=totals_from_steps(executor.steps), partial=True,
+            )
+            raise CallFailed(f"consult_failed: {exc}") from exc
+
+        totals = totals_from_steps(executor.steps, degradation_rung=result.rung)
+        wall_ms = round((time.monotonic() - started) * 1000, 3)
+        partial = executor.ledger.tripped is not None
+        output = _output_json(result, partial=partial)
+        finish_run(
+            deps.conn, run_id, status="completed", totals=totals, partial=partial,
+            output_json=json.dumps(output),
+        )
+
+    degraded = sorted({s.degraded_capability for s in executor.steps if s.degraded_capability})
+
+    return {
+        "answer": output["answer"],
+        "assertions": output["assertions"],
+        "citations": output["citations"],
+        "proposals": output["proposals"],
+        "trace": {
+            "run_id": run_id,
+            "session_run_id": deps.session_run_id,
+            "steps": totals.steps,
+            "tokens_by_tier": {
+                "cheap": totals.cheap_prompt_tokens + totals.cheap_completion_tokens,
+                "deep": totals.deep_prompt_tokens + totals.deep_completion_tokens,
+            },
+            "usd_actual": totals.usd_actual,
+            "usd_notional": totals.usd_notional,
+            "usd_notional_unpriced": totals.usd_notional_unpriced,
+            "rate_card": wiring.rate_card,
+            "wall_ms": wall_ms,
+            "degradation_rung": result.rung,
+            "degraded_capabilities": degraded,
+            "partial": partial,
+        },
+    }

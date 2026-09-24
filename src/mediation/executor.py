@@ -4,7 +4,7 @@ Every model call goes through here as `executor.call("model.complete", ...)` wit
 capability and a budget lease (D3), so there is no code path that spends tokens without leaving a
 `run_step`. The same code in every phase; what arrives later is steps inside `decide()` (D24).
 
-Only this package imports `src/providers/` — asserted by a grep test, not by convention.
+Only this package imports `src/providers/` - asserted by a grep test, not by convention.
 """
 
 from __future__ import annotations
@@ -57,12 +57,28 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "consolidate": frozenset({"model.complete:deep"}),
     # EGRESS. decide() step 6 allows it only on a byte-identical operator target (docs/03 §IV).
     "fetch": frozenset({"fetch"}),
-    # READ only, no model (D4): the B1/B2 granular MCP tools. hub_status is out of scope for B1
-    # (readiness, D101/D15) and is added when it is built.
+    # READ only, no model (D4): the granular MCP tools.
     "mcp.granular": frozenset(
         {"search_hub", "list_papers", "get_paper", "get_claim", "get_span", "get_digest", "hub_status"}
     ),
+    # ask_hub is one mediated call on the session run (D106): decide() step 2 validates it against
+    # AskHubArgs, exactly like a granular tool, before the executor opens its own consult run.
+    "mcp.consult": frozenset({"ask_hub"}),
+    # Consult graph nodes (§V.2). plan/judge think, never touch the hub. worker is READ-only, a
+    # subset of mcp.granular's tools (§V.2's worker description). synthesize is deep tier (node 4a).
+    "plan": frozenset({"model.complete:cheap"}),
+    "worker": frozenset({"model.complete:cheap", "search_hub", "get_span", "get_claim", "get_digest"}),
+    "judge": frozenset({"model.complete:cheap"}),
+    # The citation-validity scorer (§V.2 step 8, D109): re-reads a model-cited id through the run's
+    # own proxy, so an unissued id is a deny:identity row rather than a second, parallel check.
+    "score": frozenset({"get_span", "get_claim", "get_paper"}),
 }
+
+#: The granular READ tools' dispatch, shared by any node that holds them (mcp.granular, and P3's
+#: worker): the read path and the ids it issues do not depend on which node called it.
+_GRANULAR_TOOLS = frozenset(
+    {"search_hub", "list_papers", "get_paper", "get_claim", "get_span", "get_digest"}
+)
 
 #: Tools that never write a `run_step` row, allowed or denied: `hub_status` is the probe that says
 #: whether a row can be written at all, so a row that exists in one failure mode and not another would
@@ -82,6 +98,9 @@ class ModelCompleteArgs(BaseModel):
     max_output_tokens: int
     temperature: float
     output_schema: dict[str, Any] | None = None
+    #: Tool definitions for a bounded tool loop (P3's consult `worker`, D39's untested surface).
+    #: `Response.tool_calls` carries what the model asked to call.
+    tools: list[dict[str, Any]] | None = None
     reasoning_effort: str | None = None
     usd_estimate: float | None = None
     prompt_id: str | None = None
@@ -94,7 +113,7 @@ class FetchArgs(BaseModel):
 
 #: Every tool the executor can dispatch has a pydantic argument model (D95); a tool with none here
 #: is `deny:schema` at decide() step 2, closing the `unknown_tool` no-row path structurally. Granular
-#: tool models are registered by `src/mcp/` at wiring — this package never imports `src/mcp/`.
+#: tool models are registered by `src/mcp/` at wiring - this package never imports `src/mcp/`.
 DEFAULT_SCHEMAS: dict[str, type[BaseModel]] = {
     "model.complete:cheap": ModelCompleteArgs,
     "model.complete:deep": ModelCompleteArgs,
@@ -135,7 +154,9 @@ class Executor:
     retriever_limit: int | None = None
     #: Nodes whose calls carry a `RunState`-shaped identity, so decide() step 3 applies to them
     #: (D96 ruling 3, D105). An ingest node passes state_ids=None and is exempt by construction.
-    nodes_with_state: frozenset[str] = frozenset({"mcp.granular"})
+    #: `worker`/`score` are included: a consult run's issued set is scoped to its own executor
+    #: instance, one executor per consult run, so no separate per-run bookkeeping is needed.
+    nodes_with_state: frozenset[str] = frozenset({"mcp.granular", "worker", "score"})
     #: The session's issued-id set (D105), keyed by kind: paper, claim, span, finding. Mutated as
     #: tool results come back; never persisted, a new session starts empty.
     issued_ids: dict[str, set[int]] = field(default_factory=dict)
@@ -148,12 +169,16 @@ class Executor:
     on_step: Callable[[RunStep], None] | None = None
     #: `hub_status`'s readiness probe, bound by `serve` (D101). None for every other run.
     status_probe: Callable[[], dict[str, Any]] | None = None
+    #: `ask_hub`'s handler, bound by `serve` (D106): opens and closes its own `kind='consult'` run.
+    #: None on every session that never binds it (every run but a session with a complete
+    #: environment) and on every non-session run.
+    consult_handler: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
 
     def proxy(self, node: str) -> ToolProxy:
         return ToolProxy(node=node, executor=self)
 
     def note(self, node: str, tool: str, **extra: Any) -> None:
-        """A trace row for an event that made no call and asked no decision — e.g. D47 item 5's
+        """A trace row for an event that made no call and asked no decision - e.g. D47 item 5's
         `consolidate:skipped-partial` marker. Every check `decide()` would run on a call is moot
         here, so this bypasses it rather than fabricate a verdict; `_row` is the same writer a real
         call uses."""
@@ -184,18 +209,45 @@ class Executor:
         if tool == "fetch":
             return await self._fetch(node, tool, args, verdict)
 
-        if node == "mcp.granular" and tool == "hub_status":
+        if tool == "hub_status":
             if self.status_probe is None:
                 raise CallFailed("hub_status: no readiness probe bound to this session")
             return self.status_probe()
 
-        if node == "mcp.granular":
+        if tool in _GRANULAR_TOOLS:
             return await self._granular(node, tool, args, verdict)
+
+        if tool == "ask_hub":
+            return await self._ask_hub(node, tool, args, verdict)
 
         raise Denied(Decision(verdict="deny", reason="unknown_tool"))
 
+    async def _ask_hub(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> Any:
+        """One `run_step` row on the caller's own run (D106): `consult_handler` opens and closes a
+        separate `kind='consult'` run and returns its result; a missing handler or a keyless
+        environment (D107) is `error='model_unavailable: ...'` on this row, no consult row at all."""
+        if self.consult_handler is None:
+            self._row(node, tool, args, verdict, error="model_unavailable: no consult handler bound to this session")
+            raise CallFailed("model_unavailable: no consult handler bound to this session")
+
+        started = time.monotonic()
+        try:
+            result = await self.consult_handler(args)
+        except CallFailed as exc:
+            self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started), error=str(exc))
+            raise
+        self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started))
+        return result
+
+    def supports_system_role(self, tier: str) -> bool:
+        """Whether `tier`'s bound provider honors a `system` message, without exposing the provider
+        or its capability type to a caller outside mediation (invariant 1). Providerless (a keyless
+        session) reports True: there is nothing to degrade against."""
+        provider = self.providers.get(tier)
+        return True if provider is None else provider.caps.supports_system_role
+
     async def _granular(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> dict[str, Any]:
-        """A READ dispatch, writing a row on every exit — allow, hub error — the deny path already
+        """A READ dispatch, writing a row on every exit - allow, hub error - the deny path already
         wrote its row above."""
         started = time.monotonic()
         try:
@@ -321,6 +373,7 @@ class Executor:
             max_output_tokens=args["max_output_tokens"],
             temperature=args["temperature"],
             output_schema=args.get("output_schema"),
+            tools=args.get("tools"),
             reasoning_effort=args.get("reasoning_effort") or None,
         )
 
@@ -425,8 +478,8 @@ class Executor:
 
 
 class CallFailed(RuntimeError):
-    """The provider failed. Raised in place of a provider-package exception so callers — the ingest
-    nodes especially — never import `src/providers/` to handle one (invariant 1).
+    """The provider failed. Raised in place of a provider-package exception so callers - the ingest
+    nodes especially - never import `src/providers/` to handle one (invariant 1).
 
     `fatal` marks a failure no retry and no other unit of work can survive: a bad key fails every
     call identically, so holding each section in turn spends the rate limiter and the wall clock to

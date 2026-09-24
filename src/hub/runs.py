@@ -31,14 +31,19 @@ def start_run(
     rate_card: str | None = None,
     eval_arm: str | None = None,
     resumed_from: str | None = None,
+    parent_run_id: str | None = None,
 ) -> None:
-    """Open a run. The four version ids are required: a row without them is not comparable."""
+    """Open a run. The four version ids are required: a row without them is not comparable.
+
+    `parent_run_id` is the run that opened this one (session -> consult, resume run -> spawned
+    ingest), migration 008 (D106).
+    """
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
             "INSERT INTO run (id, kind, target, started_at, status, config_version, prompt_set_version, "
-            "code_rev, retriever, rate_card, eval_arm, resumed_from) "
-            "VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)",
+            "code_rev, retriever, rate_card, eval_arm, resumed_from, parent_run_id) "
+            "VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run_id,
                 kind,
@@ -51,6 +56,7 @@ def start_run(
                 rate_card,
                 eval_arm,
                 resumed_from,
+                parent_run_id,
             ),
         )
         conn.commit()
@@ -105,7 +111,7 @@ def finish_run(
 
     `proposed` is the per-kind count of rows the model offered, the reject rate's denominator
     (P0-D5). Absent, the columns stay 0, which reads as "this run counted nothing", not as "nothing
-    was proposed" — an ingest always passes it.
+    was proposed" - an ingest always passes it.
     """
     offered = proposed or {}
     conn.execute("BEGIN IMMEDIATE")

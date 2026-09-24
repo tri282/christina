@@ -1,8 +1,8 @@
 """Runtime configuration, and the answer-affecting split `config_version` is hashed from.
 
 Every field is in exactly one of ANSWER_AFFECTING or OPERATIONAL, asserted by a test (D11). That
-catches the failure a versioned-config facade would exist to prevent — a knob added later and never
-classified — without building the facade. A plain pydantic BaseModel with from_env(); no
+catches the failure a versioned-config facade would exist to prevent - a knob added later and never
+classified - without building the facade. A plain pydantic BaseModel with from_env(); no
 pydantic-settings dependency (D17). See docs/04-data-model.md §III.
 """
 
@@ -17,29 +17,55 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from src.ingest.consolidate_rules import CONSOLIDATION_RULES_VERSION
 
-#: Knobs that can change an answer. Hashed into `config_version` and stamped on every run.
-ANSWER_AFFECTING = frozenset(
+#: Fields both graphs' answers depend on (D111): provider, tier models, base url, temperature,
+#: reasoning effort. Appear in both ANSWER_AFFECTING_INGEST and ANSWER_AFFECTING_CONSULT.
+_ANSWER_AFFECTING_SHARED = frozenset(
     {
         "provider",
         "tier_cheap_model",
         "tier_deep_model",
         "provider_base_url",
         "temperature",
-        "max_output_tokens",
-        "section_char_floor",
-        "section_char_ceiling",
-        "retriever_limit",
-        "consolidation_rules_version",
-        #: The `digest`/`merge` calls' own output ceiling — separate from `max_output_tokens`
-        #: (extract's), because a per-paper cluster listing is a different shape of call.
-        "consolidate_max_output_tokens",
         #: D75: unset means "send nothing", byte-identical to the pre-D75 request. low|medium|high
         #: is the pre-registered fallback arm if D77 fails on gpt-oss-120b at unset.
         "reasoning_effort",
     }
 )
 
-#: Knobs that cannot. Excluded from `config_version` so an operational change never splits a metric.
+#: Knobs that can change an ingest answer. Hashed into prompt_set_version("ingest")'s sibling
+#: config_version("ingest") and stamped on every ingest/consolidate run (D111). Unchanged from the
+#: pre-P3 ANSWER_AFFECTING set, so every existing ingest row's stamp stays comparable.
+ANSWER_AFFECTING_INGEST = _ANSWER_AFFECTING_SHARED | frozenset(
+    {
+        "max_output_tokens",
+        "section_char_floor",
+        "section_char_ceiling",
+        "retriever_limit",
+        "consolidation_rules_version",
+        #: The `digest`/`merge` calls' own output ceiling - separate from `max_output_tokens`
+        #: (extract's), because a per-paper cluster listing is a different shape of call.
+        "consolidate_max_output_tokens",
+    }
+)
+
+#: Knobs that can change a consult answer. Stamped as config_version("consult") on every consult run
+#: (D111). The sub-question cap is a hard truncation in code (design.md §V.2), so a change to it
+#: changes what a consult can even attempt. `max_output_tokens`/`consolidate_max_output_tokens` are
+#: reused from the ingest set (plan/worker/judge and synthesize's own output ceilings respectively):
+#: the consult graph reads both, so both are answer-affecting here too.
+ANSWER_AFFECTING_CONSULT = _ANSWER_AFFECTING_SHARED | frozenset(
+    {
+        "consult_subquestion_cap",
+        "consult_loop_n",
+        "consult_max_proposals",
+        "max_output_tokens",
+        "consolidate_max_output_tokens",
+    }
+)
+
+#: Knobs that cannot change either graph's answer. Excluded from both config_version()s so an
+#: operational change never splits a metric. Budget ceilings and the consult fan-out bound are here
+#: (D108): a ceiling is stamped by its effect (a trip, `partial`), never by its value.
 OPERATIONAL = frozenset(
     {
         "hub_path",
@@ -50,6 +76,15 @@ OPERATIONAL = frozenset(
         "log_level",
         "rate_card_path",
         "fanout_limit",
+        "consult_fanout_limit",
+        "consult_max_steps",
+        "consult_max_wall_s",
+        "consult_max_tokens",
+        "consult_max_usd",
+        "ingest_max_steps",
+        "ingest_max_wall_s",
+        "ingest_max_tokens",
+        "ingest_max_usd",
     }
 )
 
@@ -87,6 +122,38 @@ class Settings(BaseModel):
     #: as the rate-limit and budget ceilings: every caller states its own.
     fanout_limit: int
 
+    #: The plan node's sub-question cap: a hard truncation in code, not a prompt request (design.md
+    #: §V.2). No default (values in `env.baseten.example.sh`, annotated there).
+    consult_subquestion_cap: int
+    #: The per-worker-trajectory repeat-memo threshold, `decide()` step 4 (design.md §VI.4).
+    consult_loop_n: int
+    #: `propose`'s cap on proposals per consult (design.md §V.2 node 4b).
+    consult_max_proposals: int
+    #: Worker fan-out concurrency bound (OPERATIONAL: it bounds *how* the answer is computed, not
+    #: what it says).
+    consult_fanout_limit: int
+
+    #: The four consult ceilings (D108, operator 2026-09-24): consult_max_steps=40,
+    #: consult_max_wall_s=600, consult_max_tokens=150000, consult_max_usd=0.05, per consult run.
+    consult_max_steps: int
+    consult_max_wall_s: float
+    consult_max_tokens: int
+    #: '' means None (D108's convention): no dollar ceiling, only steps/wall/tokens gate.
+    consult_max_usd: str
+    #: The spawned ingest's own ceilings (D108): ingest_max_usd=0.05 per paper, operator-stated;
+    #: steps/wall/tokens are open per D108 (values in `env.baseten.example.sh`, annotated there).
+    ingest_max_steps: int
+    ingest_max_wall_s: float
+    ingest_max_tokens: int
+    ingest_max_usd: str
+
+    @field_validator("consult_max_usd", "ingest_max_usd")
+    @classmethod
+    def _max_usd_empty_or_float(cls, value: str) -> str:
+        if value != "":
+            float(value)  # raises ValueError on anything that is not '' or a number (D108)
+        return value
+
     @field_validator("reasoning_effort")
     @classmethod
     def _reasoning_effort_known(cls, value: str) -> str:
@@ -110,16 +177,23 @@ class Settings(BaseModel):
             raise ValueError(f"missing environment variables: {', '.join(_env_name(m) for m in missing)}")
         return cls.model_validate({name: source[_env_name(name)] for name in cls.model_fields})
 
-    def answer_affecting(self) -> dict[str, Any]:
-        return {name: getattr(self, name) for name in sorted(ANSWER_AFFECTING)}
+    def answer_affecting(self, graph: str) -> dict[str, Any]:
+        fields = ANSWER_AFFECTING_INGEST if graph == "ingest" else ANSWER_AFFECTING_CONSULT
+        return {name: getattr(self, name) for name in sorted(fields)}
 
-    def config_version(self) -> str:
-        """A stable hash over the answer-affecting fields only.
+    def config_version(self, graph: str) -> str:
+        """A stable hash over `graph`'s answer-affecting fields only (D111).
 
         Sorted keys and a separator-fixed dump, so the id moves only when a value moves.
         """
-        payload = json.dumps(self.answer_affecting(), sort_keys=True, separators=(",", ":"))
+        payload = json.dumps(self.answer_affecting(graph), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+    def consult_budget_usd(self) -> float | None:
+        return None if self.consult_max_usd == "" else float(self.consult_max_usd)
+
+    def ingest_spawn_budget_usd(self) -> float | None:
+        return None if self.ingest_max_usd == "" else float(self.ingest_max_usd)
 
 
 def _env_name(field: str) -> str:

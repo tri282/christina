@@ -196,9 +196,19 @@ def test_on_call_tool_body_is_one_executor_call_plus_error_mapping():
     assert executor_calls == 1
 
 
-def test_import_boundary_mcp_reaches_the_hub_only_through_the_executor():
+def test_import_boundary_mcp_reaches_the_spine_only_through_the_executor():
+    """Granular reads and every model/tool call still route only through the executor. `ask_hub`'s
+    handler (`src/mcp/consult.py`, bound to `Executor.consult_handler`, D106) is the one exception:
+    it opens and closes its own `kind='consult'` run, so `src/mcp/` gains a narrow, explicit
+    trace-write path (`src.hub.runs`, `src.hub.models`) - the same functions `src/cli.py` already
+    calls directly for `ingest`/`serve`. `src.hub.write` (the spine) stays forbidden here, and
+    `test_import_boundaries.py` asserts that globally."""
+    allowed_hub_imports = {"src.hub.runs", "src.hub.models"}
     for path in Path("src/mcp").rglob("*.py"):
-        assert "src.hub" not in path.read_text(encoding="utf-8"), f"{path} imports src.hub"
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("src.hub"):
+                assert node.module in allowed_hub_imports, f"{path} imports {node.module}"
 
 
 def test_every_result_row_carrying_a_span_carries_suspect():

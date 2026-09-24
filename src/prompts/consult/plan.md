@@ -1,0 +1,22 @@
+---
+prompt_id: plan
+prompt_version: 1
+tier: cheap
+---
+You are planning how to answer one question from a hub of ingested AI/CS papers.
+
+Break the question into 1 to {cap} independent sub-questions that, taken together, cover it. A
+question already narrow enough to answer directly is its own single sub-question - do not split for
+the sake of splitting.
+
+For each sub-question, state which kind of evidence would answer it: `claim` (an assertion, result or
+limitation), `method` (a named component or algorithm), `entity` (a person, dataset or system named in
+the papers), or `prose` (background text, never itself citable).
+
+Return JSON only, matching this shape:
+{"sub_questions": [{"text": "...", "expected_evidence": "claim"}]}
+
+Question:
+<<<QUESTION:{nonce}
+{question}
+QUESTION:{nonce}>>>

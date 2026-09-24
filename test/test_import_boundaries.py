@@ -64,3 +64,12 @@ def test_no_package_imports_mediation(package):
     """The chokepoint depends on its parts; a part depending back would let it be bypassed."""
     for path in (SRC / package).rglob("*.py"):
         assert "src.mediation" not in path.read_text(encoding="utf-8"), f"{path} imports src.mediation"
+
+
+def test_consult_never_imports_a_hub_write_function():
+    """design.md §V.2: consult is read-only against the spine by construction. `src.hub.write` is
+    the one module that can insert spine rows; `src/consult/` never reaches it, directly or through
+    the trace writer (`src.hub.runs`, a different module - importing it is fine, it only ever
+    appends `run`/`run_step` rows)."""
+    importers = modules_importing("src.hub.write")
+    assert not any(package_of(p) == "consult" for p in importers)
