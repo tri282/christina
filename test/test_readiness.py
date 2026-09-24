@@ -62,3 +62,9 @@ def test_the_key_value_never_reaches_the_record(tmp_path):
     r = readiness(_env(_hub(tmp_path)))
     assert r.settings.api_key_present is True
     assert KEY not in json.dumps(dataclasses.asdict(r))
+
+
+def test_a_deliberately_empty_setting_is_present_not_missing(tmp_path):
+    """`CHRISTINA_REASONING_EFFORT=''` means "send no field"; `Settings.from_env` accepts it too."""
+    r = readiness(_env(_hub(tmp_path), CHRISTINA_REASONING_EFFORT=""))
+    assert "CHRISTINA_REASONING_EFFORT" not in r.settings.missing
