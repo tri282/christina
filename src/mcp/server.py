@@ -63,11 +63,8 @@ def build_server(executor: Executor) -> Server:
         args = dict(params.arguments or {})
         try:
             result = await executor.proxy("mcp.granular").call(params.name, **args)
-        except Denied as exc:
-            return _error(exc.decision.decision, str(exc))
-        except CallFailed as exc:
-            reason = "not_found" if str(exc).startswith("not_found") else "hub_unavailable"
-            return _error(reason, str(exc))
+        except (Denied, CallFailed) as exc:
+            return _error(str(exc))
 
         return types.CallToolResult(content=[types.TextContent(type="text", text=_to_text(result))])
 
@@ -82,9 +79,10 @@ def _to_text(result: object) -> str:
     return json.dumps(result, default=str)
 
 
-def _error(reason: str, message: str) -> types.CallToolResult:
+def _error(text: str) -> types.CallToolResult:
+    """`text` already leads with its reason (`deny:identity`, `not_found: ...`, `hub_unavailable: ...`)."""
     return types.CallToolResult(
-        content=[types.TextContent(type="text", text=f"{reason}: {message}")],
+        content=[types.TextContent(type="text", text=text)],
         is_error=True,
     )
 

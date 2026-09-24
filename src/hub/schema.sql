@@ -271,7 +271,7 @@ CREATE TABLE run_step (
     usd_actual          REAL,
     usd_notional        REAL,
     degraded_capability TEXT,
-    latency_ms          INTEGER,
+    latency_ms          INTEGER,  -- holds fractional ms as REAL (INTEGER affinity keeps non-integral values)
     error               TEXT,
     created_at          TEXT    NOT NULL,
     PRIMARY KEY (run_id, seq)

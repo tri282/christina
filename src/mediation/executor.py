@@ -181,17 +181,17 @@ class Executor:
         except LookupError as exc:
             self._row(
                 node, tool, args, verdict,
-                latency_ms=int((time.monotonic() - started) * 1000), error="not_found",
+                latency_ms=_elapsed_ms(started), error="not_found",
             )
             raise CallFailed(f"not_found: {exc}") from exc
-        except (CallFailed, sqlite3.Error) as exc:
-            self._row(
-                node, tool, args, verdict,
-                latency_ms=int((time.monotonic() - started) * 1000), error="hub_unavailable",
-            )
+        except CallFailed:
+            self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started), error="hub_unavailable")
+            raise
+        except sqlite3.Error as exc:
+            self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started), error="hub_unavailable")
             raise CallFailed(f"hub_unavailable: {exc}") from exc
 
-        self._row(node, tool, args, verdict, latency_ms=int((time.monotonic() - started) * 1000))
+        self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started))
         for kind, value in ids:
             self.issued_ids.setdefault(kind, set()).add(value)
         return result
@@ -263,13 +263,13 @@ class Executor:
         except ProviderError as exc:
             self._row(
                 node, tool, args, verdict,
-                latency_ms=int((time.monotonic() - started) * 1000), error=str(exc),
+                latency_ms=_elapsed_ms(started), error=str(exc),
             )
             raise CallFailed(str(exc), status=getattr(exc, "status", None)) from exc
 
         self._row(
             node, tool, args, verdict,
-            latency_ms=int((time.monotonic() - started) * 1000),
+            latency_ms=_elapsed_ms(started),
         )
         return result
 
@@ -313,7 +313,7 @@ class Executor:
             self._row(
                 node, tool, args, verdict, tier=tier, model=provider.model,
                 prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
-                latency_ms=int((time.monotonic() - started) * 1000),
+                latency_ms=_elapsed_ms(started),
                 error=f"cancelled on {self.ledger.tripped or 'signal'}",
                 usage_estimated=True, worker_idx=worker_idx,
             )
@@ -325,7 +325,7 @@ class Executor:
             self._row(
                 node, tool, args, verdict, tier=tier, model=provider.model,
                 prompt_id=args.get("prompt_id"), prompt_version=args.get("prompt_version"),
-                latency_ms=int((time.monotonic() - started) * 1000), error=str(exc),
+                latency_ms=_elapsed_ms(started), error=str(exc),
                 usage_estimated=True, worker_idx=worker_idx,
             )
             failure = CallFailed(str(exc), status=getattr(exc, "status", None))
@@ -346,7 +346,7 @@ class Executor:
             usd_actual=response.usage.cost.usd_actual,
             usd_notional=response.usage.cost.usd_notional,
             degraded_capability=",".join(response.degraded_capabilities) or None,
-            latency_ms=int((time.monotonic() - started) * 1000),
+            latency_ms=_elapsed_ms(started),
             worker_idx=worker_idx,
         )
         return response
@@ -443,6 +443,11 @@ def _args_hash(args: dict[str, Any]) -> str:
 
     payload = json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _elapsed_ms(started: float) -> float:
+    """Milliseconds since `started`, to the microsecond: a granular read finishes well under 1 ms."""
+    return round((time.monotonic() - started) * 1000, 3)
 
 
 def _frozen(issued: dict[str, set[int]]) -> dict[str, frozenset[int]]:

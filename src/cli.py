@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -293,6 +294,16 @@ def serve(args: argparse.Namespace) -> int:
 
         executor.on_step = persist_step
         status = "running"
+        terminated: list[int] = []
+
+        def on_sigterm(signum: int, frame: object) -> None:
+            terminated.append(signum)
+            raise SystemExit(0)
+
+        # Claude Code ends a stdio server with SIGTERM, not always a clean EOF; without this the
+        # finally below never runs and the session run stays `running` with no totals (P2-F4).
+        signal.signal(signal.SIGTERM, on_sigterm)
+        signal.signal(signal.SIGINT, on_sigterm)
         try:
             asyncio.run(mcp_serve(executor))
             status = "completed"
@@ -300,7 +311,16 @@ def serve(args: argparse.Namespace) -> int:
             logger.exception("serve failed")
             status = "failed"
         finally:
+            if terminated and status == "running":
+                status = "completed"
             finish_run(conn, run_id, status=status, totals=totals_from_steps(executor.steps), partial=False)
+            if terminated:
+                # The signal surfaces wrapped in the SDK's task group, and its stdin reader thread
+                # stays blocked on fd 0, holding the interpreter open at shutdown. The run is
+                # finished; exit hard.
+                conn.close()
+                logging.shutdown()
+                os._exit(0)
 
     conn.close()
     return 0 if status != "failed" else 1

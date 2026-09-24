@@ -177,7 +177,7 @@ class RunStep:
     usd_actual: float | None = None
     usd_notional: float | None = None
     degraded_capability: str | None = None
-    latency_ms: int | None = None
+    latency_ms: float | None = None
     error: str | None = None
 
 
