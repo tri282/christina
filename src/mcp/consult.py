@@ -18,6 +18,7 @@ from src.consult.scorer import CITATION_SCORER_VERSION
 from src.hub.models import RunStep
 from src.hub.runs import append_steps, finish_run, start_run
 from src.ingest.anchor import ANCHOR_RULES_VERSION
+from src.mcp.models import GRANULAR_SCHEMAS
 from src.mediation.budget import TrajectoryBudget
 from src.mediation.executor import CallFailed
 from src.mediation.trace import totals_from_steps
@@ -89,6 +90,7 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
         rate_card_path=settings.rate_card_path, budget=budget, dry_run=False,
     )
     executor = wiring.executor
+    executor.schemas |= GRANULAR_SCHEMAS
     executor.hub_conn = deps.conn
     executor.retriever_limit = settings.retriever_limit
 

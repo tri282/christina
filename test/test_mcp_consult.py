@@ -156,3 +156,20 @@ def test_a_run_consult_exception_closes_the_run_as_failed(hub, monkeypatch):
 def test_askhubargs_accepts_exclude_suspect():
     args = AskHubArgs(question="q", exclude_suspect=True)
     assert args.exclude_suspect is True
+
+
+def test_the_consult_executor_validates_worker_tools(hub, monkeypatch):
+    """The executor `ask_hub` builds must carry the granular schemas: without them decide() step 2
+    denies every worker `search_hub` as `deny:schema` (P3-F3)."""
+    seen = {}
+
+    async def probing_run_consult(question, executor, **kwargs):
+        seen["hits"] = await executor.call("worker", "search_hub", {"query": "attention"})
+        raise RuntimeError("stop after the probe")
+
+    monkeypatch.setattr(mcp_consult, "run_consult", probing_run_consult)
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=hub, session_run_id=None, code_rev="abc")
+
+    with pytest.raises(CallFailed):
+        asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+    assert "hits" in seen
