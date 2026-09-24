@@ -1,0 +1,192 @@
+"""P2 B1 offline tests: the granular hub reads, the executor's granular dispatch, decide() step 2/3
+end to end, canonical args_hash, and the static shape of every `src/mcp/` tool body."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import inspect
+from pathlib import Path
+
+import pytest
+
+from src.hub.db import open_hub
+from src.hub.models import FindingInput
+from src.hub.read import get_claim_detail, get_digest, get_paper_detail, get_span_detail
+from src.hub.runs import start_run
+from src.hub.write import persist, replace_findings
+from src.mcp import server as mcp_server
+from src.mcp.models import GRANULAR_SCHEMAS
+from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.executor import (
+    CAPABILITIES,
+    DEFAULT_SCHEMAS,
+    CallFailed,
+    Denied,
+    Executor,
+)
+from test.test_write import record
+
+BUSY_TIMEOUT_MS = 5_000
+BUDGET = TrajectoryBudget(max_steps=0, max_wall_s=0.0, max_tokens=0, max_usd=0.0)
+
+
+@pytest.fixture
+def hub(tmp_path):
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    paper_id = persist(conn, record())
+    start_run(
+        conn, run_id="r1", kind="ingest", target="x.pdf",
+        config_version="c1", prompt_set_version="p1", code_rev="abc",
+    )
+    claim_id = conn.execute("SELECT id FROM claim WHERE paper_id = ?", (paper_id,)).fetchone()["id"]
+    span_id = conn.execute("SELECT span_id FROM claim WHERE id = ?", (claim_id,)).fetchone()["span_id"]
+    replace_findings(
+        conn, paper_id, "r1", [claim_id],
+        [FindingInput(
+            text="Attention suffices.", kind="verbatim", role="result", rules_version="cr5",
+            claim_indices=[0], canonical_claim_index=0, title="Finding",
+        )],
+    )
+    conn.execute(
+        "INSERT INTO suspect_span (span_id, run_id, rule, matched_text, severity, created_at) "
+        "VALUES (?, 'r1', 'exfiltration', 'x', 'low', '2026-09-24T00:00:00Z')", (span_id,),
+    )
+    conn.commit()
+    yield conn, paper_id, claim_id, span_id
+    conn.close()
+
+
+def executor(conn) -> Executor:
+    return Executor(
+        run_id="s1", providers={}, ledger=BudgetLedger(BUDGET),
+        schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=conn,
+    )
+
+
+def call(ex, tool, **args):
+    return asyncio.run(ex.call("mcp.granular", tool, args))
+
+
+# --- hub read functions ------------------------------------------------------
+
+def test_get_span_detail_carries_suspect(hub):
+    conn, _, _, span_id = hub
+    detail = get_span_detail(conn, span_id)
+    assert detail is not None and detail.suspect is True
+
+
+def test_get_claim_detail_carries_its_finding_id(hub):
+    conn, _, claim_id, _ = hub
+    detail = get_claim_detail(conn, claim_id)
+    assert detail is not None and detail.finding_id is not None
+
+
+def test_get_paper_detail_carries_its_methods(hub):
+    conn, paper_id, _, _ = hub
+    detail = get_paper_detail(conn, paper_id)
+    assert detail is not None
+    assert detail.method_count == 1
+    assert len(detail.methods) == 1
+
+
+def test_get_digest_returns_the_finding_with_its_support(hub):
+    conn, paper_id, claim_id, _ = hub
+    findings = get_digest(conn, paper_id)
+    assert len(findings) == 1
+    assert findings[0].canonical_claim_id == claim_id
+    assert [s.claim_id for s in findings[0].support] == [claim_id]
+
+
+# --- executor: step 1/2/3 end to end, through the real dispatch --------------
+
+def test_step_1_denies_a_tool_outside_the_node(hub):
+    conn, _, _, _ = hub
+    ex = executor(conn)
+    with pytest.raises(Denied) as excinfo:
+        call(ex, "model.complete:deep", messages=[], max_output_tokens=1, temperature=0.0)
+    assert excinfo.value.decision.decision == "deny:capability"
+
+
+def test_step_2_denies_a_malformed_argument_as_a_row_not_an_exception_crash(hub):
+    conn, *_ = hub
+    ex = executor(conn)
+    with pytest.raises(Denied) as excinfo:
+        call(ex, "get_span", id="not an int")
+    assert excinfo.value.decision.decision.startswith("deny:schema")
+    assert ex.steps[-1].decision.startswith("deny:schema")
+
+
+def test_step_3_denies_an_unissued_id_then_allows_it_once_search_issues_it(hub):
+    conn, _, _, span_id = hub
+    ex = executor(conn)
+    with pytest.raises(Denied) as excinfo:
+        call(ex, "get_span", id=span_id)
+    assert excinfo.value.decision.decision == "deny:identity"
+
+    call(ex, "search_hub", query="Attention")
+    assert span_id in ex.issued_ids.get("span", set())
+    result = call(ex, "get_span", id=span_id)
+    assert result["id"] == span_id
+
+
+def test_an_unknown_id_is_not_found_with_a_row_not_a_crash(hub):
+    conn, *_ = hub
+    ex = executor(conn)
+    call(ex, "search_hub", query="Attention")  # issues nothing for id 9999
+    ex.issued_ids.setdefault("span", set()).add(9999)  # simulate a stale issued id
+    with pytest.raises(CallFailed, match="not_found"):
+        call(ex, "get_span", id=9999)
+    assert ex.steps[-1].error == "not_found"
+
+
+def test_every_granular_exit_writes_exactly_one_row(hub):
+    conn, paper_id, claim_id, span_id = hub
+    ex = executor(conn)
+    call(ex, "search_hub", query="Attention")
+    call(ex, "get_paper", id=paper_id)
+    call(ex, "get_digest", paper_id=paper_id)
+    call(ex, "get_claim", id=claim_id)
+    call(ex, "get_span", id=span_id)
+    assert len(ex.steps) == 5
+    assert all(s.node == "mcp.granular" for s in ex.steps)
+
+
+def test_args_hash_is_canonical_and_distinguishes_ids(hub):
+    conn, paper_id, *_ = hub
+    ex = executor(conn)
+    ex.issued_ids["paper"] = {paper_id, 9999}  # seed a second (nonexistent) id past step 3
+    call(ex, "search_hub", query="x")
+    call(ex, "get_paper", id=paper_id)
+    with pytest.raises(CallFailed):
+        call(ex, "get_paper", id=9999)
+    hashes = {s.args_hash for s in ex.steps}
+    assert len(hashes) == 3  # every distinct call hashes distinctly
+
+
+def test_capabilities_only_hold_read(hub):
+    """D4: no MODEL:* capability on mcp.granular."""
+    assert not any(t.startswith("model.complete") for t in CAPABILITIES["mcp.granular"])
+
+
+# --- static shape of every src/mcp/ tool body (schedule C2) -------------------
+
+def test_every_granular_tool_has_a_registered_schema():
+    for tool in CAPABILITIES["mcp.granular"]:
+        assert tool in GRANULAR_SCHEMAS
+
+
+def test_on_call_tool_body_is_one_executor_call_plus_error_mapping():
+    """A tool body is argument validation plus one executor call and error mapping (§II.2); grep
+    for control flow beyond the two except branches already read into `server.py`."""
+    source = inspect.getsource(mcp_server.build_server)
+    tree = ast.parse(source)
+    for_and_while = [n for n in ast.walk(tree) if isinstance(n, ast.For | ast.While)]
+    assert for_and_while == []
+    executor_calls = source.count(".call(")
+    assert executor_calls == 1
+
+
+def test_import_boundary_mediation_does_not_import_mcp():
+    for path in Path("src/mediation").rglob("*.py"):
+        assert "src.mcp" not in path.read_text(encoding="utf-8"), f"{path} imports src.mcp"

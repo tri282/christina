@@ -11,19 +11,31 @@ burn budget probing tools it does not hold.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from pydantic import BaseModel, ValidationError
+
 #: Bumped whenever a step changes from stub to live, or a check's logic changes. Stamped on every
 #: run_step so a P0 `allow` never pools with a P3 `allow` taken under more checks.
-DECIDE_VERSION = "p0.1"
+DECIDE_VERSION = "p2.1"
 
-#: What `decide()` actually enforced, stamped per row alongside the verdict.
-CHECKS_APPLIED = "capability,budget"
+#: What `decide()` actually enforced, stamped per row alongside the verdict (D96, D105).
+CHECKS_APPLIED = "capability,schema,identity,budget,egress"
 
 Verdict = Literal["allow", "deny", "needs_approval"]
 
 EGRESS_TOOLS = frozenset({"fetch", "approve"})
+
+#: Step 3 (D105): which argument on which tool names an id, and which kind of id it is. A tool not
+#: listed here carries no id argument step 3 must check (e.g. `search_hub`, `model.complete*`).
+ID_ARG_KIND: dict[str, tuple[str, str]] = {
+    "get_paper": ("id", "paper"),
+    "get_claim": ("id", "claim"),
+    "get_span": ("id", "span"),
+    "get_digest": ("paper_id", "paper"),
+}
 
 
 @dataclass(frozen=True)
@@ -63,15 +75,19 @@ NEEDS_APPROVAL = Decision(verdict="needs_approval")
 class CallContext:
     """Everything the decision needs, and nothing the model supplied.
 
-    `state_ids` are the ids that originated in `RunState`; an id argument outside that set is how a
-    model tries to name a row it was never shown.
+    `schema` is the tool's pydantic argument model (D95); every dispatchable tool has one, a tool
+    with none is `deny:schema`. `state_ids` is the session's issued-id set, keyed by kind (`paper`,
+    `claim`, `span`, `finding`); `None` (not an empty mapping) means the node carries no `RunState`
+    at all and step 3 does not apply to it (D96 ruling 3, D105) — an ingest node's ids arrive by
+    construction elsewhere, never as a caller-supplied argument a model could forge.
     """
 
     node: str
     tool: str
     args: dict[str, Any]
     capabilities: frozenset[str]
-    state_ids: frozenset[int] = frozenset()
+    schema: type[BaseModel] | None = None
+    state_ids: Mapping[str, frozenset[int]] | None = None
     operator_target: str | None = None
     budget_remaining: bool = True
     budget_reason: str | None = None
@@ -83,12 +99,24 @@ def decide(ctx: CallContext) -> Decision:
     if ctx.tool not in ctx.capabilities:
         return deny("capability")
 
-    # 2. Argument shape: validated against the tool's pydantic schema, returned to the model as a
-    #    recoverable observation. No tools are model-callable at P0.
-    unbuilt("schema", phase="P2")
+    # 2. Argument shape: the executor's registry holds one pydantic model per dispatchable tool
+    #    (D95); a tool with none registered is deny:schema, closing the unknown_tool no-row path.
+    if ctx.schema is None:
+        return deny("schema")
+    try:
+        ctx.schema.model_validate(ctx.args, strict=True)
+    except ValidationError as exc:
+        return deny(f"schema: {exc.errors()[0]['msg']}")
 
-    # 3. Non-model-supplied identity (§VII.5), with the granular hub tools that first take id args.
-    unbuilt("identity", phase="P2")
+    # 3. Non-model-supplied identity (D105): a node that carries state_ids must have issued any id
+    #    argument itself, this session, before a caller can name it.
+    if ctx.state_ids is not None:
+        id_arg = ID_ARG_KIND.get(ctx.tool)
+        if id_arg is not None:
+            arg_name, kind = id_arg
+            issued = ctx.state_ids.get(kind, frozenset())
+            if ctx.args.get(arg_name) not in issued:
+                return deny("identity")
 
     # 4. Repeat/loop (§VI.4), with the consult graph's plan/judge loop.
     unbuilt("loop", phase="P3")

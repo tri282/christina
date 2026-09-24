@@ -17,7 +17,12 @@ _HERE = Path(__file__).parent
 SCHEMA_PATH = _HERE / "schema.sql"
 MIGRATIONS_DIR = _HERE / "migrations"
 
-EXPECTED_USER_VERSION = 6
+EXPECTED_USER_VERSION = 7
+
+#: Migrations that rebuild a table FK children point at. `foreign_keys` must be OFF for these (a
+#: DROP TABLE with it ON cascades every child instead of failing) and ON for every other script, so
+#: a bug in a future non-parent migration still fails loudly on an orphaned row (D99).
+PARENT_REBUILD_MIGRATIONS = frozenset({7})
 
 
 def connect(path: Path | str, *, busy_timeout_ms: int, read_only: bool = False) -> sqlite3.Connection:
@@ -70,8 +75,24 @@ def migrate(conn: sqlite3.Connection) -> int:
         if version <= current:
             continue
         logger.info("applying migration %s", script.name)
-        with conn:
-            conn.executescript(script.read_text(encoding="utf-8"))
+        parent_rebuild = version in PARENT_REBUILD_MIGRATIONS
+        before = _trace_counts(conn) if parent_rebuild else None
+        if parent_rebuild:
+            # Outside the transaction, per D99: foreign_keys is a per-connection pragma SQLite
+            # refuses to change inside a transaction.
+            conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with conn:
+                conn.executescript(script.read_text(encoding="utf-8"))
+        finally:
+            if parent_rebuild:
+                conn.execute("PRAGMA foreign_keys = ON")
+        if parent_rebuild:
+            after = _trace_counts(conn)
+            if after != before:
+                raise RuntimeError(
+                    f"{script.name}: run/run_step counts moved {before} -> {after}, the migration lost rows"
+                )
         applied = user_version(conn)
         if applied != version:
             raise RuntimeError(f"{script.name} left user_version at {applied}, expected {version}")
@@ -80,6 +101,12 @@ def migrate(conn: sqlite3.Connection) -> int:
     if current != EXPECTED_USER_VERSION:
         raise RuntimeError(f"migrations left user_version at {current}, expected {EXPECTED_USER_VERSION}")
     return current
+
+
+def _trace_counts(conn: sqlite3.Connection) -> tuple[int, int]:
+    run_n = conn.execute("SELECT count(*) AS n FROM run").fetchone()["n"]
+    step_n = conn.execute("SELECT count(*) AS n FROM run_step").fetchone()["n"]
+    return (run_n, step_n)
 
 
 def open_hub(path: Path | str, *, busy_timeout_ms: int) -> sqlite3.Connection:

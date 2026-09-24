@@ -21,4 +21,8 @@ aiosqlite==0.22.1
 # transitive dep of langgraph-checkpoint-sqlite; NOT a deliberate choice yet (open question elsewhere)
 sqlite-vec==0.1.9
 
+# MCP server (D94): low-level Server family only; pulls starlette, uvicorn, jsonschema,
+# opentelemetry-api and mcp-types as transitive deps
+mcp==2.2.0
+
 # No HTTP client of our own: probes and the arXiv fetch use stdlib urllib (D19).

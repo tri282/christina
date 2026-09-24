@@ -1,7 +1,7 @@
--- hub.db schema, version 6. See docs/04-data-model.md.
+-- hub.db schema, version 7. See docs/04-data-model.md.
 -- citation, author and embedding tables are out of scope by decision, not omission.
 
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;
 
 -- ---------------------------------------------------------------- spine
 
@@ -215,7 +215,7 @@ CREATE TABLE suspect_span (
 -- usd_notional from "not yet written".
 CREATE TABLE run (
     id                       TEXT    PRIMARY KEY,
-    kind                     TEXT    NOT NULL CHECK (kind IN ('ingest', 'consult', 'eval')),
+    kind                     TEXT    NOT NULL CHECK (kind IN ('ingest', 'consult', 'eval', 'session')),
     target                   TEXT    NOT NULL,
     started_at               TEXT    NOT NULL,
     ended_at                 TEXT,

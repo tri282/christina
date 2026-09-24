@@ -10,13 +10,25 @@ Only this package imports `src/providers/` — asserted by a grep test, not by c
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.hub.models import RunStep
+from pydantic import BaseModel
+
+from src.hub.models import HitDetail, RunStep
+from src.hub.read import (
+    get_claim_detail,
+    get_digest,
+    get_paper_detail,
+    get_span_detail,
+    is_suspect,
+)
+from src.hub.retriever import Fts5Retriever
 from src.mediation.budget import BudgetExceeded, BudgetLedger
 from src.mediation.decide import CallContext, Decision, decide
 from src.providers.arxiv import ArxivFetcher, Fetched
@@ -44,6 +56,38 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "consolidate": frozenset({"model.complete:deep"}),
     # EGRESS. decide() step 6 allows it only on a byte-identical operator target (docs/03 §IV).
     "fetch": frozenset({"fetch"}),
+    # READ only, no model (D4): the B1/B2 granular MCP tools. hub_status is out of scope for B1
+    # (readiness, D101/D15) and is added when it is built.
+    "mcp.granular": frozenset({"search_hub", "get_paper", "get_claim", "get_span", "get_digest"}),
+}
+
+
+class ModelCompleteArgs(BaseModel):
+    """Argument shape `_model_call` already assumes (D95); `messages` is provider `Message` pairs."""
+
+    model_config = {"arbitrary_types_allowed": True}
+
+    messages: list[tuple[str, str]]
+    max_output_tokens: int
+    temperature: float
+    output_schema: dict[str, Any] | None = None
+    reasoning_effort: str | None = None
+    usd_estimate: float | None = None
+    prompt_id: str | None = None
+    prompt_version: str | None = None
+
+
+class FetchArgs(BaseModel):
+    target: str
+
+
+#: Every tool the executor can dispatch has a pydantic argument model (D95); a tool with none here
+#: is `deny:schema` at decide() step 2, closing the `unknown_tool` no-row path structurally. Granular
+#: tool models are registered by `src/mcp/` at wiring — this package never imports `src/mcp/`.
+DEFAULT_SCHEMAS: dict[str, type[BaseModel]] = {
+    "model.complete:cheap": ModelCompleteArgs,
+    "model.complete:deep": ModelCompleteArgs,
+    "fetch": FetchArgs,
 }
 
 
@@ -69,6 +113,18 @@ class Executor:
     #: None on a dry run: no fetcher, no network (D19).
     fetcher: ArxivFetcher | None = None
     capabilities: dict[str, frozenset[str]] = field(default_factory=lambda: dict(CAPABILITIES))
+    #: One pydantic argument model per dispatchable tool (D95). `src/mcp/` adds its granular models
+    #: at wiring; this package never imports `src/mcp/`.
+    schemas: dict[str, type[BaseModel]] = field(default_factory=lambda: dict(DEFAULT_SCHEMAS))
+    #: `mcp.granular`'s hub, opened read-write by `serve` (D101). None for every non-session run.
+    hub_conn: sqlite3.Connection | None = None
+    retriever: Fts5Retriever | None = None
+    #: Nodes whose calls carry a `RunState`-shaped identity, so decide() step 3 applies to them
+    #: (D96 ruling 3, D105). An ingest node passes state_ids=None and is exempt by construction.
+    nodes_with_state: frozenset[str] = frozenset({"mcp.granular"})
+    #: The session's issued-id set (D105), keyed by kind: paper, claim, span, finding. Mutated as
+    #: tool results come back; never persisted, a new session starts empty.
+    issued_ids: dict[str, set[int]] = field(default_factory=dict)
     steps: list[RunStep] = field(default_factory=list)
     operator_target: str | None = None
     #: Set by a budget trip, and by the operator's signal at B3. Once set it is never cleared: a run
@@ -88,11 +144,14 @@ class Executor:
         self._row(node, tool, {}, Decision(verdict="allow"), **extra)
 
     async def call(self, node: str, tool: str, args: dict[str, Any], *, worker_idx: int | None = None) -> Any:
+        state_ids = _frozen(self.issued_ids) if node in self.nodes_with_state else None
         ctx = CallContext(
             node=node,
             tool=tool,
             args=args,
             capabilities=self.capabilities.get(node, frozenset()),
+            schema=self.schemas.get(tool),
+            state_ids=state_ids,
             operator_target=self.operator_target,
             budget_remaining=self.ledger.tripped is None,
             budget_reason="budget" if self.ledger.tripped else None,
@@ -107,6 +166,89 @@ class Executor:
 
         if tool == "fetch":
             return await self._fetch(node, tool, args, verdict)
+
+        if node == "mcp.granular":
+            return await self._granular(node, tool, args, verdict)
+
+        raise Denied(Decision(verdict="deny", reason="unknown_tool"))
+
+    async def _granular(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> dict[str, Any]:
+        """A READ dispatch, writing a row on every exit — allow, hub error — the deny path already
+        wrote its row above."""
+        started = time.monotonic()
+        try:
+            result, ids = self._read_granular(tool, args)
+        except LookupError as exc:
+            self._row(
+                node, tool, args, verdict,
+                latency_ms=int((time.monotonic() - started) * 1000), error="not_found",
+            )
+            raise CallFailed(f"not_found: {exc}") from exc
+        except (CallFailed, sqlite3.Error) as exc:
+            self._row(
+                node, tool, args, verdict,
+                latency_ms=int((time.monotonic() - started) * 1000), error="hub_unavailable",
+            )
+            raise CallFailed(f"hub_unavailable: {exc}") from exc
+
+        self._row(node, tool, args, verdict, latency_ms=int((time.monotonic() - started) * 1000))
+        for kind, value in ids:
+            self.issued_ids.setdefault(kind, set()).add(value)
+        return result
+
+    def _read_granular(self, tool: str, args: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, int]]]:
+        """The one call each granular tool body makes into `src/hub/`. Returns the JSON-ready result
+        and the (kind, id) pairs it issues into the session's identity set (D105)."""
+        if self.hub_conn is None:
+            raise CallFailed("hub_unavailable: no hub connection bound to this session")
+        conn = self.hub_conn
+
+        if tool == "search_hub":
+            hits = (self.retriever or Fts5Retriever(conn)).search(args["query"], args.get("kind"))
+            details = [
+                HitDetail(**dataclasses.asdict(h), suspect=h.span_id is not None and is_suspect(conn, h.span_id))
+                for h in hits
+            ]
+            ids: list[tuple[str, int]] = [("paper", h.paper_id) for h in details]
+            ids += [("span", h.span_id) for h in details if h.span_id is not None]
+            ids += [("claim", int(h.ref_id)) for h in details if h.kind == "claim"]
+            return {"hits": [dataclasses.asdict(h) for h in details]}, ids
+
+        if tool == "get_paper":
+            paper_detail = get_paper_detail(conn, args["id"])
+            if paper_detail is None:
+                raise LookupError(f"no paper {args['id']}")
+            paper_ids = [("paper", paper_detail.paper.id)] + [("span", m.span_id) for m in paper_detail.methods]
+            return dataclasses.asdict(paper_detail), paper_ids
+
+        if tool == "get_claim":
+            claim_detail = get_claim_detail(conn, args["id"])
+            if claim_detail is None:
+                raise LookupError(f"no claim {args['id']}")
+            claim_ids = [
+                ("claim", claim_detail.id), ("paper", claim_detail.paper_id), ("span", claim_detail.span_id),
+            ]
+            if claim_detail.finding_id is not None:
+                claim_ids.append(("finding", claim_detail.finding_id))
+            return dataclasses.asdict(claim_detail), claim_ids
+
+        if tool == "get_span":
+            span_detail = get_span_detail(conn, args["id"])
+            if span_detail is None:
+                raise LookupError(f"no span {args['id']}")
+            return dataclasses.asdict(span_detail), [("span", span_detail.id), ("paper", span_detail.paper_id)]
+
+        if tool == "get_digest":
+            findings = get_digest(conn, args["paper_id"])
+            ids = [("paper", args["paper_id"])]
+            for f in findings:
+                ids.append(("finding", f.id))
+                if f.canonical_claim_id is not None:
+                    ids.append(("claim", f.canonical_claim_id))
+                for s in f.support:
+                    ids.append(("claim", s.claim_id))
+                    ids.append(("span", s.span_id))
+            return {"findings": [dataclasses.asdict(f) for f in findings]}, ids
 
         raise Denied(Decision(verdict="deny", reason="unknown_tool"))
 
@@ -294,10 +436,17 @@ def _estimate(req: Request) -> int:
 
 
 def _args_hash(args: dict[str, Any]) -> str:
+    """Canonical-JSON hash (D104): `get_claim(5)` and `get_claim(6)` now hash differently, which is
+    what P2's trace needs to say which id was read. `default=str` covers any non-JSON value."""
     import hashlib
+    import json
 
-    payload = repr(sorted((k, type(v).__name__) for k, v in args.items()))
+    payload = json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _frozen(issued: dict[str, set[int]]) -> dict[str, frozenset[int]]:
+    return {kind: frozenset(ids) for kind, ids in issued.items()}
 
 
 ModelCall = Callable[[Request], Awaitable[Response]]

@@ -15,6 +15,7 @@ from src.hub.runs import append_steps, finish_run, get_run, get_steps, start_run
 from src.ingest.graph import run_ingest
 from src.ingest.state import RunState
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.decide import CHECKS_APPLIED
 from src.mediation.executor import CallFailed, Executor
 from src.mediation.trace import totals_from_steps
 from src.providers.contract import ProviderError
@@ -99,7 +100,7 @@ def test_every_model_call_left_a_step_row(conn):
     # per section.
     assert len(rows) == len(executor.steps) == 2 * len(state.sections) + 1
     assert {r["tool"] for r in rows} == {"model.complete:deep", "model.complete:cheap"}
-    assert all(r["checks_applied"] == "capability,budget" for r in rows)
+    assert all(r["checks_applied"] == CHECKS_APPLIED for r in rows)
 
 
 def test_a_second_ingest_of_the_same_file_is_already_committed(conn):

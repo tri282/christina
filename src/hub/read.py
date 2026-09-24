@@ -7,7 +7,21 @@ from __future__ import annotations
 
 import sqlite3
 
-from src.hub.models import Claim, KeystoneViolation, Paper, Span
+from src.hub.models import (
+    Claim,
+    ClaimDetail,
+    DigestFinding,
+    KeystoneViolation,
+    MethodDetail,
+    Paper,
+    PaperDetail,
+    Span,
+    SpanDetail,
+    SupportClaim,
+)
+
+#: D61's reader order: problem, then approach, result, limitation.
+_ROLE_RANK = {"problem": 0, "approach": 1, "result": 2, "limitation": 3}
 
 
 def resolve_span(conn: sqlite3.Connection, span_id: int) -> str:
@@ -69,6 +83,107 @@ def get_claims(conn: sqlite3.Connection, paper_id: int) -> list[Claim]:
 def get_doc_text(conn: sqlite3.Connection, paper_id: int) -> str | None:
     row = conn.execute("SELECT text FROM doc_text WHERE paper_id = ?", (paper_id,)).fetchone()
     return row["text"] if row else None
+
+
+def is_suspect(conn: sqlite3.Connection, span_id: int) -> bool:
+    row = conn.execute("SELECT 1 FROM suspect_span WHERE span_id = ? LIMIT 1", (span_id,)).fetchone()
+    return row is not None
+
+
+def get_span_detail(conn: sqlite3.Connection, span_id: int) -> SpanDetail | None:
+    row = conn.execute("SELECT * FROM span WHERE id = ?", (span_id,)).fetchone()
+    if row is None:
+        return None
+    return SpanDetail(
+        id=row["id"], paper_id=row["paper_id"], locator_kind=row["locator_kind"], locator=row["locator"],
+        char_start=row["char_start"], char_end=row["char_end"], text=row["text"],
+        suspect=is_suspect(conn, row["id"]),
+    )
+
+
+def get_claim_detail(conn: sqlite3.Connection, claim_id: int) -> ClaimDetail | None:
+    row = conn.execute(
+        "SELECT c.*, s.locator AS locator FROM claim c JOIN span s ON s.id = c.span_id WHERE c.id = ?",
+        (claim_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    finding_row = conn.execute(
+        "SELECT finding_id FROM finding_claim WHERE claim_id = ?", (claim_id,)
+    ).fetchone()
+    return ClaimDetail(
+        id=row["id"], paper_id=row["paper_id"], text=row["text"], kind=row["kind"], span_id=row["span_id"],
+        char_start=row["char_start"], char_end=row["char_end"], locator=row["locator"],
+        suspect=is_suspect(conn, row["span_id"]),
+        finding_id=finding_row["finding_id"] if finding_row else None,
+    )
+
+
+def get_methods(conn: sqlite3.Connection, paper_id: int) -> list[MethodDetail]:
+    rows = conn.execute(
+        "SELECT m.*, s.locator AS locator FROM method m JOIN span s ON s.id = m.span_id "
+        "WHERE m.paper_id = ? ORDER BY m.id",
+        (paper_id,),
+    ).fetchall()
+    return [
+        MethodDetail(id=r["id"], name=r["name"], description=r["description"], span_id=r["span_id"],
+                     suspect=is_suspect(conn, r["span_id"]))
+        for r in rows
+    ]
+
+
+def get_paper_detail(conn: sqlite3.Connection, paper_id: int) -> PaperDetail | None:
+    paper = get_paper(conn, paper_id)
+    if paper is None:
+        return None
+    counts = conn.execute(
+        "SELECT "
+        "(SELECT count(*) FROM span WHERE paper_id = :p) AS spans, "
+        "(SELECT count(*) FROM claim WHERE paper_id = :p) AS claims, "
+        "(SELECT count(*) FROM method WHERE paper_id = :p) AS methods, "
+        "(SELECT count(*) FROM finding WHERE paper_id = :p) AS findings",
+        {"p": paper_id},
+    ).fetchone()
+    return PaperDetail(
+        paper=paper, span_count=counts["spans"], claim_count=counts["claims"],
+        method_count=counts["methods"], finding_count=counts["findings"],
+        methods=get_methods(conn, paper_id),
+    )
+
+
+def get_digest(conn: sqlite3.Connection, paper_id: int) -> list[DigestFinding]:
+    """The paper's findings in D61 reader order: role rank, then the support's own earliest
+    `char_start`, computed at read time (never persisted, D98)."""
+    rows = conn.execute(
+        "SELECT * FROM finding WHERE paper_id = ? ORDER BY id", (paper_id,)
+    ).fetchall()
+
+    findings = []
+    for r in rows:
+        support_rows = conn.execute(
+            "SELECT fc.claim_id, c.span_id, c.char_start, c.char_end, s.locator "
+            "FROM finding_claim fc JOIN claim c ON c.id = fc.claim_id JOIN span s ON s.id = c.span_id "
+            "WHERE fc.finding_id = ? ORDER BY c.char_start",
+            (r["id"],),
+        ).fetchall()
+        support = [
+            SupportClaim(
+                claim_id=sr["claim_id"], span_id=sr["span_id"], char_start=sr["char_start"],
+                char_end=sr["char_end"], locator=sr["locator"], suspect=is_suspect(conn, sr["span_id"]),
+            )
+            for sr in support_rows
+        ]
+        min_start = min((sr["char_start"] for sr in support_rows if sr["char_start"] is not None), default=0)
+        findings.append((
+            _ROLE_RANK.get(r["role"], len(_ROLE_RANK)),
+            min_start,
+            DigestFinding(
+                id=r["id"], title=r["title"], kind=r["kind"], role=r["role"], text=r["text"],
+                canonical_claim_id=r["canonical_claim_id"], support=support,
+            ),
+        ))
+    findings.sort(key=lambda t: (t[0], t[1]))
+    return [f for _, _, f in findings]
 
 
 def verify_hub(conn: sqlite3.Connection) -> list[str]:

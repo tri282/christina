@@ -7,6 +7,7 @@ import asyncio
 import pytest
 
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.decide import CHECKS_APPLIED
 from src.mediation.executor import CAPABILITIES, CallFailed, Denied, Executor
 from src.providers.contract import (
     FREE,
@@ -110,7 +111,7 @@ def test_every_row_carries_the_decide_stamps():
     ex, _ = executor()
     call(ex)
     row = ex.steps[0]
-    assert row.decide_version and row.checks_applied == "capability,budget"
+    assert row.decide_version and row.checks_applied == CHECKS_APPLIED
 
 
 def test_a_provider_failure_settles_at_the_reservation_and_marks_the_usage_estimated():

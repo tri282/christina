@@ -269,8 +269,8 @@ def test_a_reader_sees_the_pre_commit_snapshot_while_a_write_is_open(tmp_path):
 
 # --- migration 004: finding, rejects.kind (P1b B0, C0) ---------------------
 
-def test_fresh_hub_is_at_user_version_6(conn):
-    assert user_version(conn) == 6 == EXPECTED_USER_VERSION
+def test_fresh_hub_is_at_expected_user_version(conn):
+    assert user_version(conn) == EXPECTED_USER_VERSION == 7
 
 
 def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
@@ -291,7 +291,7 @@ def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == 6
+    assert user_version(migrated) == EXPECTED_USER_VERSION
     after = [tuple(r) for r in migrated.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
     assert after == before
     migrated.close()
@@ -326,7 +326,7 @@ def test_v4_hub_migrates_to_v5_dropping_the_old_findings(tmp_path):
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == 6
+    assert user_version(migrated) == EXPECTED_USER_VERSION
     assert migrated.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
     assert migrated.execute("SELECT count(*) FROM finding_claim").fetchone()[0] == 0
     # the claim itself is untouched: 005 drops derived findings, never spine rows
@@ -514,7 +514,7 @@ def test_v5_hub_migrates_to_v6_with_rejects_rows_byte_equal(tmp_path):
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == 6
+    assert user_version(migrated) == EXPECTED_USER_VERSION
     after = [tuple(r) for r in migrated.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
     assert after == before
     # `finding` is empty at this point on every path (005 wiped it), so `title` lands NOT NULL with
@@ -545,3 +545,84 @@ def test_finding_title_is_not_null(conn):
             "VALUES (?, 'f', NULL, 'synthesized', 'result', 'cr5', 'r1')",
             (paper_id,),
         )
+
+
+# `007` inverted: `schema.sql`'s `run` table minus 'session' from the CHECK, at v6. Only `run`
+# differs between v6 and v7 (D99), so no other table needs a downgrade script.
+_DOWNGRADE_TO_V6 = """
+CREATE TABLE run_v6 (
+    id                       TEXT    PRIMARY KEY,
+    kind                     TEXT    NOT NULL CHECK (kind IN ('ingest', 'consult', 'eval')),
+    target                   TEXT    NOT NULL,
+    started_at               TEXT    NOT NULL,
+    ended_at                 TEXT,
+    status                   TEXT    NOT NULL,
+    steps                    INTEGER NOT NULL DEFAULT 0,
+    proposed_claims          INTEGER NOT NULL DEFAULT 0,
+    proposed_methods         INTEGER NOT NULL DEFAULT 0,
+    proposed_mentions        INTEGER NOT NULL DEFAULT 0,
+    cheap_prompt_tokens      INTEGER NOT NULL DEFAULT 0,
+    cheap_completion_tokens  INTEGER NOT NULL DEFAULT 0,
+    deep_prompt_tokens       INTEGER NOT NULL DEFAULT 0,
+    deep_completion_tokens   INTEGER NOT NULL DEFAULT 0,
+    usd_actual               REAL,
+    usd_notional             REAL,
+    usd_notional_unpriced    INTEGER NOT NULL DEFAULT 0 CHECK (usd_notional_unpriced IN (0, 1)),
+    rate_card                TEXT,
+    config_version           TEXT    NOT NULL,
+    prompt_set_version       TEXT    NOT NULL,
+    code_rev                 TEXT    NOT NULL,
+    retriever                TEXT,
+    degradation_rung         TEXT,
+    partial                  INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0, 1)),
+    resumed_from             TEXT    REFERENCES run(id),
+    eval_arm                 TEXT,
+    output_json              TEXT
+);
+PRAGMA foreign_keys = OFF;
+INSERT INTO run_v6 SELECT * FROM run;
+DROP TABLE run;
+ALTER TABLE run_v6 RENAME TO run;
+PRAGMA foreign_keys = ON;
+PRAGMA user_version = 6;
+"""
+
+
+def test_migration_007_accepts_session_kind_and_preserves_run_and_run_step(tmp_path):
+    """D99: the first parent-table rebuild. run/run_step counts and FK children survive; a fourth
+    kind, 'session', is now accepted."""
+    path = tmp_path / "hub.db"
+    pre = sqlite3.connect(path)
+    pre.row_factory = sqlite3.Row
+    pre.execute("PRAGMA foreign_keys = ON")
+    pre.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    pre.executescript(_DOWNGRADE_TO_V6)
+    assert int(pre.execute("PRAGMA user_version").fetchone()[0]) == 6
+    with pytest.raises(sqlite3.IntegrityError):
+        pre.execute(
+            "INSERT INTO run (id, kind, target, started_at, status, config_version, "
+            "prompt_set_version, code_rev) VALUES ('s1', 'session', 'mcp.stdio', "
+            "'2026-09-24T00:00:00Z', 'running', 'n/a', 'n/a', 'abc')"
+        )
+    pre.rollback()
+    _run(pre, run_id="r1")
+    pre.execute(
+        "INSERT INTO run_step (run_id, seq, node, tool, args_hash, decision, decide_version, "
+        "checks_applied, created_at) VALUES ('r1', 1, 'extract', 'model.complete:deep', 'h1', "
+        "'allow', 'p0.1', 'capability,budget', '2026-09-15T00:00:00Z')"
+    )
+    pre.commit()
+    pre.close()
+
+    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 7
+    assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
+    assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
+    migrated.execute(
+        "INSERT INTO run (id, kind, target, started_at, status, config_version, "
+        "prompt_set_version, code_rev) VALUES ('s1', 'session', 'mcp.stdio', "
+        "'2026-09-24T00:00:00Z', 'running', 'n/a', 'n/a', 'abc')"
+    )
+    migrated.commit()
+    assert migrated.execute("SELECT kind FROM run WHERE id = 's1'").fetchone()[0] == "session"
+    migrated.close()

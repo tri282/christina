@@ -11,19 +11,24 @@ import argparse
 import asyncio
 import json
 import logging
+import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 
-from src.hub.db import open_hub
+from src.hub.db import EXPECTED_USER_VERSION, connect, open_hub, user_version
 from src.hub.models import RunStep
+from src.hub.retriever import Fts5Retriever
 from src.hub.runs import append_steps, finish_run, get_run, start_run
 from src.ingest.consolidate import EVAL_ARM_LABEL
 from src.ingest.graph import run_ingest
 from src.ingest.nodes import load_consolidate_entry
 from src.ingest.state import RunState
-from src.mediation.budget import TrajectoryBudget
-from src.mediation.executor import Executor
+from src.mcp.models import GRANULAR_SCHEMAS
+from src.mcp.server import serve as mcp_serve
+from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.executor import DEFAULT_SCHEMAS, Executor
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import build as build_wiring
 from src.mediation.wiring import is_arxiv_target
@@ -35,6 +40,10 @@ logger = logging.getLogger(__name__)
 
 #: Where an arXiv download lands. Gitignored; `parse` reads the paper back off disk.
 CACHE_DIR = Path("data/arxiv")
+
+#: D100: a granular session leases nothing (READ takes no lease), so its honest ceiling is zero on
+#: every axis rather than a flag that would bound nothing.
+SESSION_BUDGET = TrajectoryBudget(max_steps=0, max_wall_s=0.0, max_tokens=0, max_usd=0.0)
 
 
 def code_rev() -> str:
@@ -232,6 +241,104 @@ def _report(state: RunState, executor: Executor, run_id: str, status: str) -> No
     print(f"  findings   : {len(state.findings)} ({len(state.polarity_drift)} with polarity drift)")
 
 
+def serve(args: argparse.Namespace) -> int:
+    """`christina serve` — the granular MCP tools over stdio (D101 boot contract, B1 scope).
+
+    Reads `hub_path`/`busy_timeout_ms` by name, never via `Settings.from_env` (which requires
+    `api_key` and would crash a keyless boot). Never calls `open_hub`: a missing or mismatched hub is
+    a boot refusal, never an on-open migration of the hub of record (`christina migrate` is the only
+    migration entry point outside ingest). One `run` row, `kind='session'`, closed on stdin EOF.
+    """
+    configure_logging(logging.INFO)
+    hub_path = os.environ.get("CHRISTINA_HUB_PATH")
+    busy_timeout_raw = os.environ.get("CHRISTINA_BUSY_TIMEOUT_MS")
+    if not hub_path or not busy_timeout_raw:
+        logger.error("CHRISTINA_HUB_PATH and CHRISTINA_BUSY_TIMEOUT_MS are required")
+        return 2
+    busy_timeout_ms = int(busy_timeout_raw)
+    path = Path(hub_path)
+    if not path.exists():
+        logger.error("no hub at %s; serve never creates or migrates one", path)
+        return 2
+
+    probe = connect(path, busy_timeout_ms=busy_timeout_ms, read_only=True)
+    try:
+        version = user_version(probe)
+    finally:
+        probe.close()
+    if version != EXPECTED_USER_VERSION:
+        logger.error(
+            "hub at user_version %d, code expects %d; run `christina migrate` first", version, EXPECTED_USER_VERSION
+        )
+        return 2
+
+    conn = connect(path, busy_timeout_ms=busy_timeout_ms)
+    run_id = new_run_id()
+    executor = Executor(
+        run_id=run_id, providers={}, ledger=BudgetLedger(SESSION_BUDGET),
+        schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS),
+        hub_conn=conn, retriever=Fts5Retriever(conn),
+    )
+
+    with scope(run_id=run_id):
+        start_run(
+            conn, run_id=run_id, kind="session", target="mcp.stdio",
+            # No Settings is loaded (D101): a session makes no model call, so no answer-affecting
+            # config applies to it. Stamped literally rather than silently NULL.
+            config_version="n/a", prompt_set_version="n/a", code_rev=code_rev(), retriever="fts5",
+        )
+
+        def persist_step(row: RunStep) -> None:
+            append_steps(conn, [row])
+
+        executor.on_step = persist_step
+        status = "running"
+        try:
+            asyncio.run(mcp_serve(executor))
+            status = "completed"
+        except Exception:
+            logger.exception("serve failed")
+            status = "failed"
+        finally:
+            finish_run(conn, run_id, status=status, totals=totals_from_steps(executor.steps), partial=False)
+
+    conn.close()
+    return 0 if status != "failed" else 1
+
+
+def migrate(args: argparse.Namespace) -> int:
+    """`christina migrate <backup-path>` (D101 item 4): the only migration entry point outside
+    ingest. `.backup` first, always; `open_hub` (the existing migrator) applies the schema."""
+    configure_logging(logging.INFO)
+    hub_path = os.environ.get("CHRISTINA_HUB_PATH")
+    busy_timeout_raw = os.environ.get("CHRISTINA_BUSY_TIMEOUT_MS")
+    if not hub_path or not busy_timeout_raw:
+        logger.error("CHRISTINA_HUB_PATH and CHRISTINA_BUSY_TIMEOUT_MS are required")
+        return 2
+    src_path = Path(hub_path)
+    if not src_path.exists():
+        logger.error("no hub at %s", src_path)
+        return 2
+
+    before_conn = sqlite3.connect(src_path)
+    before = user_version(before_conn)
+    backup_conn = sqlite3.connect(args.backup_path)
+    with backup_conn:
+        before_conn.backup(backup_conn)
+    backup_conn.close()
+    before_conn.close()
+    print(f"backup written to {args.backup_path}")
+
+    conn = open_hub(src_path, busy_timeout_ms=int(busy_timeout_raw))
+    after = user_version(conn)
+    run_n = conn.execute("SELECT count(*) AS n FROM run").fetchone()["n"]
+    step_n = conn.execute("SELECT count(*) AS n FROM run_step").fetchone()["n"]
+    conn.close()
+    print(f"user_version: {before} -> {after}")
+    print(f"run rows: {run_n}   run_step rows: {step_n}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="christina")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -259,6 +366,13 @@ def main(argv: list[str] | None = None) -> int:
     cons.add_argument("--max-tokens", type=int, required=True)
     cons.add_argument("--max-usd", type=float, default=None)
     cons.set_defaults(func=consolidate)
+
+    srv = sub.add_parser("serve", help="MCP server over stdio: granular read tools (D101)")
+    srv.set_defaults(func=serve)
+
+    mig = sub.add_parser("migrate", help="back up hub.db, then apply pending migrations")
+    mig.add_argument("backup_path", help="where to write the .backup copy before migrating")
+    mig.set_defaults(func=migrate)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

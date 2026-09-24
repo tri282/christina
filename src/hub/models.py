@@ -182,6 +182,93 @@ class RunStep:
 
 
 @dataclass(frozen=True)
+class SpanDetail:
+    """`get_span` result. `suspect` is the boolean projection of `suspect_span` (any rule, D98)."""
+
+    id: int
+    paper_id: int
+    locator_kind: str
+    locator: str
+    char_start: int
+    char_end: int
+    text: str
+    suspect: bool
+
+
+@dataclass(frozen=True)
+class ClaimDetail:
+    """`get_claim` result. `finding_id` is 0-or-1 (D63's unique index on finding_claim.claim_id)."""
+
+    id: int
+    paper_id: int
+    text: str
+    kind: str
+    span_id: int
+    char_start: int | None
+    char_end: int | None
+    locator: str
+    suspect: bool
+    finding_id: int | None
+
+
+@dataclass(frozen=True)
+class MethodDetail:
+    id: int
+    name: str
+    description: str
+    span_id: int
+    suspect: bool
+
+
+@dataclass(frozen=True)
+class PaperDetail:
+    """`get_paper` result: the row, its counts, and its methods (D83)."""
+
+    paper: Paper
+    span_count: int
+    claim_count: int
+    method_count: int
+    finding_count: int
+    methods: list[MethodDetail]
+
+
+@dataclass(frozen=True)
+class HitDetail:
+    """A `search_hub` result: `Hit` plus `suspect` (D98)."""
+
+    kind: str
+    ref_id: str
+    paper_id: int
+    span_id: int | None
+    text: str
+    locator: str | None
+    locator_kind: str | None
+    score: float
+    suspect: bool
+
+
+@dataclass(frozen=True)
+class SupportClaim:
+    claim_id: int
+    span_id: int
+    char_start: int | None
+    char_end: int | None
+    locator: str
+    suspect: bool
+
+
+@dataclass(frozen=True)
+class DigestFinding:
+    id: int
+    title: str
+    kind: str
+    role: str
+    text: str
+    canonical_claim_id: int | None
+    support: list[SupportClaim]
+
+
+@dataclass(frozen=True)
 class RunTotals:
     """What `finish_run` writes. Tokens split by tier and never pooled; the two USD columns never
     conflate. Computed in `src/mediation/trace.py`, because the poisoning rule lives with the costs."""

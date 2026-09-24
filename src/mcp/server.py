@@ -1,0 +1,97 @@
+"""The stdio MCP server: five granular tools, one executor call each, error mapping only (§II.2).
+
+SDK surface per `P2-F1`/`D94`: the low-level `mcp.server.lowlevel.Server`, handlers receive raw
+arguments (no SDK-side validation), so `decide()` step 2 is the one validator (D95).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+
+import mcp_types as types
+from mcp.server.lowlevel import Server
+from mcp.server.stdio import stdio_server
+
+from src.mcp.models import GRANULAR_SCHEMAS
+from src.mediation.executor import CAPABILITIES, CallFailed, Denied, Executor
+
+logger = logging.getLogger(__name__)
+
+#: Known-limits text (PT 3, D98): a page-sized span, not the raw PDF; a digest never shows span text.
+_LIMITS = "Text is page-anchored, not the raw source; a digest cites claims, never raw span text."
+
+_TOOLS = [
+    types.Tool(
+        name="search_hub",
+        description=f"Full-text search over claims, methods and prose. {_LIMITS}",
+        input_schema=GRANULAR_SCHEMAS["search_hub"].model_json_schema(),
+    ),
+    types.Tool(
+        name="get_paper",
+        description="A paper's metadata, counts and methods, by id.",
+        input_schema=GRANULAR_SCHEMAS["get_paper"].model_json_schema(),
+    ),
+    types.Tool(
+        name="get_claim",
+        description="One claim by id, with its span, extent and finding (if any).",
+        input_schema=GRANULAR_SCHEMAS["get_claim"].model_json_schema(),
+    ),
+    types.Tool(
+        name="get_span",
+        description="One page-anchored span's text by id.",
+        input_schema=GRANULAR_SCHEMAS["get_span"].model_json_schema(),
+    ),
+    types.Tool(
+        name="get_digest",
+        description=f"A paper's findings, in reading order, with their support claims. {_LIMITS}",
+        input_schema=GRANULAR_SCHEMAS["get_digest"].model_json_schema(),
+    ),
+]
+
+_TOOL_NAMES = frozenset(t.name for t in _TOOLS)
+
+
+def build_server(executor: Executor) -> Server:
+    """One server per session; `executor` already carries the open hub (`hub_conn`) and the
+    granular capability set."""
+
+    async def on_list_tools(ctx: object, params: object) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=_TOOLS)
+
+    async def on_call_tool(ctx: object, params: types.CallToolRequestParams) -> types.CallToolResult:
+        args = dict(params.arguments or {})
+        try:
+            result = await executor.proxy("mcp.granular").call(params.name, **args)
+        except Denied as exc:
+            return _error(exc.decision.decision, str(exc))
+        except CallFailed as exc:
+            reason = "not_found" if str(exc).startswith("not_found") else "hub_unavailable"
+            return _error(reason, str(exc))
+
+        return types.CallToolResult(content=[types.TextContent(type="text", text=_to_text(result))])
+
+    return Server(
+        "christina",
+        on_list_tools=on_list_tools,
+        on_call_tool=on_call_tool,
+    )
+
+
+def _to_text(result: object) -> str:
+    return json.dumps(result, default=str)
+
+
+def _error(reason: str, message: str) -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"{reason}: {message}")],
+        is_error=True,
+    )
+
+
+async def serve(executor: Executor) -> None:
+    """Run the server over stdio until the client closes the connection (stdin EOF)."""
+    assert CAPABILITIES["mcp.granular"] >= _TOOL_NAMES, "a tool is advertised without a capability"
+    server = build_server(executor)
+    async with stdio_server() as (read, write):
+        await server.run(read, write, server.create_initialization_options())
