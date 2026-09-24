@@ -27,6 +27,7 @@ from src.hub.read import (
     get_paper_detail,
     get_span_detail,
     is_suspect,
+    list_papers,
 )
 from src.hub.retriever import Fts5Retriever
 from src.mediation.budget import BudgetExceeded, BudgetLedger
@@ -58,8 +59,13 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "fetch": frozenset({"fetch"}),
     # READ only, no model (D4): the B1/B2 granular MCP tools. hub_status is out of scope for B1
     # (readiness, D101/D15) and is added when it is built.
-    "mcp.granular": frozenset({"search_hub", "get_paper", "get_claim", "get_span", "get_digest"}),
+    "mcp.granular": frozenset(
+        {"search_hub", "list_papers", "get_paper", "get_claim", "get_span", "get_digest"}
+    ),
 }
+
+#: The retriever's own default hit count, for an executor `serve` did not bind.
+_DEFAULT_PAGE_SIZE = 10
 
 
 class ModelCompleteArgs(BaseModel):
@@ -119,8 +125,8 @@ class Executor:
     #: `mcp.granular`'s hub, opened read-write by `serve` (D101). None for every non-session run.
     hub_conn: sqlite3.Connection | None = None
     retriever: Fts5Retriever | None = None
-    #: `search_hub`'s hit count (D103). `serve` binds it from `CHRISTINA_RETRIEVER_LIMIT`; None falls
-    #: back to the retriever's own default.
+    #: Rows per `search_hub`/`list_papers` result (D103). `serve` binds it from
+    #: `CHRISTINA_RETRIEVER_LIMIT`; None falls back to `_DEFAULT_PAGE_SIZE`.
     retriever_limit: int | None = None
     #: Nodes whose calls carry a `RunState`-shaped identity, so decide() step 3 applies to them
     #: (D96 ruling 3, D105). An ingest node passes state_ids=None and is exempt by construction.
@@ -207,11 +213,8 @@ class Executor:
         conn = self.hub_conn
 
         if tool == "search_hub":
-            retriever = self.retriever or Fts5Retriever(conn)
-            hits = (
-                retriever.search(args["query"], args.get("kind"))
-                if self.retriever_limit is None
-                else retriever.search(args["query"], args.get("kind"), self.retriever_limit)
+            hits = (self.retriever or Fts5Retriever(conn)).search(
+                args["query"], args.get("kind"), self._page_size(), args.get("paper_id"),
             )
             details = [
                 HitDetail(**dataclasses.asdict(h), suspect=h.span_id is not None and is_suspect(conn, h.span_id))
@@ -221,6 +224,15 @@ class Executor:
             ids += [("span", h.span_id) for h in details if h.span_id is not None]
             ids += [("claim", int(h.ref_id)) for h in details if h.kind == "claim"]
             return {"hits": [dataclasses.asdict(h) for h in details]}, ids
+
+        if tool == "list_papers":
+            summaries, next_after_id = list_papers(
+                conn, limit=self._page_size(), query=args.get("query"), after_id=args.get("after_id"),
+            )
+            return (
+                {"papers": [dataclasses.asdict(s) for s in summaries], "next_after_id": next_after_id},
+                [("paper", s.paper.id) for s in summaries],
+            )
 
         if tool == "get_paper":
             paper_detail = get_paper_detail(conn, args["id"])
@@ -259,6 +271,11 @@ class Executor:
             return {"findings": [dataclasses.asdict(f) for f in findings]}, ids
 
         raise Denied(Decision(verdict="deny", reason="unknown_tool"))
+
+    def _page_size(self) -> int:
+        """Rows per `search_hub`/`list_papers` result: `retriever_limit` as bound by `serve`, else
+        the retriever's own default."""
+        return self.retriever_limit if self.retriever_limit is not None else _DEFAULT_PAGE_SIZE
 
     async def _fetch(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> Fetched:
         """The only network path in ingest, and it runs after `decide()` has allowed the target."""

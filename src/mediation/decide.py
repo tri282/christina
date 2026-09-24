@@ -19,7 +19,7 @@ from pydantic import BaseModel, ValidationError
 
 #: Bumped whenever a step changes from stub to live, or a check's logic changes. Stamped on every
 #: run_step so a P0 `allow` never pools with a P3 `allow` taken under more checks.
-DECIDE_VERSION = "p2.1"
+DECIDE_VERSION = "p2.2"
 
 #: What `decide()` actually enforced, stamped per row alongside the verdict (D96, D105).
 CHECKS_APPLIED = "capability,schema,identity,budget,egress"
@@ -35,6 +35,8 @@ ID_ARG_KIND: dict[str, tuple[str, str]] = {
     "get_claim": ("id", "claim"),
     "get_span": ("id", "span"),
     "get_digest": ("paper_id", "paper"),
+    "search_hub": ("paper_id", "paper"),
+    "list_papers": ("after_id", "paper"),
 }
 
 
@@ -109,13 +111,15 @@ def decide(ctx: CallContext) -> Decision:
         return deny(f"schema: {exc.errors()[0]['msg']}")
 
     # 3. Non-model-supplied identity (D105): a node that carries state_ids must have issued any id
-    #    argument itself, this session, before a caller can name it.
+    #    argument itself, this session, before a caller can name it. An absent optional id is not
+    #    checked; step 2 already guarantees a required one is present.
     if ctx.state_ids is not None:
         id_arg = ID_ARG_KIND.get(ctx.tool)
         if id_arg is not None:
             arg_name, kind = id_arg
             issued = ctx.state_ids.get(kind, frozenset())
-            if ctx.args.get(arg_name) not in issued:
+            value = ctx.args.get(arg_name)
+            if value is not None and value not in issued:
                 return deny("identity")
 
     # 4. Repeat/loop (§VI.4), with the consult graph's plan/judge loop.

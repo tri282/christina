@@ -15,10 +15,12 @@ from src.hub.models import (
     MethodDetail,
     Paper,
     PaperDetail,
+    PaperSummary,
     Span,
     SpanDetail,
     SupportClaim,
 )
+from src.hub.retriever import to_fts5_query
 
 #: D61's reader order: problem, then approach, result, limitation.
 _ROLE_RANK = {"problem": 0, "approach": 1, "result": 2, "limitation": 3}
@@ -228,3 +230,43 @@ def _paper(row: sqlite3.Row) -> Paper:
         ingested_at=row["ingested_at"],
         status=row["status"],
     )
+
+
+def list_papers(
+    conn: sqlite3.Connection, *, limit: int, query: str | None = None, after_id: int | None = None,
+) -> tuple[list[PaperSummary], int | None]:
+    """One keyset page of papers by id, optionally only those `query` matches in `spine_fts`.
+    Returns the page and the cursor for the next one (None on the last page)."""
+    matches: dict[int, dict[str, int]] | None = None
+    if query is not None:
+        match = to_fts5_query(query)
+        matches = {}
+        if match:
+            for r in conn.execute(
+                "SELECT paper_id, kind, count(*) AS n FROM spine_fts WHERE spine_fts MATCH ? "
+                "GROUP BY paper_id, kind",
+                (match,),
+            ):
+                matches.setdefault(r["paper_id"], {})[r["kind"]] = r["n"]
+
+    rows = conn.execute(
+        "SELECT id FROM paper WHERE id > ? ORDER BY id", (after_id if after_id is not None else -1,),
+    ).fetchall()
+    ids = [r["id"] for r in rows if matches is None or r["id"] in matches]
+    page, rest = ids[:limit], ids[limit:]
+
+    summaries = []
+    for paper_id in page:
+        detail = get_paper_detail(conn, paper_id)
+        assert detail is not None
+        problems = [
+            r["title"] for r in conn.execute(
+                "SELECT title FROM finding WHERE paper_id = ? AND role = 'problem' ORDER BY id", (paper_id,),
+            )
+        ]
+        summaries.append(PaperSummary(
+            paper=detail.paper, claim_count=detail.claim_count, method_count=detail.method_count,
+            finding_count=detail.finding_count, problems=problems,
+            matches=None if matches is None else matches[paper_id],
+        ))
+    return summaries, (page[-1] if rest else None)

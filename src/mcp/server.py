@@ -1,4 +1,4 @@
-"""The stdio MCP server: five granular tools, one executor call each, error mapping only (§II.2).
+"""The stdio MCP server: six granular tools, one executor call each, error mapping only (§II.2).
 
 SDK surface per `P2-F1`/`D94`: the low-level `mcp.server.lowlevel.Server`, handlers receive raw
 arguments (no SDK-side validation), so `decide()` step 2 is the one validator (D95).
@@ -24,8 +24,22 @@ _LIMITS = "Text is page-anchored, not the raw source; a digest cites claims, nev
 _TOOLS = [
     types.Tool(
         name="search_hub",
-        description=f"Full-text search over claims, methods and prose. {_LIMITS}",
+        description=(
+            "Full-text search over claims, methods and prose, optionally within one paper. Every term "
+            "must appear in the same row, so use 1-3 keywords and run several searches for a longer "
+            f"problem statement; an empty result means no row has all terms, not that the hub lacks "
+            f"the topic. {_LIMITS}"
+        ),
         input_schema=GRANULAR_SCHEMAS["search_hub"].model_json_schema(),
+    ),
+    types.Tool(
+        name="list_papers",
+        description=(
+            "The papers in the hub, a page at a time (pass next_after_id back as after_id): metadata, "
+            "counts, and the problems each paper addresses. With query, only papers matching every "
+            "term, with match counts by kind."
+        ),
+        input_schema=GRANULAR_SCHEMAS["list_papers"].model_json_schema(),
     ),
     types.Tool(
         name="get_paper",

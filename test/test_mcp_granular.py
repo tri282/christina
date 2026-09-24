@@ -198,3 +198,54 @@ def test_on_call_tool_body_is_one_executor_call_plus_error_mapping():
 def test_import_boundary_mediation_does_not_import_mcp():
     for path in Path("src/mediation").rglob("*.py"):
         assert "src.mcp" not in path.read_text(encoding="utf-8"), f"{path} imports src.mcp"
+
+
+def _more_papers(conn, n: int) -> list[int]:
+    return [persist(conn, record(sha256=f"{i:064x}", claim_text=f"Beam search on attention, run {i}.")) for i in range(n)]
+
+
+def test_list_papers_pages_to_exhaustion_and_issues_what_it_returns(hub):
+    conn, paper_id, _, _ = hub
+    ids = [paper_id, *_more_papers(conn, 4)]
+    ex = executor(conn)
+    ex.retriever_limit = 2
+    seen: list[int] = []
+    result = call(ex, "list_papers")
+    while True:
+        seen += [p["paper"]["id"] for p in result["papers"]]
+        assert ex.issued_ids["paper"] == set(seen)
+        if result["next_after_id"] is None:
+            break
+        result = call(ex, "list_papers", after_id=result["next_after_id"])
+    assert seen == sorted(ids)
+
+
+def test_list_papers_carries_problems_and_filters_by_query(hub):
+    conn, paper_id, _, _ = hub
+    other = _more_papers(conn, 1)[0]
+    conn.execute("UPDATE finding SET role = 'problem', title = 'Recurrence is slow' WHERE paper_id = ?", (paper_id,))
+    ex = executor(conn)
+    everything = call(ex, "list_papers")["papers"]
+    assert everything[0]["problems"] == ["Recurrence is slow"]
+    beam = call(ex, "list_papers", query="beam")["papers"]
+    assert [p["paper"]["id"] for p in beam] == [other] and beam[0]["matches"]
+    assert len(everything) == 2 and all(p["matches"] is None for p in everything)
+    assert all(isinstance(p["problems"], list) for p in everything)
+    assert call(ex, "list_papers", query="zzzunmatched")["papers"] == []
+
+
+def test_list_papers_denies_an_unissued_cursor(hub):
+    conn, *_ = hub
+    with pytest.raises(Denied) as excinfo:
+        call(executor(conn), "list_papers", after_id=12345)
+    assert excinfo.value.decision.decision == "deny:identity"
+
+
+def test_search_hub_filters_to_one_issued_paper(hub):
+    conn, paper_id, _, _ = hub
+    other = _more_papers(conn, 1)[0]
+    ex = executor(conn)
+    unfiltered = {h["paper_id"] for h in call(ex, "search_hub", query="attention")["hits"]}
+    assert unfiltered == {paper_id, other}
+    hits = call(ex, "search_hub", query="attention", paper_id=other)["hits"]
+    assert hits and {h["paper_id"] for h in hits} == {other}

@@ -135,3 +135,24 @@ def test_a_node_with_no_run_state_is_exempt_from_step_3():
     d = decide(ctx(node="extract", tool="get_span", capabilities=caps, schema=_IdArgs,
                     args={"id": 5}, state_ids=None))
     assert d.decision == "allow"
+
+
+class _OptionalPaperIdArgs(BaseModel):
+    query: str
+    paper_id: int | None = None
+
+
+@pytest.mark.parametrize(
+    ("args", "issued", "expected"),
+    [
+        ({"query": "x"}, {}, "allow"),
+        ({"query": "x", "paper_id": None}, {}, "allow"),
+        ({"query": "x", "paper_id": 5}, {}, "deny:identity"),
+        ({"query": "x", "paper_id": 5}, {"paper": frozenset({5})}, "allow"),
+    ],
+)
+def test_an_optional_id_is_checked_only_when_present(args, issued, expected):
+    """D105 + P2 amendment R2: an absent optional id is not an identity claim; a present one is."""
+    d = decide(ctx(node="mcp.granular", tool="search_hub", capabilities=frozenset({"search_hub"}),
+                   schema=_OptionalPaperIdArgs, args=args, state_ids=issued))
+    assert d.decision == expected

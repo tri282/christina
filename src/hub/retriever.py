@@ -22,6 +22,7 @@ WITH hits AS (
     SELECT kind, ref_id, paper_id, text, bm25(spine_fts) AS score
     FROM spine_fts
     WHERE spine_fts MATCH :match AND (:kind IS NULL OR kind = :kind)
+      AND (:paper_id IS NULL OR paper_id = :paper_id)
     ORDER BY bm25(spine_fts)
     LIMIT :limit
 )
@@ -39,7 +40,9 @@ ORDER BY h.score
 class Retriever(Protocol):
     name: str
 
-    def search(self, query: str, kind: str | None = None, limit: int = 10) -> list[Hit]: ...
+    def search(
+        self, query: str, kind: str | None = None, limit: int = 10, paper_id: int | None = None,
+    ) -> list[Hit]: ...
 
 
 def to_fts5_query(text: str) -> str:
@@ -60,13 +63,15 @@ class Fts5Retriever:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
 
-    def search(self, query: str, kind: str | None = None, limit: int = 10) -> list[Hit]:
+    def search(
+        self, query: str, kind: str | None = None, limit: int = 10, paper_id: int | None = None,
+    ) -> list[Hit]:
         match = to_fts5_query(query)
         if not match:
             return []
 
         rows = self._conn.execute(
-            _SEARCH, {"match": match, "kind": kind, "limit": limit}
+            _SEARCH, {"match": match, "kind": kind, "limit": limit, "paper_id": paper_id}
         ).fetchall()
         return [
             Hit(

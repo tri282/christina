@@ -15,6 +15,15 @@ class SearchHubArgs(BaseModel):
     query: str
     #: D103: no `limit`. `retriever_limit` (config, stamped on the run) governs the count.
     kind: Literal["claim", "method", "prose"] | None = None
+    paper_id: int | None = None
+
+
+class ListPapersArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str | None = None
+    #: Keyset cursor: the previous page's `next_after_id`. Page size is `retriever_limit` (D103).
+    after_id: int | None = None
 
 
 class GetPaperArgs(BaseModel):
@@ -44,6 +53,7 @@ class GetDigestArgs(BaseModel):
 #: Registered onto `Executor.schemas` at wiring (D95); `src/mediation/` never imports this module.
 GRANULAR_SCHEMAS: dict[str, type[BaseModel]] = {
     "search_hub": SearchHubArgs,
+    "list_papers": ListPapersArgs,
     "get_paper": GetPaperArgs,
     "get_claim": GetClaimArgs,
     "get_span": GetSpanArgs,

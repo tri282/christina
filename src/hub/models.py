@@ -233,6 +233,19 @@ class PaperDetail:
 
 
 @dataclass(frozen=True)
+class PaperSummary:
+    """A `list_papers` row: the paper, its counts, and the titles of its `problem` findings.
+    `matches` (hits by kind) is set only when the listing was filtered by a query."""
+
+    paper: Paper
+    claim_count: int
+    method_count: int
+    finding_count: int
+    problems: list[str]
+    matches: dict[str, int] | None = None
+
+
+@dataclass(frozen=True)
 class HitDetail:
     """A `search_hub` result: `Hit` plus `suspect` (D98)."""
 
