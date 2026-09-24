@@ -270,7 +270,7 @@ def test_a_reader_sees_the_pre_commit_snapshot_while_a_write_is_open(tmp_path):
 # --- migration 004: finding, rejects.kind (P1b B0, C0) ---------------------
 
 def test_fresh_hub_is_at_expected_user_version(conn):
-    assert user_version(conn) == EXPECTED_USER_VERSION == 7
+    assert user_version(conn) == EXPECTED_USER_VERSION == 8
 
 
 def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
@@ -580,7 +580,12 @@ CREATE TABLE run_v6 (
     output_json              TEXT
 );
 PRAGMA foreign_keys = OFF;
-INSERT INTO run_v6 SELECT * FROM run;
+INSERT INTO run_v6 SELECT
+    id, kind, target, started_at, ended_at, status, steps, proposed_claims, proposed_methods,
+    proposed_mentions, cheap_prompt_tokens, cheap_completion_tokens, deep_prompt_tokens, deep_completion_tokens, usd_actual, usd_notional,
+    usd_notional_unpriced, rate_card, config_version, prompt_set_version, code_rev, retriever,
+    degradation_rung, partial, resumed_from, eval_arm, output_json
+FROM run;
 DROP TABLE run;
 ALTER TABLE run_v6 RENAME TO run;
 PRAGMA foreign_keys = ON;
@@ -615,7 +620,7 @@ def test_migration_007_accepts_session_kind_and_preserves_run_and_run_step(tmp_p
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 7
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 8
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
     assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
     migrated.execute(
@@ -625,4 +630,29 @@ def test_migration_007_accepts_session_kind_and_preserves_run_and_run_step(tmp_p
     )
     migrated.commit()
     assert migrated.execute("SELECT kind FROM run WHERE id = 's1'").fetchone()[0] == "session"
+    migrated.close()
+
+
+def test_migration_008_adds_parent_run_id_without_rebuild(tmp_path):
+    """D106: an old hub gains a nullable run.parent_run_id; rows survive and the FK is enforced."""
+    path = tmp_path / "hub.db"
+    pre = sqlite3.connect(path)
+    pre.execute("PRAGMA foreign_keys = ON")
+    pre.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    pre.executescript(_DOWNGRADE_TO_V6)
+    _run(pre, run_id="r1")
+    pre.commit()
+    pre.close()
+
+    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 8
+    assert migrated.execute("SELECT parent_run_id FROM run WHERE id = 'r1'").fetchone()[0] is None
+    insert = (
+        "INSERT INTO run (id, kind, target, started_at, status, config_version, prompt_set_version, "
+        "code_rev, parent_run_id) VALUES (?, 'consult', 'question:x', '2026-09-24T00:00:00Z', "
+        "'running', 'c', 'p', 'abc', ?)"
+    )
+    migrated.execute(insert, ("c1", "r1"))
+    with pytest.raises(sqlite3.IntegrityError):
+        migrated.execute(insert, ("c2", "no-such-run"))
     migrated.close()
