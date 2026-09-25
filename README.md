@@ -168,13 +168,15 @@ Capabilities are declared per graph node and enforced by the executor:
 | `hub.upsert_*` | WRITE | ingest persist node only | `Deny` everywhere else |
 | `fetch` (ingest) | `EGRESS(operator-target)` | ingest `fetch` node | `Allow` **iff** `args.target` byte-matches the operator-supplied target set before the graph starts; `Deny` otherwise. **Never `NeedsApproval`** — no model in the ingest graph has a legitimate reason to propose a URL. |
 | `model.complete` | `MODEL:<tier>` | any node holding that tier | mediated like any tool call — a model call is a step on the trace and sits on the budget lease's path |
-| `approve_fetch` (consult) | `EGRESS(needs-approval)` | `approve` node only | always `NeedsApproval`, via `interrupt()` |
+| `approve` (consult) | `EGRESS(needs-approval)` | `approve` node only | always `NeedsApproval`, via `interrupt()` |
+| `ingest.spawn` (consult) | `EGRESS(approved-set)` | `spawn` node only | `approved` **iff** the target is in the set the operator approved at the prompt; `rejected` otherwise |
 | *(delete)* | — | does not exist |
 
 There is no `arxiv.search` tool. A model may *suggest* an arXiv id from its own knowledge as part of a
-proposal, but the operator resolves and supplies the actual target: `ask_hub()` returns proposals, and a
-separate `approve_fetch(run_id, targets[])` resumes the suspended consult run and spawns one `christina
-ingest` subprocess per approved target. Building a search query from paper-influenced text would itself
+proposal, but the operator resolves and supplies the actual target: `ask_hub()` returns proposals, and the
+operator runs `christina approve <run_id>` in a terminal (TTY only, never allow-listed), which resumes the
+suspended consult run and spawns one `christina ingest` subprocess per approved target. No MCP tool can
+approve. Building a search query from paper-influenced text would itself
 be an egress channel ahead of any approval, which is exactly what the two-tool split avoids.
 
 The model never picks from a global tool pool. Each node ships with a fixed set and the executor intersects, so a fully successful prompt injection inside a paper still cannot reach a tool the current node does not hold. That is the structural defense; detection is secondary.
