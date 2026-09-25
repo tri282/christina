@@ -191,3 +191,21 @@ def test_step_4_denial_never_reaches_the_budget_lease():
     d = decide(ctx(call_key=("get_span", "h1"), prior_calls=(("get_span", "h1"),), memo_hits=2,
                     loop_n=3, budget_remaining=False))
     assert d.decision == "deny:loop"
+
+
+def test_decide_version_and_checks_applied_stamp_p3_1_with_loop():
+    assert DECIDE_VERSION == "p3.1"
+    assert CHECKS_APPLIED.split(",") == ["capability", "schema", "identity", "loop", "budget", "egress"]
+
+
+def test_id_arg_kind_covers_every_id_bearing_field_in_the_registered_schemas():
+    """A new tool with an id-shaped argument that nobody adds to `ID_ARG_KIND` would silently skip
+    step 3 (D105) - this reflects over the real registered schemas rather than trusting the list to
+    stay in sync by hand."""
+    from src.mcp.models import CONSULT_SCHEMAS, GRANULAR_SCHEMAS
+
+    for tool, schema in (GRANULAR_SCHEMAS | CONSULT_SCHEMAS).items():
+        for name in schema.model_fields:
+            if name == "id" or name.endswith("_id"):
+                assert tool in decide_module.ID_ARG_KIND, f"{tool}.{name} is id-shaped, not in ID_ARG_KIND"
+                assert decide_module.ID_ARG_KIND[tool][0] == name

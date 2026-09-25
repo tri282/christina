@@ -77,6 +77,55 @@ def test_no_system_role_folds_the_system_turn_into_the_first_user_turn():
     ]
 
 
+def test_tool_call_messages_serialize_in_the_openai_chat_shape():
+    """D112: an assistant turn with structured `tool_calls` (content may be `None`) and a `role:
+    tool` result addressed by `tool_call_id` round-trip in the exact OpenAI chat-completions body."""
+    tool_calls = [{"id": "tc0", "type": "function", "function": {"name": "get_span", "arguments": '{"id": 1}'}}]
+    p, calls = provider([ok_body()])
+    req = Request(
+        messages=[
+            Message(role="user", content="do the thing"),
+            Message(role="assistant", content=None, tool_calls=tool_calls),
+            Message(role="tool", content="span text", tool_call_id="tc0"),
+        ],
+        max_output_tokens=512, temperature=0.0,
+    )
+    asyncio.run(p.complete(req))
+    assert calls[0]["messages"] == [
+        {"role": "user", "content": "do the thing"},
+        {"role": "assistant", "content": None, "tool_calls": tool_calls},
+        {"role": "tool", "content": "span text", "tool_call_id": "tc0"},
+    ]
+
+
+def test_tool_call_messages_pass_through_the_no_system_role_fold_intact():
+    """The fold only ever touches `system`/`user` turns (D112): an assistant tool-call turn and a
+    `tool` result are untouched either way."""
+    caps = Capabilities(
+        structured_output="native", tool_calling="native", streaming=False,
+        max_context_tokens=131_072, max_output_tokens=32_768,
+        supports_system_role=False, rate_limit_signal="reset_header",
+    )
+    tool_calls = [{"id": "tc0", "type": "function", "function": {"name": "get_span", "arguments": "{}"}}]
+    p, calls = provider([ok_body()])
+    p.caps = caps
+    req = Request(
+        messages=[
+            Message(role="system", content="the instruction"),
+            Message(role="user", content="<<<DATA:n1\nhi\nDATA:n1>>>"),
+            Message(role="assistant", content=None, tool_calls=tool_calls),
+            Message(role="tool", content="span text", tool_call_id="tc0"),
+        ],
+        max_output_tokens=512, temperature=0.0,
+    )
+    asyncio.run(p.complete(req))
+    assert calls[0]["messages"] == [
+        {"role": "user", "content": "the instruction\n\n<<<DATA:n1\nhi\nDATA:n1>>>"},
+        {"role": "assistant", "content": None, "tool_calls": tool_calls},
+        {"role": "tool", "content": "span text", "tool_call_id": "tc0"},
+    ]
+
+
 def test_a_429_is_retried_for_the_interval_the_provider_names(monkeypatch):
     slept: list[float] = []
 

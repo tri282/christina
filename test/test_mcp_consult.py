@@ -21,6 +21,9 @@ from src.mediation.executor import (
     Denied,
     Executor,
 )
+from src.mediation.wiring import Wiring
+from src.providers.contract import ProviderError
+from test.test_consult import ScriptedProvider, _response
 from test.test_write import record
 
 ENV = {
@@ -61,6 +64,33 @@ def hub(tmp_path):
     conn.commit()
     yield conn
     conn.close()
+
+
+@pytest.fixture
+def full_hub(tmp_path):
+    """Like `hub`, but with the claim/span ids a worker's `search_hub` needs to gather real
+    evidence (the graph must actually issue a span before the budget trips)."""
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    paper_id = persist(conn, record())
+    conn.commit()
+    claim_id = conn.execute("SELECT id FROM claim WHERE paper_id = ?", (paper_id,)).fetchone()["id"]
+    span_id = conn.execute("SELECT span_id FROM claim WHERE id = ?", (claim_id,)).fetchone()["span_id"]
+    yield conn, paper_id, claim_id, span_id
+    conn.close()
+
+
+def _install_fake_wiring(monkeypatch, *, cheap, deep) -> None:
+    """Replaces `mcp_consult.build_wiring` so `ask_hub` drives the real graph over scripted
+    providers instead of a real HTTP adapter - `ask_hub` always calls `build_wiring(dry_run=False)`,
+    so this is the seam that lets an offline test still exercise the real consult run end to end."""
+
+    def fake_build(*, run_id, budget, **_ignored):
+        return Wiring(
+            executor=Executor(run_id=run_id, providers={"cheap": cheap, "deep": deep}, ledger=BudgetLedger(budget)),
+            rate_card="test-rate-card", provider_name="fake",
+        )
+
+    monkeypatch.setattr(mcp_consult, "build_wiring", fake_build)
 
 
 def _session_executor(consult_handler) -> Executor:
@@ -105,7 +135,7 @@ def test_ask_hub_dispatches_through_decide_to_the_bound_handler():
 def test_ask_hub_raises_callfailed_when_keyless():
     """D107: no settings bound, one row on the session run carries model_unavailable, no consult
     run is opened."""
-    deps = mcp_consult.ConsultDeps(settings=None, missing=["CHRISTINA_API_KEY"], conn=None, session_run_id="s1", code_rev="abc")
+    deps = mcp_consult.ConsultDeps(settings=None, missing=["CHRISTINA_API_KEY"], conn=None, session_run_id=None, code_rev="abc")
 
     async def handler(args):
         return await mcp_consult.ask_hub(args, deps)
@@ -117,7 +147,7 @@ def test_ask_hub_raises_callfailed_when_keyless():
 
 
 def test_ask_hub_raises_callfailed_when_hub_unavailable():
-    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=None, session_run_id="s1", code_rev="abc")
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=None, session_run_id=None, code_rev="abc")
     with pytest.raises(CallFailed, match="hub_unavailable"):
         asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
 
@@ -174,3 +204,91 @@ def test_the_consult_executor_validates_worker_tools(hub, monkeypatch):
     with pytest.raises(CallFailed):
         asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
     assert "hits" in seen
+
+
+# --- the budget-trip rung and the abort rule, over the real graph through ask_hub --------------
+
+
+def test_ask_hub_reports_extractive_and_partial_when_the_budget_trips_after_evidence(monkeypatch, full_hub):
+    """D113: a budget trip after a worker has already issued a span reports EXTRACTIVE, partial,
+    with mechanical citations that never went through the scorer (none of D109's terms are set)."""
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    search_call = {"function": {"name": "search_hub", "arguments": '{"query": "attention"}'}}
+    cheap = ScriptedProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
+            _response(tool_calls=[search_call]),
+        ]
+    )
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=ScriptedProvider([]))
+    settings = _FakeSettings(consult_max_steps=2, consult_max_usd="")
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    result = asyncio.run(mcp_consult.ask_hub({"question": "what does it propose?"}, deps))
+
+    assert result["trace"]["degradation_rung"] == "EXTRACTIVE"
+    assert result["trace"]["partial"] is True
+    assert result["citations"]
+    assert all(not c["resolves"] and not c["issued"] and not c["valid"] for c in result["citations"])
+
+
+def test_ask_hub_reports_gap_when_the_budget_trips_before_any_evidence(monkeypatch, full_hub):
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    cheap = ScriptedProvider(
+        [_response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]})]
+    )
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=ScriptedProvider([]))
+    settings = _FakeSettings(consult_max_steps=1, consult_max_usd="")
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    result = asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+
+    assert result["trace"]["degradation_rung"] == "GAP"
+    assert result["trace"]["partial"] is True
+    assert result["citations"] == []
+
+
+def test_ask_hub_aborts_model_unavailable_on_a_fatal_provider_failure(monkeypatch, full_hub):
+    """D113's abort rule: a 401/403 anywhere ends the whole consult, session row error
+    model_unavailable, run status failed - never a degraded GAP."""
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    cheap = ScriptedProvider([ProviderError("forbidden", status=403)])
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=ScriptedProvider([]))
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    async def handler(args):
+        return await mcp_consult.ask_hub(args, deps)
+
+    ex = _session_executor(handler)
+    with pytest.raises(CallFailed, match="model_unavailable"):
+        asyncio.run(ex.call("mcp.consult", "ask_hub", {"question": "q"}))
+
+    assert "model_unavailable" in (ex.steps[-1].error or "")
+    row = conn.execute("SELECT status FROM run WHERE kind = 'consult'").fetchone()
+    assert row["status"] == "failed"
+
+
+def test_ask_hub_aborts_model_unavailable_on_zero_successful_model_calls(monkeypatch, full_hub):
+    """D113's other abort clause: no fatal status anywhere, but every call failed non-fatally, so
+    nothing succeeded by judge time either - the same abort, not a GAP."""
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    cheap = ScriptedProvider(
+        [
+            ProviderError("boom", status=500),  # plan
+            ProviderError("boom", status=500),  # worker
+            ProviderError("boom", status=500),  # judge
+        ]
+    )
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=ScriptedProvider([]))
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    async def handler(args):
+        return await mcp_consult.ask_hub(args, deps)
+
+    ex = _session_executor(handler)
+    with pytest.raises(CallFailed, match="model_unavailable"):
+        asyncio.run(ex.call("mcp.consult", "ask_hub", {"question": "q"}))
+
+    assert "no model call succeeded" in (ex.steps[-1].error or "")
+    row = conn.execute("SELECT status FROM run WHERE kind = 'consult'").fetchone()
+    assert row["status"] == "failed"

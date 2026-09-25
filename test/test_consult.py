@@ -26,6 +26,7 @@ from src.providers.contract import (
     Response,
     Usage,
 )
+from src.providers.fake import FaultProvider
 from test.test_write import record
 
 BUSY_TIMEOUT_MS = 5_000
@@ -385,3 +386,228 @@ def test_run_consult_is_unavailable_when_the_hub_is_not_readable():
         )
     )
     assert result.rung == "UNAVAILABLE"
+
+
+# --- the compiled graph: synthesize fallback, judge routing, reduce order, fan-out -------------
+
+
+def test_run_consult_falls_back_to_the_cheap_tier_on_a_non_fatal_deep_failure(hub):
+    """D113: a non-fatal deep-tier failure at call time retries synthesize on the cheap tier and
+    the rung drops to CHEAP_SYNTH; the failed deep row and the successful cheap row both stay in
+    the trace."""
+    conn, _paper_id, _claim_id, span_id = hub
+    search_call = {"function": {"name": "search_hub", "arguments": '{"query": "attention"}'}}
+    synth_parsed = {
+        "assertions": [{"text": "Attention suffices.", "grounding": "hub-grounded", "citation_indices": [0]}],
+        "citations": [{"span_id": span_id, "claim_id": None, "quote": "Attention suffices"}],
+    }
+    cheap = ScriptedProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
+            _response(tool_calls=[search_call]),
+            _response(text="found evidence"),
+            _response(parsed={"verdict": "sufficient", "gaps": []}),
+            _response(parsed=synth_parsed),
+        ]
+    )
+    deep = FaultProvider(ScriptedProvider([]), "500:1")
+    ex = Executor(
+        run_id="run-1", providers={"cheap": cheap, "deep": deep},
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=40, max_wall_s=60.0, max_tokens=100_000, max_usd=None)),
+        schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS),
+    )
+    ex.hub_conn = conn
+    ex.retriever_limit = 10
+    from src.consult.graph import run_consult
+
+    readiness = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+    result = asyncio.run(
+        run_consult(
+            "q", ex, subquestion_cap=1, temperature=0.0, plan_max_output_tokens=200,
+            worker_max_output_tokens=200, judge_max_output_tokens=200, synthesize_max_output_tokens=200,
+            worker_max_turns=6, readiness=readiness, fanout_limit=4,
+        )
+    )
+
+    assert result.rung == "CHEAP_SYNTH"
+    synth_rows = [s for s in ex.steps if s.node == "synthesize" and s.tool.startswith("model.complete")]
+    assert [r.tier for r in synth_rows] == ["deep", "cheap"]
+    assert synth_rows[0].error is not None
+    assert synth_rows[1].error is None
+
+
+@pytest.mark.parametrize(
+    "judge_reply",
+    [
+        _response(parsed=None),
+        _response(parsed={"verdict": "insufficient", "gaps": []}),
+        _response(parsed={"verdict": "insufficient", "gaps": ["missing evidence"]}),
+    ],
+    ids=["failed", "insufficient_no_gaps", "insufficient_with_gaps"],
+)
+def test_run_consult_judge_outcomes_all_gap_with_no_synthesize_call(hub, judge_reply):
+    """D114 (j2): a failed judge, a gap-less insufficient, and a parsed insufficient with gaps all
+    end GAP with no deep call and no synthesize row - the propose edge is unbuilt, so nothing past
+    the judge routes anywhere else yet."""
+    conn, _paper_id, _claim_id, _span_id = hub
+    provider = ScriptedProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
+            _response(text="found nothing"),
+            judge_reply,
+        ]
+    )
+    ex = _executor(provider)
+    ex.hub_conn = conn
+    from src.consult.graph import run_consult
+
+    readiness = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+    result = asyncio.run(
+        run_consult(
+            "q", ex, subquestion_cap=1, temperature=0.0, plan_max_output_tokens=200,
+            worker_max_output_tokens=200, judge_max_output_tokens=200, synthesize_max_output_tokens=200,
+            worker_max_turns=6, readiness=readiness, fanout_limit=4,
+        )
+    )
+
+    assert result.rung == "GAP"
+    assert result.proposals == []
+    assert not any(s.node == "synthesize" for s in ex.steps)
+
+
+def test_merge_worker_results_orders_by_idx_regardless_of_arrival_order():
+    """The `Send` fan-out's reducer (§V.2's own reduce rule): whichever branch writes first, the
+    merged list is sorted by sub-question index."""
+    from src.consult.graph import _merge_worker_results
+
+    wr0 = {"idx": 0, "sub_question": {"idx": 0, "text": "a", "expected_evidence": "claim"}, "calls": [], "note": "n0"}
+    wr1 = {"idx": 1, "sub_question": {"idx": 1, "text": "b", "expected_evidence": "claim"}, "calls": [], "note": "n1"}
+
+    # idx 1 lands in the accumulator before idx 0's branch writes.
+    merged = _merge_worker_results([wr1], [wr0])
+    assert [d["idx"] for d in merged] == [0, 1]
+
+
+def test_run_consult_truncates_sub_questions_before_the_graph_dispatches_workers(hub):
+    """The cap is enforced in `plan()` before the graph's `Send` fan-out ever sees the extra
+    sub-questions - not just truncated in the final result."""
+    conn, _paper_id, _claim_id, _span_id = hub
+    provider = ScriptedProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": f"q{i}", "expected_evidence": "claim"} for i in range(3)]}),
+            _response(text="only one worker should run"),
+            _response(parsed={"verdict": "insufficient", "gaps": []}),
+        ]
+    )
+    ex = _executor(provider)
+    ex.hub_conn = conn
+    from src.consult.graph import run_consult
+
+    readiness = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+    result = asyncio.run(
+        run_consult(
+            "q", ex, subquestion_cap=1, temperature=0.0, plan_max_output_tokens=200,
+            worker_max_output_tokens=200, judge_max_output_tokens=200, synthesize_max_output_tokens=200,
+            worker_max_turns=6, readiness=readiness, fanout_limit=4,
+        )
+    )
+
+    assert len(result.sub_questions) == 1
+    assert len(result.worker_results) == 1
+    assert provider.calls == 3  # plan, exactly one worker turn, judge
+
+
+def test_worker_fanout_never_exceeds_the_configured_concurrency_limit(hub):
+    conn, _paper_id, _claim_id, _span_id = hub
+
+    class _ConcurrencyProvider:
+        """Schema-driven, not order-driven: every plan/judge/worker call gets a valid reply
+        regardless of which of the concurrent workers reaches it first."""
+
+        name = "fake"
+        model = "fake-1"
+        caps = CAPS
+
+        def __init__(self) -> None:
+            self.current = 0
+            self.max_seen = 0
+            self._lock = asyncio.Lock()
+
+        def estimate_notional(self, req: Request) -> float | None:
+            return 0.0
+
+        async def complete(self, req: Request) -> Response:
+            async with self._lock:
+                self.current += 1
+                self.max_seen = max(self.max_seen, self.current)
+            await asyncio.sleep(0.02)  # forces real overlap across the concurrent workers
+            async with self._lock:
+                self.current -= 1
+            props = (req.output_schema or {}).get("properties", {})
+            if "sub_questions" in props:
+                parsed = {"sub_questions": [{"text": f"q{i}", "expected_evidence": "claim"} for i in range(4)]}
+                return _response(parsed=parsed)
+            if "verdict" in props:
+                return _response(parsed={"verdict": "insufficient", "gaps": []})
+            return _response(text="done")
+
+    provider = _ConcurrencyProvider()
+    ex = Executor(
+        run_id="run-1", providers={"cheap": provider, "deep": provider},
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=40, max_wall_s=60.0, max_tokens=1_000_000, max_usd=None)),
+        schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS),
+    )
+    ex.hub_conn = conn
+    from src.consult.graph import run_consult
+
+    readiness = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+    result = asyncio.run(
+        run_consult(
+            "q", ex, subquestion_cap=4, temperature=0.0, plan_max_output_tokens=200,
+            worker_max_output_tokens=200, judge_max_output_tokens=200, synthesize_max_output_tokens=200,
+            worker_max_turns=6, readiness=readiness, fanout_limit=2,
+        )
+    )
+
+    assert len(result.worker_results) == 4
+    assert provider.max_seen == 2  # never above consult_fanout_limit, and real overlap was reached
+
+
+def test_worker_ends_with_loop_detected_when_the_memo_hits_its_threshold(hub):
+    conn, _paper_id, _claim_id, span_id = hub
+    search_call = {"function": {"name": "search_hub", "arguments": '{"query": "attention"}'}}
+    get_span_call = {"function": {"name": "get_span", "arguments": f'{{"id": {span_id}}}'}}
+    provider = ScriptedProvider(
+        [
+            _response(tool_calls=[search_call]),  # issues span_id, so get_span clears step 3
+            _response(tool_calls=[get_span_call]),  # 1st: real dispatch
+            _response(tool_calls=[get_span_call]),  # 2nd: identical key, allow:memo
+            _response(tool_calls=[get_span_call]),  # 3rd: memo_hits reaches loop_n, deny:loop
+        ]
+    )
+    ex = _executor(provider)
+    ex.hub_conn = conn
+    ex.retriever_limit = 10
+    ex.loop_n = 2
+    sq = SubQuestion(idx=0, text="q", expected_evidence="claim")
+    result = asyncio.run(worker(sq, ex, nonce="n1", temperature=0.0, max_output_tokens=200, max_turns=6))
+
+    assert result.note == "loop_detected"
+    # search_hub, then get_span twice (the loop-denied 3rd get_span never becomes a call record).
+    assert len(result.calls) == 3
+    assert [s.decision for s in ex.steps if s.tool == "get_span"] == ["allow", "allow:memo", "deny:loop"]
+
+
+def test_worker_idx_is_recorded_on_the_worker_s_own_tool_rows(hub):
+    """F9: a worker's search_hub/get_span/... rows must carry worker_idx, not only its model
+    calls."""
+    conn, _paper_id, _claim_id, span_id = hub
+    tool_call = {"function": {"name": "get_span", "arguments": f'{{"id": {span_id}}}'}}
+    provider = ScriptedProvider([_response(tool_calls=[tool_call]), _response(text="done")])
+    ex = _executor(provider)
+    ex.hub_conn = conn
+    sq = SubQuestion(idx=2, text="q", expected_evidence="claim")
+    asyncio.run(worker(sq, ex, nonce="n1", temperature=0.0, max_output_tokens=200, max_turns=6))
+
+    tool_rows = [s for s in ex.steps if s.tool == "get_span"]
+    assert tool_rows and all(s.worker_idx == 2 for s in tool_rows)

@@ -291,6 +291,65 @@ def test_concurrent_workers_cannot_both_pass_a_check_only_one_fits_inside():
     assert sum(1 for s in ex.steps if s.decision == "allow") == 3
 
 
+# --- step 4: the per-worker repeat memo, at the executor (D112) --------------------------------
+
+
+def test_a_repeated_call_is_served_from_the_memo_with_no_second_dispatch():
+    ex, provider = executor()
+    ex.loop_n = 5
+
+    with scope(run_id="run-1", node="worker"):
+        first = asyncio.run(ex.call("worker", "model.complete:cheap", CALL_ARGS, worker_idx=0))
+        second = asyncio.run(ex.call("worker", "model.complete:cheap", CALL_ARGS, worker_idx=0))
+
+    assert provider.calls == 1, "a memoised call must not reach the provider a second time"
+    assert second is first
+    assert [s.decision for s in ex.steps] == ["allow", "allow:memo"]
+
+
+def test_the_memo_is_scoped_per_worker_idx():
+    """Worker 1's identical call is not served from worker 0's memo (D112: scoped per (node,
+    worker_idx))."""
+    ex, provider = executor()
+    ex.loop_n = 5
+
+    with scope(run_id="run-1", node="worker"):
+        asyncio.run(ex.call("worker", "model.complete:cheap", CALL_ARGS, worker_idx=0))
+        asyncio.run(ex.call("worker", "model.complete:cheap", CALL_ARGS, worker_idx=1))
+
+    assert provider.calls == 2
+    assert [s.decision for s in ex.steps] == ["allow", "allow"]
+
+
+def test_a_memo_hit_reaching_loop_n_is_denied_loop():
+    ex, provider = executor()
+    ex.loop_n = 2
+
+    async def scenario():
+        with scope(run_id="run-1", node="worker"):
+            await ex.call("worker", "model.complete:cheap", CALL_ARGS, worker_idx=0)  # allow
+            await ex.call("worker", "model.complete:cheap", CALL_ARGS, worker_idx=0)  # allow:memo, hit 1
+            await ex.call("worker", "model.complete:cheap", CALL_ARGS, worker_idx=0)  # hit 2 >= loop_n
+
+    with pytest.raises(Denied) as exc_info:
+        asyncio.run(scenario())
+
+    assert exc_info.value.decision.decision == "deny:loop"
+    assert provider.calls == 1
+    assert [s.decision for s in ex.steps] == ["allow", "allow:memo", "deny:loop"]
+
+
+def test_an_ingest_or_session_executor_carries_no_loop_threshold():
+    ex, provider = executor()  # the default: loop_n unset
+    assert ex.loop_n is None
+    with scope(run_id="run-1", node="worker"):
+        asyncio.run(ex.call("worker", "model.complete:cheap", CALL_ARGS, worker_idx=0))
+        asyncio.run(ex.call("worker", "model.complete:cheap", CALL_ARGS, worker_idx=0))
+    # loop_n is None: step 4 does not apply, a repeated call is an ordinary allow, dispatched again.
+    assert provider.calls == 2
+    assert [s.decision for s in ex.steps] == ["allow", "allow"]
+
+
 def _estimate_for(args: dict) -> int:
     from src.mediation.executor import _estimate
 
