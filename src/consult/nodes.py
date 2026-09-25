@@ -26,6 +26,8 @@ from src.telemetry import scope
 
 logger = logging.getLogger(__name__)
 
+_EVIDENCE_KINDS = ("claim", "method", "entity", "prose")
+
 PLAN_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -38,7 +40,7 @@ PLAN_SCHEMA = {
                 "properties": {
                     "text": {"type": "string"},
                     "expected_evidence": {
-                        "type": "string", "enum": ["claim", "method", "entity", "prose"],
+                        "type": "string", "enum": list(_EVIDENCE_KINDS),
                     },
                 },
                 "required": ["text", "expected_evidence"],
@@ -170,29 +172,16 @@ _WORKER_TOOLS = [
 ]
 
 
-def _boundary_messages(instruction: str, data: str) -> list[tuple[str, str]]:
-    """The untrusted-content boundary (§VII.3): the instruction in the authority role, paper-derived
-    data in a data role behind an explicit delimiter carrying a per-run nonce (baked into `data` by
-    the caller's prompt render). A provider without a system role folds this itself and reports
-    `degraded_capabilities=["no_system_role"]` (`src/providers/openai_compat.py`); nothing here has
-    to know which happened - that is the point of keeping the fold inside the one place providers
-    live (invariant 1)."""
-    return [("system", instruction), ("user", data)]
-
-
 async def plan(
-    question: str, executor: Executor, *, cap: int, nonce: str, temperature: float, max_output_tokens: int,
+    question: str, executor: Executor, *, cap: int, temperature: float, max_output_tokens: int,
 ) -> list[SubQuestion]:
     prompt = get_prompt("plan")
-    rendered = prompt.render(question=question, cap=str(cap), nonce=nonce)
     with scope(node="plan"):
         try:
             response = await executor.call(
                 "plan", "model.complete:cheap",
                 {
-                    "messages": _boundary_messages(
-                        "You plan how to answer a question from a hub of research papers.", rendered
-                    ),
+                    "messages": prompt.messages({"cap": cap}, {"question": question}),
                     "output_schema": PLAN_SCHEMA,
                     "max_output_tokens": max_output_tokens,
                     "temperature": temperature,
@@ -207,7 +196,11 @@ async def plan(
             return [SubQuestion(idx=0, text=question, expected_evidence="claim")]
 
     parsed = response.parsed or {}
-    items = parsed.get("sub_questions") or []
+    # `expected_evidence` reaches worker's instruction half (G15), so only a schema value may.
+    items = [
+        item for item in parsed.get("sub_questions") or []
+        if item.get("expected_evidence") in _EVIDENCE_KINDS
+    ]
     if not items:
         return [SubQuestion(idx=0, text=question, expected_evidence="claim")]
     #: The cap is a hard truncation in code, not a prompt request (design.md §V.2): a model asked
@@ -220,7 +213,7 @@ async def plan(
 
 
 async def worker(
-    sub_question: SubQuestion, executor: Executor, *, nonce: str, temperature: float, max_output_tokens: int,
+    sub_question: SubQuestion, executor: Executor, *, temperature: float, max_output_tokens: int,
     max_turns: int,
 ) -> WorkerResult:
     """A bounded tool loop over the READ tools, through the executor as node `worker` (READ only).
@@ -233,11 +226,10 @@ async def worker(
     turns, which is the shape `P3-F3` measured never terminating in a final note.
     """
     prompt = get_prompt("worker")
-    rendered = prompt.render(
-        sub_question=sub_question.text, expected_evidence=sub_question.expected_evidence, nonce=nonce,
-    )
     messages: list[tuple[str, str] | dict[str, Any]] = list(
-        _boundary_messages("You gather evidence from a hub of research papers by calling tools.", rendered)
+        prompt.messages(
+            {"expected_evidence": sub_question.expected_evidence}, {"sub_question": sub_question.text},
+        )
     )
     result = WorkerResult(idx=sub_question.idx, sub_question=sub_question)
 
@@ -332,7 +324,7 @@ def _observation(record: ToolCallRecord) -> str:
 
 
 async def judge(
-    question: str, results: list[WorkerResult], executor: Executor, *, nonce: str,
+    question: str, results: list[WorkerResult], executor: Executor, *,
     temperature: float, max_output_tokens: int,
 ) -> tuple[str, list[str]]:
     """Three outcomes (D114): `sufficient` | `insufficient` | `failed`. A failed call or an
@@ -342,15 +334,12 @@ async def judge(
     produced (design.md §V.2)."""
     prompt = get_prompt("judge")
     evidence = "\n\n".join(r.evidence_text() for r in results)
-    rendered = prompt.render(question=question, evidence=evidence, nonce=nonce)
     with scope(node="judge"):
         try:
             response = await executor.call(
                 "judge", "model.complete:cheap",
                 {
-                    "messages": _boundary_messages(
-                        "You judge whether gathered evidence answers a question.", rendered
-                    ),
+                    "messages": prompt.messages({}, {"question": question, "evidence": evidence}),
                     "output_schema": JUDGE_SCHEMA,
                     "max_output_tokens": max_output_tokens,
                     "temperature": temperature,
@@ -371,7 +360,7 @@ async def judge(
 
 
 async def synthesize(
-    question: str, results: list[WorkerResult], executor: Executor, *, nonce: str,
+    question: str, results: list[WorkerResult], executor: Executor, *,
     temperature: float, max_output_tokens: int, tier: str = "deep",
 ) -> tuple[str, list[Assertion], list[Citation]] | None:
     """One tier's attempt (§V.2 node 4a). Returns None on a non-fatal failure - the graph retries on
@@ -379,15 +368,12 @@ async def synthesize(
     degraded, so the consult can abort instead of reporting `GAP` for a dead key."""
     prompt = get_prompt("synthesize")
     evidence = "\n\n".join(r.evidence_text() for r in results)
-    rendered = prompt.render(question=question, evidence=evidence, nonce=nonce)
     with scope(node="synthesize"):
         try:
             response = await executor.call(
                 "synthesize", f"model.complete:{tier}",
                 {
-                    "messages": _boundary_messages(
-                        "You write a cited answer from gathered evidence.", rendered
-                    ),
+                    "messages": prompt.messages({}, {"question": question, "evidence": evidence}),
                     "output_schema": SYNTHESIZE_SCHEMA,
                     "max_output_tokens": max_output_tokens,
                     "temperature": temperature,
@@ -419,22 +405,21 @@ async def synthesize(
 
 
 async def propose(
-    question: str, gaps: list[str], executor: Executor, *, nonce: str, temperature: float,
+    question: str, gaps: list[str], executor: Executor, *, temperature: float,
     max_output_tokens: int, cap: int,
 ) -> list[dict[str, Any]]:
     """§V.2 node 4b: `{title, why, arxiv_id | null}` per suggestion, at most `cap` (a hard
     truncation, like `plan`'s). An `arxiv_id` that is not an arXiv id becomes null, so nothing but an
     arXiv id can ever be offered for approval; any failure is `[]`, i.e. `GAP` with no proposals."""
     prompt = get_prompt("propose")
-    rendered = prompt.render(
-        question=question, gaps="\n".join(f"- {g}" for g in gaps), cap=str(cap), nonce=nonce,
-    )
     with scope(node="propose"):
         try:
             response = await executor.call(
                 "propose", "model.complete:deep",
                 {
-                    "messages": _boundary_messages("You suggest papers that would fill a hub's gaps.", rendered),
+                    "messages": prompt.messages(
+                        {"cap": cap}, {"question": question, "gaps": "\n".join(f"- {g}" for g in gaps)},
+                    ),
                     "output_schema": PROPOSE_SCHEMA,
                     "max_output_tokens": max_output_tokens,
                     "temperature": temperature,

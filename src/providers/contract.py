@@ -14,6 +14,9 @@ from typing import Any, Literal, Protocol, runtime_checkable
 StructuredOutput = Literal["native", "emulated", "none"]
 ToolCalling = Literal["native", "none"]
 RateLimitSignal = Literal["retry_after", "reset_header", "none"]
+#: The wire role an instruction turn is sent in, per tier binding (P4pre-F5). `user` folds it into the
+#: first user turn and stamps `no_system_role`.
+AuthorityRole = Literal["system", "developer", "user"]
 
 TIER_CHEAP = "cheap"
 TIER_DEEP = "deep"
@@ -42,7 +45,6 @@ class Capabilities:
     streaming: bool
     max_context_tokens: int
     max_output_tokens: int
-    supports_system_role: bool
     rate_limit_signal: RateLimitSignal
 
 
@@ -52,7 +54,8 @@ class Needs:
 
     structured_output: StructuredOutput | None = None
     tool_calling: ToolCalling | None = None
-    supports_system_role: bool | None = None
+    #: The node's instruction must reach the model as its own authority turn, not folded.
+    authority_turn: bool | None = None
     min_context_tokens: int | None = None
 
     def unmet(self, caps: Capabilities) -> list[str]:
@@ -66,12 +69,12 @@ class Needs:
             gaps.append(f"max_context_tokens<{self.min_context_tokens}")
         return gaps
 
-    def degradations(self, caps: Capabilities) -> list[str]:
+    def degradations(self, caps: Capabilities, authority_role: AuthorityRole) -> list[str]:
         """Requirements met only in a weaker form. Stamped on the step, never hidden."""
         weak: list[str] = []
         if self.structured_output == "native" and caps.structured_output == "emulated":
             weak.append("emulated_structured_output")
-        if self.supports_system_role and not caps.supports_system_role:
+        if self.authority_turn and authority_role == "user":
             weak.append("no_system_role")
         return weak
 
@@ -184,6 +187,7 @@ class ModelProvider(Protocol):
     name: str
     model: str
     caps: Capabilities
+    authority_role: AuthorityRole
 
     async def complete(self, req: Request) -> Response: ...
 

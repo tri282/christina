@@ -12,6 +12,7 @@ import re
 
 from src.providers.contract import (
     FREE,
+    AuthorityRole,
     Capabilities,
     ProviderError,
     Request,
@@ -26,13 +27,13 @@ FAKE_CAPS = Capabilities(
     streaming=False,
     max_context_tokens=131_072,
     max_output_tokens=32_768,
-    supports_system_role=True,
     rate_limit_signal="none",
 )
 
-#: The prompt fences untrusted text between explicit markers; the fake reads the same fence
-#: rather than a prose heading, so a prompt reword does not silently empty its output.
-_SECTION = re.compile(r"<<<SECTION\s*(.*?)\s*^SECTION", re.DOTALL | re.MULTILINE)
+#: The prompt fences untrusted text between nonce-tagged markers (G15); the fake reads the same
+#: fence rather than a prose heading, so a prompt reword does not silently empty its output. Anchored
+#: at line start: the system turn names the markers inline and must not match.
+_SECTION = re.compile(r"^<<<SECTION:(\w+)\n(.*?)\n^SECTION:\1>>>$", re.DOTALL | re.MULTILINE)
 
 #: Split on sentence punctuation followed by whitespace, so a decimal ("28.4 BLEU") does not end a
 #: sentence. A character-class rule cannot express that and silently returns nothing on real text.
@@ -47,7 +48,8 @@ class FakeProvider:
     model = "fake-1"
     caps = FAKE_CAPS
 
-    def __init__(self, *, claims_per_section: int = 2) -> None:
+    def __init__(self, *, authority_role: AuthorityRole, claims_per_section: int = 2) -> None:
+        self.authority_role = authority_role
         self.calls = 0
         self._claims_per_section = claims_per_section
 
@@ -62,21 +64,33 @@ class FakeProvider:
         # like one over the old.
         prompt = "\n".join(m.content or "" for m in req.messages)
         body = _SECTION.search(prompt)
-        text = body.group(1).strip() if body else ""
+        text = body.group(2).strip() if body else ""
+
+        # Mirrors the real adapter's fold stamp (P4pre-F5); the joined prompt above is role-blind.
+        degraded = ["no_system_role"] if self.authority_role == "user" else []
 
         if req.output_schema is None:
             payload = text[:200]
-            return Response(text=payload, usage=self._usage(prompt, payload), finish_reason="stop")
+            return Response(
+                text=payload, usage=self._usage(prompt, payload), finish_reason="stop",
+                degraded_capabilities=degraded,
+            )
 
         properties = req.output_schema.get("properties", {})
         if "findings" in properties:
             # A dry run proposes no findings; the digest's decisions are exercised by a scripted
             # test double, not this shared fake.
             rendered = '{"findings": []}'
-            return Response(text=rendered, usage=self._usage(prompt, rendered), finish_reason="stop", parsed={"findings": []})
+            return Response(
+                text=rendered, usage=self._usage(prompt, rendered), finish_reason="stop",
+                parsed={"findings": []}, degraded_capabilities=degraded,
+            )
         if "text" in properties and "claims" not in properties:
             rendered = '{"text": ""}'
-            return Response(text=rendered, usage=self._usage(prompt, rendered), finish_reason="stop", parsed={"text": ""})
+            return Response(
+                text=rendered, usage=self._usage(prompt, rendered), finish_reason="stop",
+                parsed={"text": ""}, degraded_capabilities=degraded,
+            )
 
         sentences = [
             part.strip()
@@ -94,6 +108,7 @@ class FakeProvider:
             usage=self._usage(prompt, rendered),
             finish_reason="stop",
             parsed=parsed,
+            degraded_capabilities=degraded,
         )
 
     def _usage(self, prompt: str, completion: str) -> Usage:
@@ -134,6 +149,10 @@ class FaultProvider:
     @property
     def caps(self) -> Capabilities:
         return getattr(self._inner, "caps", FAKE_CAPS)
+
+    @property
+    def authority_role(self) -> AuthorityRole:
+        return self._inner.authority_role  # type: ignore[attr-defined, no-any-return]
 
     @property
     def calls(self) -> int:

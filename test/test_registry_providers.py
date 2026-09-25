@@ -21,6 +21,7 @@ CHEAP = Binding(
     model="openai/gpt-oss-20b",
     base_url="https://api.groq.com/openai/v1",
     caps=GROQ_CAPS,
+    authority_role="system",
     rpm=30,
     tpm=8000,
     rpd=1000,
@@ -42,6 +43,14 @@ def test_a_binding_cannot_omit_a_limit(missing):
         Binding(**kwargs)
 
 
+def test_a_binding_cannot_omit_its_authority_role():
+    """P4pre-F5: per binding, no default, so a model swap has to restate it."""
+    kwargs = {f.name: getattr(CHEAP, f.name) for f in CHEAP.__dataclass_fields__.values()}
+    del kwargs["authority_role"]
+    with pytest.raises(TypeError):
+        Binding(**kwargs)
+
+
 def test_needs_met_by_the_bound_adapter_pass():
     assert check_needs({"extract": ("cheap", Needs(structured_output="native"))}, {"cheap": provider()}) == []
 
@@ -59,7 +68,6 @@ def test_an_unbound_tier_fails_rather_than_defaulting():
 
 
 def test_a_degradation_is_returned_rather_than_raised():
-    caps = type(GROQ_CAPS)(**{**GROQ_CAPS.__dict__, "supports_system_role": False})
-    bound = provider(Binding(**{**CHEAP.__dict__, "caps": caps}))
-    found = check_needs({"extract": ("cheap", Needs(supports_system_role=True))}, {"cheap": bound})
+    bound = provider(Binding(**{**CHEAP.__dict__, "authority_role": "user"}))
+    found = check_needs({"extract": ("cheap", Needs(authority_turn=True))}, {"cheap": bound})
     assert found == ["extract:no_system_role"]

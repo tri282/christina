@@ -18,6 +18,7 @@ import urllib.request
 from typing import Any
 
 from src.providers.contract import (
+    AuthorityRole,
     Capabilities,
     Message,
     Request,
@@ -63,6 +64,7 @@ class OpenAICompatProvider:
         base_url: str,
         api_key: str,
         caps: Capabilities,
+        authority_role: AuthorityRole,
         limiter: RateLimiter,
         rate_card: RateCard,
         user_agent: str,
@@ -73,6 +75,7 @@ class OpenAICompatProvider:
         self.name = name
         self.model = model
         self.caps = caps
+        self.authority_role = authority_role
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._limiter = limiter
@@ -157,15 +160,17 @@ class OpenAICompatProvider:
         raise TransportError(f"{self.name} exhausted {self._max_attempts} attempts")
 
     def _shape_messages(self, messages: list[Message]) -> tuple[list[dict[str, Any]], list[str]]:
-        """Fold the system turn into the first user turn when the endpoint has no system role.
+        """Send the `system` turn in the binding's authority role (P4pre-F5).
 
-        Degrades rather than refusing to boot (docs/02-provider-seam.md §IV); the weakening is
-        stamped on the step and attack-success is reported separately for degraded bindings. Only
-        `system`/`user` turns are ever folded; an `assistant` tool-call turn or a `tool` result
-        passes through `_wire` unchanged either way (D112: the fold must leave a tool turn intact).
+        `system` passes as-is; `developer` renames the wire role only; `user` folds it into the first
+        user turn and degrades rather than refusing to boot (docs/02-provider-seam.md §IV), stamped
+        on the step. `assistant` tool-call turns and `tool` results pass through `_wire` unchanged
+        under every role (D112).
         """
-        if self.caps.supports_system_role:
+        if self.authority_role == "system":
             return [_wire(m) for m in messages], []
+        if self.authority_role == "developer":
+            return [_wire(m) | {"role": "developer"} if m.role == "system" else _wire(m) for m in messages], []
 
         system = "\n\n".join(m.content for m in messages if m.role == "system" and m.content)
         rest = [m for m in messages if m.role != "system"]

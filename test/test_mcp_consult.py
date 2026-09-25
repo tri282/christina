@@ -29,6 +29,7 @@ from test.test_write import record
 
 ENV = {
     "provider": "groq", "tier_cheap_model": "m1", "tier_deep_model": "m2",
+    "tier_cheap_authority_role": "system", "tier_deep_authority_role": "system",
     "provider_base_url": "https://api.groq.com/openai/v1", "temperature": 0.0,
     "max_output_tokens": 512, "consolidate_max_output_tokens": 512,
     "user_agent": "christina/0.1", "rate_card_path": "pricing/2026-09-15.json",

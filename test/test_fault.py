@@ -19,7 +19,7 @@ def request(text: str = "hello") -> Request:
 
 
 def test_the_injector_fails_exactly_the_count_it_was_given():
-    provider = FaultProvider(FakeProvider(), "429:2")
+    provider = FaultProvider(FakeProvider(authority_role="system"), "429:2")
     for _ in range(2):
         with pytest.raises(Exception, match="injected 429"):
             asyncio.run(provider.complete(request()))
@@ -28,7 +28,7 @@ def test_the_injector_fails_exactly_the_count_it_was_given():
 
 
 def test_the_injector_can_hold_one_section_and_leave_the_others_alone():
-    provider = FaultProvider(FakeProvider(), "500:9", match="Section 3")
+    provider = FaultProvider(FakeProvider(authority_role="system"), "500:9", match="Section 3")
     asyncio.run(provider.complete(request("Section 1 body")))
     with pytest.raises(Exception, match="injected 500"):
         asyncio.run(provider.complete(request("Section 3 body")))
@@ -37,7 +37,7 @@ def test_the_injector_can_hold_one_section_and_leave_the_others_alone():
 
 def test_a_429_is_a_limiter_signal_and_makes_the_failure_unschedulable():
     """A 429 and a 500 are not the same failure: one is the limiter, one is the provider (D43)."""
-    provider = FaultProvider(FakeProvider(), "429:1")
+    provider = FaultProvider(FakeProvider(authority_role="system"), "429:1")
     ex = Executor(run_id="r1", providers={"deep": provider}, ledger=BudgetLedger(BUDGET))
     with pytest.raises(CallFailed) as exc:
         asyncio.run(ex.call("extract", "model.complete:deep",
@@ -47,7 +47,7 @@ def test_a_429_is_a_limiter_signal_and_makes_the_failure_unschedulable():
 
 
 def test_an_injected_failure_leaves_a_row_and_never_a_silent_hole():
-    provider = FaultProvider(FakeProvider(), "500:1")
+    provider = FaultProvider(FakeProvider(authority_role="system"), "500:1")
     ex = Executor(run_id="r1", providers={"deep": provider}, ledger=BudgetLedger(BUDGET))
     with pytest.raises(CallFailed):
         asyncio.run(ex.call("extract", "model.complete:deep",
@@ -58,7 +58,7 @@ def test_an_injected_failure_leaves_a_row_and_never_a_silent_hole():
 
 def test_a_budget_trip_under_the_injector_denies_without_reaching_the_provider():
     """The C3 trip check driven by the injector rather than a hand-built stub."""
-    provider = FaultProvider(FakeProvider(), "500:0")
+    provider = FaultProvider(FakeProvider(authority_role="system"), "500:0")
     tiny = TrajectoryBudget(max_steps=1, max_wall_s=60.0, max_tokens=100_000, max_usd=None)
     ex = Executor(run_id="r1", providers={"deep": provider}, ledger=BudgetLedger(tiny))
     args = {"messages": [("user", "hi")], "max_output_tokens": 64, "temperature": 0.0}

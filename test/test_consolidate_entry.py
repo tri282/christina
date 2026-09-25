@@ -124,7 +124,7 @@ def test_full_graph_run_at_consolidate_entry_leaves_the_spine_untouched(conn, tm
     paper_id = _persisted_paper(conn, run_id="r1", target="t1.pdf")
     before = _spine_counts(conn, paper_id)
 
-    provider = FakeProvider()
+    provider = FakeProvider(authority_role="system")
     executor = Executor(
         run_id="g1", providers={"cheap": provider, "deep": provider},
         ledger=BudgetLedger(TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=200_000, max_usd=None)),

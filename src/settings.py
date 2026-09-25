@@ -11,19 +11,23 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from src.ingest.consolidate_rules import CONSOLIDATION_RULES_VERSION
 
-#: Fields both graphs' answers depend on (D111): provider, tier models, base url, temperature,
-#: reasoning effort. Appear in both ANSWER_AFFECTING_INGEST and ANSWER_AFFECTING_CONSULT.
+#: Fields both graphs' answers depend on (D111): provider, tier models and their authority roles,
+#: base url, temperature, reasoning effort. Appear in both ANSWER_AFFECTING_INGEST and
+#: ANSWER_AFFECTING_CONSULT.
 _ANSWER_AFFECTING_SHARED = frozenset(
     {
         "provider",
         "tier_cheap_model",
         "tier_deep_model",
+        #: P4pre-F3..F5: the same instruction as `system`, `developer` or folded moves extraction.
+        "tier_cheap_authority_role",
+        "tier_deep_authority_role",
         "provider_base_url",
         "temperature",
         #: D75: unset means "send nothing", byte-identical to the pre-D75 request. low|medium|high
@@ -98,6 +102,10 @@ class Settings(BaseModel):
     provider: str
     tier_cheap_model: str
     tier_deep_model: str
+    #: The wire role each tier's instruction turn is sent in (P4pre-F5). No default: a model swap
+    #: must restate it.
+    tier_cheap_authority_role: Literal["system", "developer", "user"]
+    tier_deep_authority_role: Literal["system", "developer", "user"]
     provider_base_url: str
     temperature: float
     max_output_tokens: int

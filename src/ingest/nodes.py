@@ -192,12 +192,12 @@ def section_jobs(
         jobs.append(
             {
                 "idx": section.idx,
-                "extract_message": extract_prompt.render(
-                    spans=_span_menu(state, section), section_text=section_text
+                "extract_messages": extract_prompt.messages(
+                    {}, {"spans": _span_menu(state, section), "section_text": section_text}
                 ),
                 "extract_prompt_id": extract_prompt.prompt_id,
                 "extract_prompt_version": extract_prompt.prompt_version,
-                "summarize_message": summarize_prompt.render(section_text=section_text),
+                "summarize_messages": summarize_prompt.messages({}, {"section_text": section_text}),
                 "summarize_prompt_id": summarize_prompt.prompt_id,
                 "summarize_prompt_version": summarize_prompt.prompt_version,
                 "temperature": temperature,
@@ -227,7 +227,7 @@ async def extract_section(job: dict[str, Any], executor: Executor) -> SectionRes
                 "extract",
                 "model.complete:deep",  # D39
                 {
-                    "messages": [("user", job["extract_message"])],
+                    "messages": _pairs(job["extract_messages"]),
                     "output_schema": EXTRACT_SCHEMA,
                     "prompt_id": job["extract_prompt_id"],
                     "prompt_version": job["extract_prompt_version"],
@@ -245,7 +245,7 @@ async def extract_section(job: dict[str, Any], executor: Executor) -> SectionRes
                 "summarize",
                 "model.complete:cheap",
                 {
-                    "messages": [("user", job["summarize_message"])],
+                    "messages": _pairs(job["summarize_messages"]),
                     "prompt_id": job["summarize_prompt_id"],
                     "prompt_version": job["summarize_prompt_version"],
                     **common,
@@ -257,6 +257,11 @@ async def extract_section(job: dict[str, Any], executor: Executor) -> SectionRes
             return SectionResult(idx=idx, parsed=response.parsed, held_on="summarize")
 
     return SectionResult(idx=idx, parsed=response.parsed, summary=summary.text)
+
+
+def _pairs(messages: list[Any]) -> list[tuple[str, str] | dict[str, Any]]:
+    """A checkpoint round-trip may hand the `Send` payload's `(role, content)` tuples back as lists."""
+    return [(str(role), str(content)) for role, content in messages]
 
 
 def _hold_or_raise(exc: Denied | CallFailed, idx: int, call: str) -> None:

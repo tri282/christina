@@ -9,7 +9,7 @@ docs/04-data-model.md.
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict
 
@@ -67,6 +67,7 @@ class _MergeOutput(BaseModel):
     text: str
 
 
+_ROLES: frozenset[str] = frozenset(get_args(_DigestFinding.model_fields["role"].annotation))
 DIGEST_SCHEMA = _DigestListing.model_json_schema()
 MERGE_SCHEMA = _MergeOutput.model_json_schema()
 
@@ -85,7 +86,7 @@ async def _digest(
     response = await executor.call(
         "consolidate", "model.complete:deep",
         {
-            "messages": [("user", prompt.render(claim_menu=_claim_menu(claims)))],
+            "messages": prompt.messages({}, {"claim_menu": _claim_menu(claims)}),
             "output_schema": DIGEST_SCHEMA,
             "prompt_id": prompt.prompt_id,
             "prompt_version": prompt.prompt_version,
@@ -106,7 +107,7 @@ async def _merge(
     response = await executor.call(
         "consolidate", "model.complete:deep",
         {
-            "messages": [("user", prompt.render(claim_menu=claim_menu, role=role, title=title))],
+            "messages": prompt.messages({"role": role}, {"claim_menu": claim_menu, "title": title}),
             "output_schema": MERGE_SCHEMA,
             "prompt_id": prompt.prompt_id,
             "prompt_version": prompt.prompt_version,
@@ -185,8 +186,13 @@ async def _build_findings(
         if reason is not None:
             rejects.append(Reject("consolidate", reason, {"claim_indices": indices}, reason))
             continue
+        role = item.get("role")
+        if role not in _ROLES:
+            # `role` reaches merge's instruction half (G15): only a value from the Literal may.
+            rejects.append(Reject("consolidate", "schema_invalid", {"role": str(role)}, "role outside the digest's set"))
+            continue
         valid_indices.append(indices)
-        valid_roles.append(str(item.get("role")))
+        valid_roles.append(role)
         valid_canonical.append(int(item.get("canonical_index", -1)))
         valid_titles.append(str(item.get("title", "")))
 

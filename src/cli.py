@@ -92,6 +92,8 @@ def ingest(args: argparse.Namespace) -> int:
         provider=settings.provider,
         tier_cheap_model=settings.tier_cheap_model,
         tier_deep_model=settings.tier_deep_model,
+        tier_cheap_authority_role=settings.tier_cheap_authority_role,
+        tier_deep_authority_role=settings.tier_deep_authority_role,
         base_url=settings.provider_base_url,
         api_key=settings.api_key.get_secret_value(),
         user_agent=settings.user_agent,
@@ -176,6 +178,8 @@ def consolidate(args: argparse.Namespace) -> int:
     wiring = build_wiring(
         run_id=run_id, provider=settings.provider, tier_cheap_model=settings.tier_cheap_model,
         tier_deep_model=settings.tier_deep_model, base_url=settings.provider_base_url,
+        tier_cheap_authority_role=settings.tier_cheap_authority_role,
+        tier_deep_authority_role=settings.tier_deep_authority_role,
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, budget=budget, dry_run=args.dry_run,
     )
@@ -396,6 +400,8 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
     wiring = build_wiring(
         run_id=resume_id, provider=settings.provider, tier_cheap_model=settings.tier_cheap_model,
         tier_deep_model=settings.tier_deep_model, base_url=settings.provider_base_url,
+        tier_cheap_authority_role=settings.tier_cheap_authority_role,
+        tier_deep_authority_role=settings.tier_deep_authority_role,
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, dry_run=False, budget=budget,
     )

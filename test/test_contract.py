@@ -23,7 +23,6 @@ CAPS = Capabilities(
     streaming=False,
     max_context_tokens=131_072,
     max_output_tokens=32_768,
-    supports_system_role=True,
     rate_limit_signal="reset_header",
 )
 
@@ -71,7 +70,7 @@ def test_emulated_structured_output_is_a_degradation_not_a_failure():
     needs = Needs(structured_output="native")
     emulated = Capabilities(**{**CAPS.__dict__, "structured_output": "emulated"})
     assert needs.unmet(emulated) == []
-    assert needs.degradations(emulated) == ["emulated_structured_output"]
+    assert needs.degradations(emulated, "system") == ["emulated_structured_output"]
 
 
 def test_no_structured_output_at_all_is_unmet():
@@ -80,11 +79,11 @@ def test_no_structured_output_at_all_is_unmet():
     assert needs.unmet(none) == ["structured_output"]
 
 
-def test_a_missing_system_role_degrades():
-    needs = Needs(supports_system_role=True)
-    folded = Capabilities(**{**CAPS.__dict__, "supports_system_role": False})
-    assert needs.unmet(folded) == []
-    assert needs.degradations(folded) == ["no_system_role"]
+@pytest.mark.parametrize(("role", "degraded"), [("system", []), ("developer", []), ("user", ["no_system_role"])])
+def test_only_a_folded_authority_role_degrades(role, degraded):
+    needs = Needs(authority_turn=True)
+    assert needs.unmet(CAPS) == []
+    assert needs.degradations(CAPS, role) == degraded
 
 
 def test_a_context_window_that_is_too_small_is_unmet():
@@ -97,6 +96,7 @@ class FakeProvider:
     name = "fake"
     model = "fake-1"
     caps = CAPS
+    authority_role = "system"
 
     def estimate_notional(self, req: Request) -> float | None:
         return FREE.usd_notional

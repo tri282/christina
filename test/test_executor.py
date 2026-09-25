@@ -39,7 +39,6 @@ CAPS = Capabilities(
     streaming=False,
     max_context_tokens=131_072,
     max_output_tokens=32_768,
-    supports_system_role=True,
     rate_limit_signal="reset_header",
 )
 
@@ -48,6 +47,7 @@ class FakeProvider:
     name = "fake"
     model = "fake-1"
     caps = CAPS
+    authority_role = "system"
 
     def __init__(self, *, fail: Exception | None = None, cost=FREE, degraded=()) -> None:
         self.calls = 0

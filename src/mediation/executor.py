@@ -373,13 +373,6 @@ class Executor:
         self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started))
         return {"run_id": child_run_id, "pid": pid, "log": str(log_path)}
 
-    def supports_system_role(self, tier: str) -> bool:
-        """Whether `tier`'s bound provider honors a `system` message, without exposing the provider
-        or its capability type to a caller outside mediation (invariant 1). Providerless (a keyless
-        session) reports True: there is nothing to degrade against."""
-        provider = self.providers.get(tier)
-        return True if provider is None else provider.caps.supports_system_role
-
     async def _granular(
         self, node: str, tool: str, args: dict[str, Any], verdict: Decision, *, worker_idx: int | None = None
     ) -> dict[str, Any]:

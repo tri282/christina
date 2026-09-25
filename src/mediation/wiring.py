@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import Executor
 from src.providers.arxiv import ArxivFetcher, is_arxiv_target, parse_target
-from src.providers.contract import ModelProvider
+from src.providers.contract import AuthorityRole, ModelProvider
 from src.providers.fake import FakeProvider
 from src.providers.pricing import RateCard
 from src.providers.registry import (
@@ -49,11 +49,12 @@ class Wiring:
     provider_name: str
 
 
-def _binding(provider: str, model: str, base_url: str) -> Binding:
+def _binding(provider: str, model: str, base_url: str, authority_role: AuthorityRole) -> Binding:
     """One tier's binding. Unknown provider is a build-time refusal, never a default."""
     if provider == "groq":
         return Binding(
             provider=provider, model=model, base_url=base_url, caps=GROQ_CAPS,
+            authority_role=authority_role,
             rpm=GROQ_RPM, tpm=GROQ_TPM, rpd=GROQ_RPD, metered=False,
             bills_reservation=True,
         )
@@ -61,6 +62,7 @@ def _binding(provider: str, model: str, base_url: str) -> Binding:
         rpm, tpm = baseten_limits(model)
         return Binding(
             provider=provider, model=model, base_url=base_url, caps=BASETEN_CAPS,
+            authority_role=authority_role,
             rpm=rpm, tpm=tpm, rpd=BASETEN_RPD, metered=True,
             bills_reservation=False,
         )
@@ -73,6 +75,8 @@ def build(
     provider: str,
     tier_cheap_model: str,
     tier_deep_model: str,
+    tier_cheap_authority_role: AuthorityRole,
+    tier_deep_authority_role: AuthorityRole,
     base_url: str,
     api_key: str,
     user_agent: str,
@@ -86,24 +90,30 @@ def build(
     ledger = BudgetLedger(budget)
 
     if dry_run:
-        fake: ModelProvider = FakeProvider()
+        fakes: dict[str, ModelProvider] = {
+            "cheap": FakeProvider(authority_role=tier_cheap_authority_role),
+            "deep": FakeProvider(authority_role=tier_deep_authority_role),
+        }
         return Wiring(
             # No fetcher: a dry run does not reach the network, for a paper any more than a model.
-            executor=Executor(run_id=run_id, providers={"cheap": fake, "deep": fake}, ledger=ledger),
+            executor=Executor(run_id=run_id, providers=fakes, ledger=ledger),
             rate_card=card.rate_card,
             provider_name="fake",
         )
 
     providers = {
         tier: build_provider(
-            _binding(provider, model, base_url),
+            _binding(provider, model, base_url, role),
             api_key=api_key,
             rate_card=card,
             user_agent=user_agent,
             timeout_s=timeout_s,
             max_attempts=MAX_ATTEMPTS,
         )
-        for tier, model in (("cheap", tier_cheap_model), ("deep", tier_deep_model))
+        for tier, model, role in (
+            ("cheap", tier_cheap_model, tier_cheap_authority_role),
+            ("deep", tier_deep_model, tier_deep_authority_role),
+        )
     }
     return Wiring(
         executor=Executor(

@@ -120,6 +120,8 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool 
     wiring = build_wiring(
         run_id=run_id, provider=settings.provider, tier_cheap_model=settings.tier_cheap_model,
         tier_deep_model=settings.tier_deep_model, base_url=settings.provider_base_url,
+        tier_cheap_authority_role=settings.tier_cheap_authority_role,
+        tier_deep_authority_role=settings.tier_deep_authority_role,
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, budget=budget, dry_run=False,
     )

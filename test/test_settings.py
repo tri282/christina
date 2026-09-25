@@ -16,6 +16,8 @@ ENV = {
     "CHRISTINA_PROVIDER": "groq",
     "CHRISTINA_TIER_CHEAP_MODEL": "openai/gpt-oss-20b",
     "CHRISTINA_TIER_DEEP_MODEL": "openai/gpt-oss-120b",
+    "CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE": "system",
+    "CHRISTINA_TIER_DEEP_AUTHORITY_ROLE": "developer",
     "CHRISTINA_PROVIDER_BASE_URL": "https://api.groq.com/openai/v1",
     "CHRISTINA_TEMPERATURE": "0.0",
     "CHRISTINA_MAX_OUTPUT_TOKENS": "2048",
@@ -115,6 +117,26 @@ def test_config_version_moves_when_reasoning_effort_changes():
 def test_an_unknown_reasoning_effort_is_refused():
     with pytest.raises(ValueError, match="reasoning_effort"):
         settings(CHRISTINA_REASONING_EFFORT="max")
+
+
+@pytest.mark.parametrize("name", ["CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE", "CHRISTINA_TIER_DEEP_AUTHORITY_ROLE"])
+def test_a_missing_authority_role_is_refused(name):
+    """P4pre-F5: no default, a model swap must restate it."""
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env({k: v for k, v in ENV.items() if k != name})
+
+
+@pytest.mark.parametrize("name", ["CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE", "CHRISTINA_TIER_DEEP_AUTHORITY_ROLE"])
+def test_an_unknown_authority_role_is_refused(name):
+    with pytest.raises(ValueError, match="authority_role"):
+        settings(**{name: "assistant"})
+
+
+@pytest.mark.parametrize("graph", ["ingest", "consult"])
+@pytest.mark.parametrize("name", ["CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE", "CHRISTINA_TIER_DEEP_AUTHORITY_ROLE"])
+def test_config_version_moves_when_only_an_authority_role_changes(graph, name):
+    """P4pre-F3..F5: the role alone moves extraction, so it is answer-affecting on both graphs."""
+    assert settings().config_version(graph) != settings(**{name: "user"}).config_version(graph)
 
 
 def test_the_api_key_does_not_render():

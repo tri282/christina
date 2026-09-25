@@ -7,6 +7,11 @@ export CHRISTINA_TIER_DEEP_MODEL=openai/gpt-oss-120b
 # gpt-oss-20b is not on the shared Model API at all (P1-F1, HTTP 404), so P0's cheap model cannot
 # be carried over. summarize sends no schema, so a different cheap model touches prose only.
 export CHRISTINA_TIER_CHEAP_MODEL=deepseek-ai/DeepSeek-V4-Flash-0731
+# The wire role each tier's instruction turn is sent in: system | developer | user (folded, stamped
+# no_system_role). gpt-oss on Baseten follows `developer` and not `system` (P4pre-F3..F5). The cheap
+# tier's `system` is unmeasured. Restate both on any model swap.
+export CHRISTINA_TIER_DEEP_AUTHORITY_ROLE=developer
+export CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE=system
 export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-20.json
 export CHRISTINA_TEMPERATURE=0
 # 5000 truncated an extract response on identical input (P1-F5). 8000 is under the model ceiling and

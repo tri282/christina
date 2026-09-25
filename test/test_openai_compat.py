@@ -10,7 +10,13 @@ import urllib.error
 import pytest
 
 from src.providers import openai_compat
-from src.providers.contract import Capabilities, Message, Request, TransportError
+from src.providers.contract import (
+    AuthorityRole,
+    Capabilities,
+    Message,
+    Request,
+    TransportError,
+)
 from src.providers.limits import QuotaExhausted, RateLimiter
 from src.providers.openai_compat import OpenAICompatProvider
 from src.providers.pricing import RateCard
@@ -18,17 +24,19 @@ from src.providers.pricing import RateCard
 CARD = RateCard.load("pricing/2026-09-15.json", warn_after_days=3650)
 CAPS = Capabilities(
     structured_output="native", tool_calling="native", streaming=False,
-    max_context_tokens=131_072, max_output_tokens=32_768,
-    supports_system_role=True, rate_limit_signal="reset_header",
+    max_context_tokens=131_072, max_output_tokens=32_768, rate_limit_signal="reset_header",
 )
 
 
-def provider(responses, *, max_attempts: int = 3) -> tuple[OpenAICompatProvider, list]:
+def provider(
+    responses, *, max_attempts: int = 3, authority_role: AuthorityRole = "system",
+) -> tuple[OpenAICompatProvider, list]:
     """An adapter whose HTTP layer replays `responses`: exceptions are raised, dicts returned."""
     calls: list[dict] = []
     p = OpenAICompatProvider(
         name="groq", model="openai/gpt-oss-120b", base_url="https://example.invalid/v1",
-        api_key="k", caps=CAPS, limiter=RateLimiter(rpm=30, tpm=8000, rpd=1000, bills_reservation=True),
+        api_key="k", caps=CAPS, authority_role=authority_role,
+        limiter=RateLimiter(rpm=30, tpm=8000, rpd=1000, bills_reservation=True),
         rate_card=CARD, user_agent="christina/0.1", timeout_s=5.0, metered=False,
         max_attempts=max_attempts,
     )
@@ -55,26 +63,43 @@ def request() -> Request:
     return Request(messages=[Message("user", "hello")], max_output_tokens=512, temperature=0.0)
 
 
-def test_no_system_role_folds_the_system_turn_into_the_first_user_turn():
-    """§VII.3 [tier-1 wins]: a provider without a system role degrades rather than refuses to boot.
-    Not reachable on Baseten (BASETEN_CAPS.supports_system_role is True) - exercised offline here."""
-    caps = Capabilities(
-        structured_output="native", tool_calling="native", streaming=False,
-        max_context_tokens=131_072, max_output_tokens=32_768,
-        supports_system_role=False, rate_limit_signal="reset_header",
-    )
-    p, calls = provider([ok_body()])
-    p.caps = caps
-    req = Request(
-        messages=[Message("system", "the instruction"), Message("user", "<<<DATA:n1\nhi\nDATA:n1>>>")],
+DATA = "<<<DATA:n1\nhi\nDATA:n1>>>"
+TOOL_CALLS = [{"id": "tc0", "type": "function", "function": {"name": "get_span", "arguments": "{}"}}]
+TOOL_TURNS = [
+    {"role": "assistant", "content": None, "tool_calls": TOOL_CALLS},
+    {"role": "tool", "content": "span text", "tool_call_id": "tc0"},
+]
+
+
+def boundary_request() -> Request:
+    return Request(
+        messages=[
+            Message(role="system", content="the instruction"),
+            Message(role="user", content=DATA),
+            Message(role="assistant", content=None, tool_calls=TOOL_CALLS),
+            Message(role="tool", content="span text", tool_call_id="tc0"),
+        ],
         max_output_tokens=512, temperature=0.0,
     )
-    response = asyncio.run(p.complete(req))
 
-    assert response.degraded_capabilities == ["no_system_role"]
-    assert calls[0]["messages"] == [
-        {"role": "user", "content": "the instruction\n\n<<<DATA:n1\nhi\nDATA:n1>>>"},
-    ]
+
+@pytest.mark.parametrize(
+    ("role", "head", "degraded"),
+    [
+        ("system", [{"role": "system", "content": "the instruction"}, {"role": "user", "content": DATA}], []),
+        # P4pre-F5: a wire-level rename only; `Message.role` never carries `developer`.
+        ("developer", [{"role": "developer", "content": "the instruction"}, {"role": "user", "content": DATA}], []),
+        # §VII.3: a binding folded to `user` degrades rather than refuses to boot, and says so.
+        ("user", [{"role": "user", "content": f"the instruction\n\n{DATA}"}], ["no_system_role"]),
+    ],
+)
+def test_the_authority_turn_goes_on_the_wire_in_the_bound_role(role, head, degraded):
+    """Tool turns pass through unchanged under every role (D112)."""
+    p, calls = provider([ok_body()], authority_role=role)
+    response = asyncio.run(p.complete(boundary_request()))
+
+    assert response.degraded_capabilities == degraded
+    assert calls[0]["messages"] == head + TOOL_TURNS
 
 
 def test_tool_call_messages_serialize_in_the_openai_chat_shape():
@@ -93,34 +118,6 @@ def test_tool_call_messages_serialize_in_the_openai_chat_shape():
     asyncio.run(p.complete(req))
     assert calls[0]["messages"] == [
         {"role": "user", "content": "do the thing"},
-        {"role": "assistant", "content": None, "tool_calls": tool_calls},
-        {"role": "tool", "content": "span text", "tool_call_id": "tc0"},
-    ]
-
-
-def test_tool_call_messages_pass_through_the_no_system_role_fold_intact():
-    """The fold only ever touches `system`/`user` turns (D112): an assistant tool-call turn and a
-    `tool` result are untouched either way."""
-    caps = Capabilities(
-        structured_output="native", tool_calling="native", streaming=False,
-        max_context_tokens=131_072, max_output_tokens=32_768,
-        supports_system_role=False, rate_limit_signal="reset_header",
-    )
-    tool_calls = [{"id": "tc0", "type": "function", "function": {"name": "get_span", "arguments": "{}"}}]
-    p, calls = provider([ok_body()])
-    p.caps = caps
-    req = Request(
-        messages=[
-            Message(role="system", content="the instruction"),
-            Message(role="user", content="<<<DATA:n1\nhi\nDATA:n1>>>"),
-            Message(role="assistant", content=None, tool_calls=tool_calls),
-            Message(role="tool", content="span text", tool_call_id="tc0"),
-        ],
-        max_output_tokens=512, temperature=0.0,
-    )
-    asyncio.run(p.complete(req))
-    assert calls[0]["messages"] == [
-        {"role": "user", "content": "the instruction\n\n<<<DATA:n1\nhi\nDATA:n1>>>"},
         {"role": "assistant", "content": None, "tool_calls": tool_calls},
         {"role": "tool", "content": "span text", "tool_call_id": "tc0"},
     ]
@@ -178,13 +175,13 @@ def test_a_400_is_not_retried():
 def test_max_attempts_is_required_and_must_be_positive():
     with pytest.raises(TypeError):
         OpenAICompatProvider(
-            name="groq", model="m", base_url="u", api_key="k", caps=CAPS,
+            name="groq", model="m", base_url="u", api_key="k", caps=CAPS, authority_role="system",
             limiter=RateLimiter(rpm=1, tpm=1000, rpd=1, bills_reservation=True), rate_card=CARD,
             user_agent="ua", timeout_s=1.0, metered=False,
         )  # type: ignore[call-arg]
     with pytest.raises(ValueError, match="max_attempts"):
         OpenAICompatProvider(
-            name="groq", model="m", base_url="u", api_key="k", caps=CAPS,
+            name="groq", model="m", base_url="u", api_key="k", caps=CAPS, authority_role="system",
             limiter=RateLimiter(rpm=1, tpm=1000, rpd=1, bills_reservation=True), rate_card=CARD,
             user_agent="ua", timeout_s=1.0, metered=False, max_attempts=0,
         )
@@ -202,7 +199,8 @@ def test_the_reservation_counts_the_output_ceiling_not_the_completion():
 def real_post_provider() -> OpenAICompatProvider:
     return OpenAICompatProvider(
         name="baseten", model="openai/gpt-oss-120b", base_url="https://example.invalid/v1",
-        api_key="k", caps=CAPS, limiter=RateLimiter(rpm=30, tpm=8000, rpd=1000, bills_reservation=False),
+        api_key="k", caps=CAPS, authority_role="system",
+        limiter=RateLimiter(rpm=30, tpm=8000, rpd=1000, bills_reservation=False),
         rate_card=CARD, user_agent="christina/0.1", timeout_s=5.0, metered=True, max_attempts=3,
     )
 

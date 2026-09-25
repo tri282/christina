@@ -12,21 +12,20 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from src.providers.contract import Capabilities, ModelProvider, Needs
+from src.providers.contract import AuthorityRole, Capabilities, ModelProvider, Needs
 from src.providers.limits import RateLimiter
 from src.providers.openai_compat import OpenAICompatProvider
 from src.providers.pricing import RateCard
 
 logger = logging.getLogger(__name__)
 
-#: Measured at P-1 (P-1-F16..F24, C2). Both Groq tiers are native json_schema and honor a system role.
+#: Measured at P-1 (P-1-F16..F24, C2). Both Groq tiers are native json_schema.
 GROQ_CAPS = Capabilities(
     structured_output="native",
     tool_calling="native",
     streaming=False,
     max_context_tokens=131_072,
     max_output_tokens=32_768,
-    supports_system_role=True,
     rate_limit_signal="reset_header",
 )
 
@@ -41,7 +40,6 @@ BASETEN_CAPS = Capabilities(
     streaming=True,
     max_context_tokens=128_072,  # console table, read 2026-09-20
     max_output_tokens=32_768,  # PENDING
-    supports_system_role=True,  # PENDING
     rate_limit_signal="reset_header",
 )
 
@@ -77,6 +75,9 @@ class Binding:
     model: str
     base_url: str
     caps: Capabilities
+    #: Per binding, not per provider: the same endpoint follows a `system` turn differently per model
+    #: (P4pre-F3..F5). No default: a model swap must restate it.
+    authority_role: AuthorityRole
     rpm: int
     tpm: int
     rpd: int
@@ -101,6 +102,7 @@ def build_provider(
         base_url=binding.base_url,
         api_key=api_key,
         caps=binding.caps,
+        authority_role=binding.authority_role,
         limiter=RateLimiter(
             rpm=binding.rpm, tpm=binding.tpm, rpd=binding.rpd,
             bills_reservation=binding.bills_reservation,
@@ -132,7 +134,7 @@ def check_needs(needs_by_node: dict[str, tuple[str, Needs]], providers: dict[str
                 f"{provider.name}/{provider.model}, which cannot provide it"
             )
 
-        for degradation in needs.degradations(provider.caps):
+        for degradation in needs.degradations(provider.caps, provider.authority_role):
             logger.warning(
                 "node %s degrades on %s against %s/%s", node, degradation, provider.name, provider.model
             )

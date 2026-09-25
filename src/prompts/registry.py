@@ -1,8 +1,9 @@
 """Prompts as files with one loader, and the hash that versions the set.
 
-A prompt is never assembled from paper content, so hashing a static asset is meaningful (D21 keeps
-paper text in the hub, not in a template). `prompt_set_version` must be byte-stable across runs on an
-unchanged tree - C5 checks exactly that.
+A prompt file is split by one `=== DATA ===` line: the instruction half becomes the system turn and
+is filled only with non-paper `params`; paper- or model-derived text is only ever fenced into the data
+half, behind a per-call nonce (§VII.3, G15). The file itself stays a static asset, so hashing it is
+meaningful (D21), and `prompt_set_version` must be byte-stable across runs on an unchanged tree (C5).
 
 Prompt sets are per graph (D111): a prompt lives under `src/prompts/<graph>/`, one graph only, and
 `prompt_set_version(graph)` hashes only that subtree. A run stamps its own graph's version, so an
@@ -12,6 +13,8 @@ edit to a consult prompt never moves an ingest run's stamp. See docs/04-data-mod
 from __future__ import annotations
 
 import hashlib
+import re
+import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,24 +25,73 @@ _HERE = Path(__file__).parent
 GRAPHS = ("ingest", "consult")
 
 
+#: The line that splits a prompt body into its instruction half and its data half.
+SEPARATOR = "=== DATA ==="
+
+_PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+#: The data half is fences and nothing else: each one a single placeholder between matching markers.
+_DATA_HALF = re.compile(
+    r"\s*(?:<<<(?P<name>[A-Z_]+):\{nonce\}\n\{[a-z_]+\}\n(?P=name):\{nonce\}>>>\s*)+"
+)
+
+
+def _fill(text: str, values: dict[str, str]) -> str:
+    """One pass, so a value containing `{nonce}` or another placeholder is never itself filled.
+
+    Not `str.format`: a prompt that shows the model a JSON example contains `{"text": ...}`, which
+    `format` reads as a field and rejects.
+    """
+    return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), text)
+
+
 @dataclass(frozen=True)
 class Prompt:
     prompt_id: str
     prompt_version: str
     tier: str
     template: str
+    instruction: str
+    data_half: str
 
-    def render(self, **values: object) -> str:
-        """Substitute only the declared placeholders.
+    @property
+    def param_names(self) -> frozenset[str]:
+        return frozenset(_PLACEHOLDER.findall(self.instruction)) - {"nonce"}
 
-        Not `str.format`: a prompt that shows the model a JSON example contains `{"text": ...}`,
-        which `format` reads as a field and rejects. Explicit replacement keeps the prompt writable
-        in the language the model must answer in.
+    @property
+    def data_names(self) -> frozenset[str]:
+        return frozenset(_PLACEHOLDER.findall(self.data_half)) - {"nonce"}
+
+    def messages(self, params: dict[str, object], data: dict[str, object]) -> list[tuple[str, str]]:
+        """`[("system", instruction), ("user", fenced data)]` with a fresh nonce (§VII.3, G15).
+
+        `params` fill the instruction half and must be non-paper values; `data` fill the data half
+        only. Both must name exactly the placeholders on their side, so a value cannot cross over.
         """
-        rendered = self.template
-        for name, value in values.items():
-            rendered = rendered.replace("{" + name + "}", str(value))
-        return rendered
+        if set(params) != self.param_names:
+            raise ValueError(f"{self.prompt_id}: params {sorted(params)} != {sorted(self.param_names)}")
+        if set(data) != self.data_names:
+            raise ValueError(f"{self.prompt_id}: data {sorted(data)} != {sorted(self.data_names)}")
+        texts = {k: str(v) for k, v in data.items()}
+        nonce = secrets.token_hex(8)
+        while any(nonce in v for v in texts.values()):
+            nonce = secrets.token_hex(8)
+        instruction = _fill(self.instruction, {k: str(v) for k, v in params.items()} | {"nonce": nonce})
+        return [("system", instruction), ("user", _fill(self.data_half, texts | {"nonce": nonce}))]
+
+
+def _split(name: str, body: str) -> tuple[str, str]:
+    lines = body.split("\n")
+    at = [i for i, line in enumerate(lines) if line.strip() == SEPARATOR]
+    if len(at) != 1:
+        raise ValueError(f"{name}: expected exactly one {SEPARATOR!r} line, found {len(at)}")
+    instruction = "\n".join(lines[: at[0]]).strip("\n")
+    data_half = "\n".join(lines[at[0] + 1 :]).strip("\n")
+    if not _DATA_HALF.fullmatch(data_half):
+        raise ValueError(f"{name}: the data half must hold only <<<NAME:{{nonce}} fences")
+    crossed = set(_PLACEHOLDER.findall(instruction)) & set(_PLACEHOLDER.findall(data_half)) - {"nonce"}
+    if crossed:
+        raise ValueError(f"{name}: placeholders on both sides of the separator: {sorted(crossed)}")
+    return instruction, data_half
 
 
 def _parse(path: Path) -> Prompt:
@@ -61,11 +113,15 @@ def _parse(path: Path) -> Prompt:
     if header["prompt_id"] != path.stem:
         raise ValueError(f"{path.name}: prompt_id {header['prompt_id']!r} does not match the filename")
 
+    template = body.lstrip("\n")
+    instruction, data_half = _split(path.name, template)
     return Prompt(
         prompt_id=header["prompt_id"],
         prompt_version=header["prompt_version"],
         tier=header["tier"],
-        template=body.lstrip("\n"),
+        template=template,
+        instruction=instruction,
+        data_half=data_half,
     )
 
 

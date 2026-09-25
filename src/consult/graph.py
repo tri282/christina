@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-import uuid
 from typing import Annotated, Any, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -58,7 +57,6 @@ class ConsultState(TypedDict, total=False):
     custom serde."""
 
     question: str
-    nonce: str
     sub_questions: list[dict[str, Any]]
     worker_results: Annotated[list[dict[str, Any]], _merge_worker_results]
     judge_verdict: str
@@ -197,21 +195,20 @@ def build_graph(
             only = SubQuestion(idx=0, text=state["question"], expected_evidence="claim")
             return {"sub_questions": [dataclasses.asdict(only)]}
         sub_qs = await nodes.plan(
-            state["question"], executor, cap=subquestion_cap, nonce=state["nonce"],
+            state["question"], executor, cap=subquestion_cap,
             temperature=temperature, max_output_tokens=plan_max_output_tokens,
         )
         return {"sub_questions": [dataclasses.asdict(sq) for sq in sub_qs]}
 
     def dispatch_workers(state: ConsultState) -> list[Send]:
-        return [Send("worker", {**sq, "nonce": state["nonce"]}) for sq in state["sub_questions"]]
+        return [Send("worker", sq) for sq in state["sub_questions"]]
 
     async def worker_node(job: dict[str, Any]) -> dict[str, Any]:
-        nonce = job.pop("nonce")
         sq = SubQuestion(**job)
         async with fanout:
             with scope(node="worker", worker_idx=sq.idx):
                 wr = await nodes.worker(
-                    sq, executor, nonce=nonce, temperature=temperature,
+                    sq, executor, temperature=temperature,
                     max_output_tokens=worker_max_output_tokens, max_turns=worker_max_turns,
                 )
         return {"worker_results": [_worker_result_to_dict(wr)]}
@@ -223,7 +220,7 @@ def build_graph(
         results = [_worker_result_from_dict(d) for d in state["worker_results"]]
         with scope(node="judge"):
             verdict, gaps = await nodes.judge(
-                state["question"], results, executor, nonce=state["nonce"], temperature=temperature,
+                state["question"], results, executor, temperature=temperature,
                 max_output_tokens=judge_max_output_tokens,
             )
         _require_a_successful_model_call()
@@ -243,7 +240,7 @@ def build_graph(
 
     async def propose_node(state: ConsultState) -> dict[str, Any]:
         proposals = await nodes.propose(
-            state["question"], state["judge_gaps"], executor, nonce=state["nonce"],
+            state["question"], state["judge_gaps"], executor,
             temperature=temperature, max_output_tokens=propose_max_output_tokens, cap=max_proposals,
         )
         return {"proposals": proposals}
@@ -284,13 +281,13 @@ def build_graph(
         results = [_worker_result_from_dict(d) for d in state["worker_results"]]
         with scope(node="synthesize"):
             synthesized = await nodes.synthesize(
-                state["question"], results, executor, nonce=state["nonce"], temperature=temperature,
+                state["question"], results, executor, temperature=temperature,
                 max_output_tokens=synthesize_max_output_tokens, tier="deep",
             )
             if synthesized is None:
                 avail["deep"] = False
                 synthesized = await nodes.synthesize(
-                    state["question"], results, executor, nonce=state["nonce"], temperature=temperature,
+                    state["question"], results, executor, temperature=temperature,
                     max_output_tokens=synthesize_max_output_tokens, tier="cheap",
                 )
         if synthesized is None:
@@ -393,8 +390,6 @@ async def run_consult(
     checkpointer: BaseCheckpointSaver[Any],
     single_pass: bool = False,
 ) -> ConsultResult:
-    nonce = uuid.uuid4().hex[:12]
-
     if not readiness.hub_readable:
         return ConsultResult(rung="UNAVAILABLE", question=question)
 
@@ -408,7 +403,7 @@ async def run_consult(
         checkpointer=checkpointer, single_pass=single_pass,
     )
     try:
-        final = await app.ainvoke({"question": question, "nonce": nonce}, _thread(executor.run_id))
+        final = await app.ainvoke({"question": question}, _thread(executor.run_id))
     except CallFailed as exc:
         # D113 abort rule: a 401/403/quota failure anywhere ends the consult, not just the node it
         # hit - nothing after it on the same key was going to succeed either.

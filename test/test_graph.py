@@ -40,7 +40,7 @@ def conn(tmp_path):
 
 def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: str = RUN_ID,
            fanout_limit: int = 4, skip_consolidate: bool = False) -> tuple[RunState, Executor]:
-    provider = FakeProvider()
+    provider = FakeProvider(authority_role="system")
     executor = Executor(
         run_id=run_id,
         providers={"cheap": provider, "deep": provider},
@@ -151,7 +151,7 @@ def test_every_model_step_records_which_prompt_produced_it(conn):
     ingest(conn)
     rows = get_steps(conn, RUN_ID)
     assert {(r["prompt_id"], r["prompt_version"]) for r in rows} == {
-        ("extract", "7"), ("summarize", "1"), ("digest", "2"),
+        ("extract", "8"), ("summarize", "2"), ("digest", "3"),
     }
     assert all(r["prompt_id"] is not None for r in rows)
 
@@ -159,7 +159,7 @@ def test_every_model_step_records_which_prompt_produced_it(conn):
 def test_each_step_is_persisted_as_it_happens(conn):
     """A killed run must leave the trace it paid for: writing the list at the end loses everything."""
     seen: list[int] = []
-    provider = FakeProvider()
+    provider = FakeProvider(authority_role="system")
     executor = Executor(
         run_id="run-live",
         providers={"cheap": provider, "deep": provider},
@@ -213,7 +213,7 @@ class OrderedFake:
     caps = FAKE_CAPS
 
     def __init__(self, delays: list[float], *, fail: dict[int, Exception] | None = None) -> None:
-        self._inner = FakeProvider()
+        self._inner = FakeProvider(authority_role="system")
         self._delays = delays
         self._fail = fail or {}
         self.calls = 0
@@ -231,7 +231,7 @@ class OrderedFake:
         self.peak_in_flight = max(self.peak_in_flight, self.in_flight)
         try:
             await asyncio.sleep(self._delays[seq % len(self._delays)])
-            failure = next((e for idx, e in self._fail.items() if f"Section {idx} " in req.messages[0].content), None)
+            failure = next((e for idx, e in self._fail.items() if f"Section {idx} " in req.messages[-1].content), None)
             if failure is not None:
                 raise failure
             response = await self._inner.complete(req)
