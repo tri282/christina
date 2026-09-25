@@ -34,7 +34,7 @@ export CHRISTINA_LOG_LEVEL=INFO
 
 # Consult knobs (D111). loop_n and max_proposals (propose's hard cap per consult, D6) are the
 # operator's provisional values.
-export CHRISTINA_CONSULT_SUBQUESTION_CAP=1
+export CHRISTINA_CONSULT_SUBQUESTION_CAP=3
 export CHRISTINA_CONSULT_LOOP_N=3
 # D114 (operator 2026-09-24): both measured workers used all 6 of 6 turns and never returned a
 # final note (P3-F3), so the bound stays at the measured value pending the tool-message protocol fix.
