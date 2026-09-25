@@ -46,8 +46,8 @@ class _FakeSettings:
     def __init__(self, **overrides):
         self.__dict__.update(ENV | overrides)
 
-    def config_version(self, graph: str) -> str:
-        return f"cv-{graph}"
+    def config_version(self, graph: str, **arm) -> str:
+        return f"cv-{graph}" + "".join(f"-{k}" for k in sorted(arm))
 
     def consult_budget_usd(self):
         return None if self.consult_max_usd == "" else float(self.consult_max_usd)
@@ -357,3 +357,20 @@ def test_ask_hub_on_a_completed_run_carries_no_approval_block(monkeypatch, full_
     assert "approval" not in result
     row = conn.execute("SELECT status FROM run WHERE kind = 'consult'").fetchone()
     assert row["status"] == "completed"
+
+
+def test_single_pass_is_stamped_on_eval_arm_and_config_version(monkeypatch, full_hub):
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    synth = {"assertions": [{"text": "nothing found", "grounding": "model-knowledge", "citation_indices": []}], "citations": []}
+    _install_fake_wiring(
+        monkeypatch, cheap=ScriptedProvider([_response(text="found nothing")]),
+        deep=ScriptedProvider([_response(parsed=synth)]),
+    )
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    result = asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps, single_pass=True))
+
+    assert result["trace"]["degradation_rung"] == "FULL"
+    row = conn.execute("SELECT eval_arm, config_version FROM run WHERE kind = 'consult'").fetchone()
+    assert (row["eval_arm"], row["config_version"]) == ("single_pass", "cv-consult-single_pass")
+

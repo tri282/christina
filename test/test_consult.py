@@ -349,6 +349,41 @@ def test_run_consult_reaches_full_with_a_valid_citation(hub):
     assert result.citations[0].resolves and result.citations[0].issued and result.citations[0].quote_locates
 
 
+
+def test_single_pass_skips_plan_and_judge_and_always_synthesizes(hub):
+    """The eval-only arm (O5): the raw question is the one sub-question, and the only model calls
+    are the worker's and synthesize's."""
+    conn, _paper_id, _claim_id, span_id = hub
+    search_call = {"function": {"name": "search_hub", "arguments": '{"query": "attention"}'}}
+    synth_parsed = {
+        "assertions": [{"text": "Attention is all you need.", "grounding": "hub-grounded", "citation_indices": [0]}],
+        "citations": [{"span_id": span_id, "claim_id": None, "quote": "Attention is all you need"}],
+    }
+    provider = ScriptedProvider(
+        [_response(tool_calls=[search_call]), _response(text="found it"), _response(parsed=synth_parsed)]
+    )
+    from src.consult.graph import run_consult
+
+    ex = _executor(provider)
+    ex.hub_conn = conn
+    ex.retriever_limit = 10
+    readiness = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+    result = asyncio.run(
+        run_consult(
+            "what does the paper propose?", ex, subquestion_cap=4, temperature=0.0,
+            plan_max_output_tokens=200, worker_max_output_tokens=200, judge_max_output_tokens=200,
+            synthesize_max_output_tokens=200, worker_max_turns=6, readiness=readiness, fanout_limit=4,
+            propose_max_output_tokens=200, max_proposals=3, checkpointer=InMemorySaver(), single_pass=True,
+        )
+    )
+
+    assert result.rung == "FULL"
+    assert [sq.text for sq in result.sub_questions] == ["what does the paper propose?"]
+    assert result.judge_verdict == "" and result.proposals == [] and not result.suspended
+    assert provider.calls == 3
+    assert not {s.node for s in ex.steps} & {"plan", "judge", "propose"}
+
+
 def test_run_consult_gaps_on_an_insufficient_judge_with_no_proposals(hub):
     conn, _paper_id, _claim_id, _span_id = hub
     provider = ScriptedProvider(

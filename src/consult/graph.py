@@ -171,16 +171,31 @@ def build_graph(
     propose_max_output_tokens: int,
     max_proposals: int,
     checkpointer: BaseCheckpointSaver[Any],
+    single_pass: bool = False,
 ) -> Any:
-    """Compile the consult graph. `executor` is closed over, not state - one executor per consult
+    """Compile the consult graph. `single_pass` is the eval-only arm (O5): no `plan` call (the raw
+    question is the one sub-question) and no `judge` (always synthesize, so never `propose`). `executor` is closed over, not state - one executor per consult
     run, same as the earlier plain pipeline. `avail` is the deep/cheap outage snapshot `finalize` reads
     (D113): it starts `configured` and only `synthesize_node` ever flips an entry, on a non-fatal
     failure at call time - the ladder never probes readiness or calls a provider itself.
     """
     fanout = asyncio.Semaphore(fanout_limit)
+
+    def _require_a_successful_model_call() -> None:
+        """D113 abort rule: zero successful model calls ends the consult as `model_unavailable`."""
+        if not any(s.tool.startswith("model.complete") and s.error is None for s in executor.steps):
+            raise ConsultAborted("model_unavailable: no model call succeeded")
+
+    def route_after_reduce(state: ConsultState) -> str:
+        if not single_pass:
+            return "judge"
+        return "finalize" if executor.ledger.tripped is not None else "synthesize"
     avail = {"deep": True, "cheap": True}
 
     async def plan_node(state: ConsultState) -> dict[str, Any]:
+        if single_pass:
+            only = SubQuestion(idx=0, text=state["question"], expected_evidence="claim")
+            return {"sub_questions": [dataclasses.asdict(only)]}
         sub_qs = await nodes.plan(
             state["question"], executor, cap=subquestion_cap, nonce=state["nonce"],
             temperature=temperature, max_output_tokens=plan_max_output_tokens,
@@ -211,8 +226,7 @@ def build_graph(
                 state["question"], results, executor, nonce=state["nonce"], temperature=temperature,
                 max_output_tokens=judge_max_output_tokens,
             )
-        if not any(s.tool.startswith("model.complete") and s.error is None for s in executor.steps):
-            raise ConsultAborted("model_unavailable: no model call succeeded")
+        _require_a_successful_model_call()
         return {"judge_verdict": verdict, "judge_gaps": gaps}
 
     def route_after_judge(state: ConsultState) -> str:
@@ -281,6 +295,8 @@ def build_graph(
                 )
         if synthesized is None:
             avail["cheap"] = False
+            if single_pass:
+                _require_a_successful_model_call()
             return {}
         answer, assertions, raw_citations = synthesized
         return {
@@ -295,7 +311,7 @@ def build_graph(
             hub_readable=True, deep_available=avail["deep"], cheap_available=avail["cheap"],
             budget_remaining=executor.ledger.tripped is None, evidence=evidence,
         )
-        r = rung(readiness, judge_sufficient=state.get("judge_verdict") == "sufficient")
+        r = rung(readiness, judge_sufficient=single_pass or state.get("judge_verdict") == "sufficient")
 
         if r in ("FULL", "CHEAP_SYNTH"):
             raw = [Citation(**c) for c in state.get("raw_citations", [])]
@@ -323,7 +339,9 @@ def build_graph(
     graph.add_edge(START, "plan")
     graph.add_conditional_edges("plan", dispatch_workers, {"worker": "worker"})
     graph.add_edge("worker", "reduce")
-    graph.add_edge("reduce", "judge")
+    graph.add_conditional_edges(
+        "reduce", route_after_reduce, {"judge": "judge", "synthesize": "synthesize", "finalize": "finalize"},
+    )
     graph.add_conditional_edges(
         "judge", route_after_judge, {"synthesize": "synthesize", "propose": "propose", "finalize": "finalize"},
     )
@@ -373,6 +391,7 @@ async def run_consult(
     propose_max_output_tokens: int,
     max_proposals: int,
     checkpointer: BaseCheckpointSaver[Any],
+    single_pass: bool = False,
 ) -> ConsultResult:
     nonce = uuid.uuid4().hex[:12]
 
@@ -386,7 +405,7 @@ async def run_consult(
         synthesize_max_output_tokens=synthesize_max_output_tokens,
         worker_max_turns=worker_max_turns, fanout_limit=fanout_limit,
         propose_max_output_tokens=propose_max_output_tokens, max_proposals=max_proposals,
-        checkpointer=checkpointer,
+        checkpointer=checkpointer, single_pass=single_pass,
     )
     try:
         final = await app.ainvoke({"question": question, "nonce": nonce}, _thread(executor.run_id))

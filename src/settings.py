@@ -137,8 +137,8 @@ class Settings(BaseModel):
     #: what it says).
     consult_fanout_limit: int
 
-    #: The four consult ceilings (D108, operator 2026-09-24): consult_max_steps=40,
-    #: consult_max_wall_s=600, consult_max_tokens=150000, consult_max_usd=0.05, per consult run.
+    #: The four consult ceilings (D108, operator 2026-09-24): consult_max_steps=72,
+    #: consult_max_wall_s=180, consult_max_tokens=120000, consult_max_usd=0.05, per consult run.
     consult_max_steps: int
     consult_max_wall_s: float
     consult_max_tokens: int
@@ -185,12 +185,13 @@ class Settings(BaseModel):
         fields = ANSWER_AFFECTING_INGEST if graph == "ingest" else ANSWER_AFFECTING_CONSULT
         return {name: getattr(self, name) for name in sorted(fields)}
 
-    def config_version(self, graph: str) -> str:
-        """A stable hash over `graph`'s answer-affecting fields only (D111).
+    def config_version(self, graph: str, **arm: Any) -> str:
+        """A stable hash over `graph`'s answer-affecting fields only (D111), plus any eval-arm flag
+        that changes the graph itself (`single_pass=True`); with no `arm` the id is unchanged.
 
         Sorted keys and a separator-fixed dump, so the id moves only when a value moves.
         """
-        payload = json.dumps(self.answer_affecting(graph), sort_keys=True, separators=(",", ":"))
+        payload = json.dumps(self.answer_affecting(graph) | arm, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
     def consult_budget_usd(self) -> float | None:

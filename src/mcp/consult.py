@@ -99,9 +99,12 @@ def _output_json(result: Any, *, partial: bool) -> dict[str, Any]:
     }
 
 
-async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
+async def ask_hub(args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool = False) -> dict[str, Any]:
     """Raises `CallFailed` for a keyless (D107) or hub-unreadable session, so the one row this call
-    writes on the caller's own run carries the reason - no consult run is opened for either."""
+    writes on the caller's own run carries the reason - no consult run is opened for either.
+
+    `single_pass` is the eval-only arm (O5): a keyword no MCP argument can reach, set only by an
+    in-process eval driver, and stamped on `run.eval_arm` and `config_version`."""
     if deps.settings is None:
         raise CallFailed(f"model_unavailable: {', '.join(deps.missing)}")
     if deps.conn is None:
@@ -137,10 +140,13 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
         start_run(
             deps.conn, run_id=run_id, kind="consult",
             target="question:" + hashlib.sha256(question.encode("utf-8")).hexdigest()[:16],
-            config_version=settings.config_version("consult"),
+            config_version=(
+                settings.config_version("consult", single_pass=True) if single_pass
+                else settings.config_version("consult")
+            ),
             prompt_set_version=prompt_set_version("consult"),
             code_rev=deps.code_rev, rate_card=wiring.rate_card, retriever="fts5",
-            parent_run_id=deps.session_run_id,
+            parent_run_id=deps.session_run_id, eval_arm="single_pass" if single_pass else None,
         )
 
         def persist_step(row: RunStep) -> None:
@@ -153,7 +159,8 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
             # `ainvoke` returns, before this call does (P3-F1).
             async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_path) as saver:
                 result = await run_consult(
-                    question, executor, readiness=snapshot, checkpointer=saver, **graph_knobs(settings),
+                    question, executor, readiness=snapshot, checkpointer=saver, single_pass=single_pass,
+                    **graph_knobs(settings),
                 )
         except ConsultAborted as exc:
             # D113 abort rule: a fatal provider failure, or zero successful model calls by judge
