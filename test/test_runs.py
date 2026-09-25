@@ -6,7 +6,14 @@ import pytest
 
 from src.hub.db import open_hub
 from src.hub.models import RunStep
-from src.hub.runs import append_steps, finish_run, get_run, get_steps, start_run
+from src.hub.runs import (
+    append_steps,
+    finish_run,
+    get_run,
+    get_steps,
+    set_run_status,
+    start_run,
+)
 from src.mediation.trace import totals_from_steps
 
 BUSY_TIMEOUT_MS = 5_000
@@ -145,3 +152,25 @@ def test_a_run_carries_every_answer_affecting_version_id(conn):
     row = get_run(conn, "r1")
     for column in ("config_version", "prompt_set_version", "code_rev", "rate_card", "retriever"):
         assert row[column], f"{column} is not stamped"
+
+
+def test_a_status_cas_has_exactly_one_winner(conn, tmp_path):
+    """D117: two approvals of one suspended consult, on two connections; the second sees rowcount 0."""
+    start_run(conn, run_id="r1", kind="consult", target="question:abc", **VERSIONS)
+    finish_run(conn, "r1", status="suspended", totals=totals_from_steps([]), partial=False)
+    other = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    try:
+        assert set_run_status(conn, "r1", "approving", expect="suspended") is True
+        assert set_run_status(other, "r1", "approving", expect="suspended") is False
+    finally:
+        other.close()
+    assert get_run(conn, "r1")["status"] == "approving"
+
+
+def test_a_status_move_leaves_the_totals_as_written(conn):
+    start_run(conn, run_id="r1", kind="consult", target="question:abc", **VERSIONS)
+    finish_run(conn, "r1", status="suspended", totals=totals_from_steps([step(1)]), partial=False,
+               output_json='{"answer": ""}')
+    assert set_run_status(conn, "r1", "rejected") is True
+    row = get_run(conn, "r1")
+    assert (row["status"], row["steps"], row["output_json"]) == ("rejected", 1, '{"answer": ""}')

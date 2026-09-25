@@ -10,17 +10,17 @@ from src.prompts.registry import get, load_all, prompt_set_version
 def test_every_prompt_loads():
     prompts = load_all()
     assert set(prompts) == {
-        "extract", "summarize", "digest", "merge", "plan", "worker", "judge", "synthesize",
+        "extract", "summarize", "digest", "merge", "plan", "worker", "judge", "synthesize", "propose",
     }
     assert {p.prompt_id: p.tier for p in prompts.values()} == {
         "extract": "deep", "summarize": "cheap", "digest": "deep", "merge": "deep",
-        "plan": "cheap", "worker": "cheap", "judge": "cheap", "synthesize": "deep",
+        "plan": "cheap", "worker": "cheap", "judge": "cheap", "synthesize": "deep", "propose": "deep",
     }
 
 
 def test_load_all_scopes_to_one_graph():
     assert set(load_all("ingest")) == {"extract", "summarize", "digest", "merge"}
-    assert set(load_all("consult")) == {"plan", "worker", "judge", "synthesize"}
+    assert set(load_all("consult")) == {"plan", "worker", "judge", "synthesize", "propose"}
 
 
 def test_prompt_set_version_is_stable():

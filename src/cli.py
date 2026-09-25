@@ -2,7 +2,8 @@
 
 `--dry-run` binds the fake adapter: no network, no spend, and the real validate/persist path still
 runs, so a dry run exercises the thing rather than a stub. `--resume` opens a new run row on the
-original run's checkpoint thread (D2, docs/05-failure-and-recovery.md §V).
+original run's checkpoint thread (D2, docs/05-failure-and-recovery.md §V). `christina approve` resumes
+a suspended consult on a terminal (D115-D118).
 """
 
 from __future__ import annotations
@@ -18,21 +19,30 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+from src.consult.graph import build_graph, pending_proposals, resume_consult
 from src.hub.db import connect, open_hub, user_version
 from src.hub.models import RunStep
 from src.hub.retriever import Fts5Retriever
-from src.hub.runs import append_steps, finish_run, get_run, start_run
+from src.hub.runs import append_steps, finish_run, get_run, set_run_status, start_run
 from src.ingest.consolidate import EVAL_ARM_LABEL
 from src.ingest.graph import run_ingest
 from src.ingest.nodes import load_consolidate_entry
 from src.ingest.state import RunState
-from src.mcp.consult import ConsultDeps
+from src.mcp.consult import ConsultDeps, graph_knobs
 from src.mcp.consult import ask_hub as run_ask_hub
 from src.mcp.models import CONSULT_SCHEMAS, GRANULAR_SCHEMAS
 from src.mcp.server import serve as mcp_serve
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
-from src.mediation.executor import DEFAULT_SCHEMAS, Executor
+from src.mediation.executor import (
+    DEFAULT_SCHEMAS,
+    Executor,
+    SpawnConfig,
+    launch_detached,
+)
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import build as build_wiring
 from src.mediation.wiring import is_arxiv_target
@@ -72,7 +82,8 @@ def ingest(args: argparse.Namespace) -> int:
         max_steps=args.max_steps, max_wall_s=args.max_wall_s,
         max_tokens=args.max_tokens, max_usd=args.max_usd,
     )
-    run_id = new_run_id()
+    # `--run-id` is minted by a consult's `spawn` (D116); refused below if the hub already has it.
+    run_id = args.run_id or new_run_id()
     # A resume is a new run row with `resumed_from` set, but it works the ORIGINAL run's checkpoint
     # thread: a new thread id would restore nothing and re-pay for every section (D2, §VIII.4).
     thread_id = args.resume or run_id
@@ -97,6 +108,14 @@ def ingest(args: argparse.Namespace) -> int:
         logger.error("no run %s in this hub; nothing to resume", args.resume)
         conn.close()
         return 2
+    if args.run_id is not None and get_run(conn, args.run_id) is not None:
+        logger.error("run %s already exists in this hub; refusing to reuse its id", args.run_id)
+        conn.close()
+        return 2
+    if args.parent_run is not None and get_run(conn, args.parent_run) is None:
+        logger.error("no parent run %s in this hub", args.parent_run)
+        conn.close()
+        return 2
     state = RunState(
         run_id=run_id, target=target, source="arxiv" if arxiv else "local", source_format="",
         thread_id=thread_id, skip_consolidate=args.skip_consolidate,
@@ -108,7 +127,7 @@ def ingest(args: argparse.Namespace) -> int:
             config_version=settings.config_version('ingest'), prompt_set_version=prompt_set_version('ingest'),
             code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5",
             eval_arm="dry-run" if args.dry_run else ("extract-only" if args.skip_consolidate else None),
-            resumed_from=args.resume,
+            resumed_from=args.resume, parent_run_id=args.parent_run,
         )
         def persist_step(row: RunStep) -> None:
             append_steps(conn, [row])
@@ -352,6 +371,144 @@ def serve(args: argparse.Namespace) -> int:
     return 0 if status != "failed" else 1
 
 
+def approve(args: argparse.Namespace) -> int:
+    """`christina approve <run_id>` (D115, D117, D118): on a terminal only, y/n per checkpointed
+    target, one resume. There is deliberately no target flag and no non-interactive form: the
+    approved set is typed by the operator, never composed by a model."""
+    configure_logging(logging.INFO)
+    if not sys.stdin.isatty():
+        logger.error("approve needs a terminal")
+        return 2
+    settings = Settings.from_env()
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    try:
+        return _approve(conn, settings, args.run_id)
+    finally:
+        conn.close()
+
+
+def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
+    resume_id = new_run_id()
+    budget = TrajectoryBudget(
+        max_steps=settings.consult_max_steps, max_wall_s=settings.consult_max_wall_s,
+        max_tokens=settings.consult_max_tokens, max_usd=settings.consult_budget_usd(),
+    )
+    wiring = build_wiring(
+        run_id=resume_id, provider=settings.provider, tier_cheap_model=settings.tier_cheap_model,
+        tier_deep_model=settings.tier_deep_model, base_url=settings.provider_base_url,
+        api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
+        rate_card_path=settings.rate_card_path, dry_run=False, budget=budget,
+    )
+    executor = wiring.executor
+    log_dir = Path(settings.hub_path).parent / "spawn-logs"
+    executor.spawn = SpawnConfig(
+        max_steps=settings.ingest_max_steps, max_wall_s=settings.ingest_max_wall_s,
+        max_tokens=settings.ingest_max_tokens, max_usd=settings.ingest_spawn_budget_usd(),
+        log_dir=log_dir, launcher=launch_detached,
+    )
+
+    # D117's order, with the executor built first so only the graph runs after the CAS. Every
+    # refusal before the resume writes no run row.
+    row = get_run(conn, run_id)
+    if row is None:
+        logger.error("no_such_run: %s", run_id)
+        return 2
+    if row["kind"] != "consult" or row["status"] != "suspended":
+        logger.error("nothing_pending: %s is %s/%s", run_id, row["kind"], row["status"])
+        return 2
+    if not set_run_status(conn, run_id, "approving", expect="suspended"):
+        logger.error("nothing_pending: %s was taken by another approval", run_id)
+        return 2
+
+    try:
+        proposals = asyncio.run(_with_consult_graph(settings, executor, lambda app: pending_proposals(app, run_id)))
+    except Exception:
+        # D118: a checkpoint the current graph cannot restore is refused, not repaired.
+        logger.exception("nothing_pending: the checkpoint of %s cannot be restored by this code", run_id)
+        set_run_status(conn, run_id, "suspended")
+        return 2
+    if proposals is None:
+        logger.error("nothing_pending: no interrupt on thread %s", run_id)
+        set_run_status(conn, run_id, "rejected")
+        return 2
+
+    try:
+        approved = _ask(proposals)
+    except (EOFError, KeyboardInterrupt):
+        set_run_status(conn, run_id, "suspended")
+        print("\naborted before resuming: nothing approved, the consult is still suspended")
+        return 1
+    executor.approved_targets = frozenset(approved)
+    # The wall clock starts at the resume, not while the operator was reading.
+    executor.ledger = BudgetLedger(budget)
+
+    status = "failed"
+    spawned: list[str] = []
+    with scope(run_id=resume_id):
+        start_run(
+            conn, run_id=resume_id, kind="consult", target=row["target"],
+            config_version=settings.config_version("consult"), prompt_set_version=prompt_set_version("consult"),
+            code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5", resumed_from=run_id,
+        )
+
+        def persist_step(step: RunStep) -> None:
+            append_steps(conn, [step])
+
+        executor.on_step = persist_step
+        try:
+            spawned = asyncio.run(
+                _with_consult_graph(settings, executor, lambda app: resume_consult(app, run_id, approved))
+            )
+            status = "completed"
+        except Exception:
+            # The consult row stays `approving`: a crash after the CAS is reset by hand (D117).
+            logger.exception("resume of %s failed", run_id)
+        finally:
+            finish_run(conn, resume_id, status=status, totals=totals_from_steps(executor.steps), partial=False)
+    if status == "failed":
+        return 1
+
+    set_run_status(conn, run_id, "completed" if approved else "rejected")
+    print(f"\nresume run {resume_id}: {len(approved)} approved, {len(spawned)} ingest(s) started")
+    for child in spawned:
+        print(f"  ingest run {child}  log {log_dir / f'{child}.log'}")
+    return 0
+
+
+async def _with_consult_graph(settings: Settings, executor: Executor, use: Any) -> Any:
+    async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_path) as saver:
+        app = build_graph(executor, checkpointer=saver, **graph_knobs(settings))
+        return await use(app)
+
+
+def _ask(proposals: list[dict[str, Any]]) -> list[str]:
+    """y/n per fetchable proposal, over the checkpointed list only (D115). Model text is printed
+    with `repr`, so a control sequence in it cannot rewrite the terminal."""
+    print(f"\n{len(proposals)} proposal(s). Title and reason are model text over paper content: "
+          "quoted, untrusted.")
+    approved: list[str] = []
+    for i, proposal in enumerate(proposals, start=1):
+        arxiv_id = proposal.get("arxiv_id")
+        print(f"\n[{i}] title (untrusted): {proposal['title']!r}")
+        print(f"    why   (untrusted): {proposal['why']!r}")
+        if not arxiv_id or not is_arxiv_target(arxiv_id):
+            print("    not fetchable: no arXiv id")
+            continue
+        print(f"    target: arxiv:{arxiv_id}  https://arxiv.org/abs/{arxiv_id}")
+        if _yes(f"    fetch and ingest arxiv:{arxiv_id}? [y/n] "):
+            approved.append(arxiv_id)
+    return approved
+
+
+def _yes(prompt: str) -> bool:
+    while True:
+        answer = input(prompt).strip().lower()
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("n", "no"):
+            return False
+
+
 def status(args: argparse.Namespace) -> int:
     """`christina status` - the readiness record `hub_status` returns, as JSON (D15, D101). Reads the
     environment by name; creates, writes and migrates nothing."""
@@ -408,6 +565,9 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--max-wall-s", type=float, required=True)
     run.add_argument("--max-tokens", type=int, required=True)
     run.add_argument("--max-usd", type=float, default=None)
+    # Set only by a consult's `spawn` (D116), hence absent from --help.
+    run.add_argument("--parent-run", metavar="RUN_ID", default=None, help=argparse.SUPPRESS)
+    run.add_argument("--run-id", metavar="RUN_ID", default=None, help=argparse.SUPPRESS)
     run.set_defaults(func=ingest)
 
     cons = sub.add_parser("consolidate", help="enter the ingest graph at consolidate for one persisted paper")
@@ -419,6 +579,10 @@ def main(argv: list[str] | None = None) -> int:
     cons.add_argument("--max-tokens", type=int, required=True)
     cons.add_argument("--max-usd", type=float, default=None)
     cons.set_defaults(func=consolidate)
+
+    apr = sub.add_parser("approve", help="on a terminal: review a suspended consult's proposals, y/n each")
+    apr.add_argument("run_id")
+    apr.set_defaults(func=approve)
 
     srv = sub.add_parser("serve", help="MCP server over stdio: granular read tools (D101)")
     srv.set_defaults(func=serve)

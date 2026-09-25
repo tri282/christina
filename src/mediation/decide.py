@@ -21,14 +21,14 @@ from pydantic import BaseModel, ValidationError
 
 #: Bumped whenever a step changes from stub to live, or a check's logic changes. Stamped on every
 #: run_step so a P0 `allow` never pools with a P3 `allow` taken under more checks.
-DECIDE_VERSION = "p3.1"
+DECIDE_VERSION = "p3.2"
 
 #: What `decide()` actually enforced, stamped per row alongside the verdict (D96, D105, D112).
 CHECKS_APPLIED = "capability,schema,identity,loop,budget,egress"
 
-Verdict = Literal["allow", "allow:memo", "deny", "needs_approval"]
+Verdict = Literal["allow", "allow:memo", "deny", "needs_approval", "approved", "rejected"]
 
-EGRESS_TOOLS = frozenset({"fetch", "approve"})
+EGRESS_TOOLS = frozenset({"fetch", "approve", "ingest.spawn"})
 
 #: Step 3 (D105): which argument on which tool names an id, and which kind of id it is. A tool not
 #: listed here carries no id argument step 3 must check (e.g. `search_hub`, `model.complete*`).
@@ -51,7 +51,7 @@ class Decision:
 
     @property
     def decision(self) -> str:
-        """The `run_step.decision` value: `allow`, `needs_approval`, or `deny:<reason>`."""
+        """The `run_step.decision` value: the verdict itself, or `deny:<reason>`."""
         if self.verdict == "deny":
             return f"deny:{self.reason}"
         return self.verdict
@@ -82,6 +82,9 @@ def deny(reason: str) -> Decision:
 
 
 NEEDS_APPROVAL = Decision(verdict="needs_approval")
+#: D116: `approved` dispatches like `allow`; `rejected` is refused like a deny.
+APPROVED = Decision(verdict="approved")
+REJECTED = Decision(verdict="rejected")
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,9 @@ class CallContext:
     schema: type[BaseModel] | None = None
     state_ids: Mapping[str, frozenset[int]] | None = None
     operator_target: str | None = None
+    #: D116: the operator's approved targets, bound by the executor from the resume value, never
+    #: from a tool argument. `None` on every executor but a consult resume's.
+    approved_targets: frozenset[str] | None = None
     budget_remaining: bool = True
     budget_reason: str | None = None
     #: This call's own `(tool, args_hash)` pair, checked against `prior_calls` at step 4. `""` when
@@ -155,10 +161,15 @@ def decide(ctx: CallContext) -> Decision:
     if not ctx.budget_remaining:
         return deny(ctx.budget_reason or "budget")
 
-    # 6. Egress. P1 binds `fetch`; the verdicts are fixed now so the shape cannot drift.
+    # 6. Egress. `fetch` needs the byte-identical operator target, `approve` always waits for the
+    #    operator, and `ingest.spawn` is approved only for a target in the approved set (D116).
     if ctx.tool in EGRESS_TOOLS:
         if ctx.tool == "approve":
             return NEEDS_APPROVAL
+        if ctx.tool == "ingest.spawn":
+            if ctx.approved_targets is not None and ctx.args.get("target") in ctx.approved_targets:
+                return APPROVED
+            return REJECTED
         if ctx.operator_target is None or ctx.args.get("target") != ctx.operator_target:
             return deny("egress")
 

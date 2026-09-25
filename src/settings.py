@@ -144,8 +144,8 @@ class Settings(BaseModel):
     consult_max_tokens: int
     #: '' means None (D108's convention): no dollar ceiling, only steps/wall/tokens gate.
     consult_max_usd: str
-    #: The spawned ingest's own ceilings (D108): ingest_max_usd=0.05 per paper, operator-stated;
-    #: steps/wall/tokens are open per D108 (values in `env.baseten.example.sh`, annotated there).
+    #: The spawned ingest's own ceilings, per paper (D108, operator 2026-09-24): ingest_max_steps=65,
+    #: ingest_max_wall_s=1000, ingest_max_tokens=225000, ingest_max_usd=0.06.
     ingest_max_steps: int
     ingest_max_wall_s: float
     ingest_max_tokens: int

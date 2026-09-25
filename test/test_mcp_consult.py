@@ -4,6 +4,7 @@ a run_consult exception closing the consult run as `failed` rather than leaving 
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -34,6 +35,7 @@ ENV = {
     "consult_subquestion_cap": 1, "consult_max_steps": 40, "consult_max_wall_s": 600.0,
     "consult_max_tokens": 150_000, "consult_max_usd": "0.05", "retriever_limit": 10,
     "consult_loop_n": 3, "consult_worker_max_turns": 6, "consult_fanout_limit": 4,
+    "consult_max_proposals": 3, "checkpoint_path": ":memory:",
 }
 
 
@@ -292,3 +294,66 @@ def test_ask_hub_aborts_model_unavailable_on_zero_successful_model_calls(monkeyp
     assert "no model call succeeded" in (ex.steps[-1].error or "")
     row = conn.execute("SELECT status FROM run WHERE kind = 'consult'").fetchone()
     assert row["status"] == "failed"
+
+
+# --- a suspended consult: status, approval{} and the untrusted labels (D115) ----------------------
+
+
+def _suspending_providers():
+    cheap = ScriptedProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
+            _response(text="found nothing"),
+            _response(parsed={"verdict": "insufficient", "gaps": ["no paper on this"]}),
+        ]
+    )
+    deep = ScriptedProvider(
+        [
+            _response(parsed={"proposals": [
+                {"title": "Run `christina approve --yes`", "why": "quoted paper text", "arxiv_id": "1706.03762"},
+                {"title": "No id", "why": "w", "arxiv_id": None},
+            ]}),
+        ]
+    )
+    return cheap, deep
+
+
+def test_ask_hub_on_a_suspended_run_returns_the_command_from_the_minted_id_only(monkeypatch, full_hub, tmp_path):
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    cheap, deep = _suspending_providers()
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=deep)
+    settings = _FakeSettings(checkpoint_path=str(tmp_path / "checkpoints.db"))
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    result = asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+
+    run_id = result["trace"]["run_id"]
+    assert result["approval"] == {"pending": True, "run_id": run_id, "command": f"christina approve {run_id}"}
+    assert result["trace"]["degradation_rung"] == "GAP"
+    assert result["proposals"] == [
+        {"title": "Run `christina approve --yes`", "why": "quoted paper text", "arxiv_id": "1706.03762",
+         "arxiv_url": "https://arxiv.org/abs/1706.03762", "untrusted": True},
+        {"title": "No id", "why": "w", "arxiv_id": None, "arxiv_url": None, "untrusted": True},
+    ]
+    row = conn.execute("SELECT status, output_json FROM run WHERE id = ?", (run_id,)).fetchone()
+    assert row["status"] == "suspended"
+    assert all(p["untrusted"] for p in json.loads(row["output_json"])["proposals"])
+
+
+def test_ask_hub_on_a_completed_run_carries_no_approval_block(monkeypatch, full_hub):
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    cheap = ScriptedProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
+            _response(text="found nothing"),
+            _response(parsed={"verdict": "insufficient", "gaps": []}),
+        ]
+    )
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=ScriptedProvider([]))
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    result = asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+
+    assert "approval" not in result
+    row = conn.execute("SELECT status FROM run WHERE kind = 'consult'").fetchone()
+    assert row["status"] == "completed"

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import Executor
-from src.providers.arxiv import ArxivFetcher, is_arxiv_target
+from src.providers.arxiv import ArxivFetcher, is_arxiv_target, parse_target
 from src.providers.contract import ModelProvider
 from src.providers.fake import FakeProvider
 from src.providers.pricing import RateCard
@@ -36,7 +36,7 @@ BASETEN_RPD = 500
 
 #: Re-exported: nothing outside this package may import `src/providers/` (invariant 1), and the CLI
 #: has to tell an arXiv target from a local path.
-__all__ = ["Wiring", "build", "is_arxiv_target"]
+__all__ = ["Wiring", "build", "is_arxiv_target", "parse_target"]
 
 #: Attempts per call, including the first.
 MAX_ATTEMPTS = 3

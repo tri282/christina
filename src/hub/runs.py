@@ -150,6 +150,23 @@ def finish_run(
     logger.info("run %s finished: %s, %d steps", run_id, status, totals.steps)
 
 
+def set_run_status(conn: sqlite3.Connection, run_id: str, status: str, *, expect: str | None = None) -> bool:
+    """Move a run's status after `finish_run` (D117: `suspended -> approving -> completed |
+    rejected`); totals and `output_json` stay as written. With `expect`, a compare-and-set: False
+    when the row was not in that status, i.e. another process got there first."""
+    sql, params = "UPDATE run SET status = ? WHERE id = ?", [status, run_id]
+    if expect is not None:
+        sql, params = sql + " AND status = ?", params + [expect]
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        cursor = conn.execute(sql, params)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return cursor.rowcount == 1
+
+
 def get_run(conn: sqlite3.Connection, run_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM run WHERE id = ?", (run_id,)).fetchone()
 

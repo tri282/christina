@@ -94,3 +94,5 @@ class ConsultResult:
     worker_results: list[WorkerResult] = field(default_factory=list)
     judge_verdict: str = ""
     judge_gaps: list[str] = field(default_factory=list)
+    #: The run stopped at `approve` with an interrupt pending (D115).
+    suspended: bool = False

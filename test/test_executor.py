@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.decide import CHECKS_APPLIED
-from src.mediation.executor import CAPABILITIES, CallFailed, Denied, Executor
+from src.mediation.executor import (
+    CAPABILITIES,
+    DEFAULT_SCHEMAS,
+    CallFailed,
+    Denied,
+    Executor,
+    SpawnConfig,
+)
 from src.providers.contract import (
     FREE,
     UNPRICED,
@@ -360,3 +368,92 @@ def _estimate_for(args: dict) -> int:
             temperature=args["temperature"],
         )
     )
+
+
+# --- the approval and the spawn (D116) ----------------------------------------------------------
+
+def test_approve_and_spawn_each_have_exactly_one_holder():
+    assert [n for n, caps in CAPABILITIES.items() if "approve" in caps] == ["approve"]
+    assert [n for n, caps in CAPABILITIES.items() if "ingest.spawn" in caps] == ["spawn"]
+    assert CAPABILITIES["approve"] == frozenset({"approve"})
+    assert CAPABILITIES["spawn"] == frozenset({"ingest.spawn"})
+    assert CAPABILITIES["propose"] == frozenset({"model.complete:deep"})
+
+
+class _FakeLauncher:
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[str], Path]] = []
+
+    def __call__(self, argv: list[str], log_path: Path) -> int:
+        self.calls.append((argv, log_path))
+        return 4242
+
+
+def _spawn_executor(tmp_path: Path, *, approved, max_usd=0.06, max_steps=40) -> tuple[Executor, _FakeLauncher]:
+    launcher = _FakeLauncher()
+    ex = Executor(
+        run_id="resume-1", providers={},
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=max_steps, max_wall_s=60.0, max_tokens=0, max_usd=0.05)),
+        approved_targets=approved,
+        spawn=SpawnConfig(max_steps=65, max_wall_s=1000.0, max_tokens=225000, max_usd=max_usd,
+                          log_dir=tmp_path / "logs", launcher=launcher),
+    )
+    return ex, launcher
+
+
+def test_approve_returns_needs_approval_with_a_row_instead_of_raising():
+    ex = Executor(run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(1, 1.0, 1, None)))
+    decision = asyncio.run(ex.call("approve", "approve", {"targets": ["1706.03762"]}))
+    assert decision.decision == "needs_approval"
+    assert [(s.node, s.tool, s.decision) for s in ex.steps] == [("approve", "approve", "needs_approval")]
+
+
+def test_an_approved_spawn_launches_the_child_with_the_ceilings_and_both_ids(tmp_path):
+    ex, launcher = _spawn_executor(tmp_path, approved=frozenset({"1706.03762"}))
+    child = asyncio.run(ex.call("spawn", "ingest.spawn", {"target": "1706.03762"}))
+
+    (argv, log_path), = launcher.calls
+    assert argv == [
+        "ingest", "1706.03762", "--max-steps", "65", "--max-wall-s", "1000.0", "--max-tokens", "225000",
+        "--max-usd", "0.06", "--parent-run", "resume-1", "--run-id", child["run_id"],
+    ]
+    assert log_path == tmp_path / "logs" / f"{child['run_id']}.log"
+    assert child["pid"] == 4242 and len(child["run_id"]) == 32
+    row = ex.steps[-1]
+    assert (row.node, row.tool, row.decision, row.decide_version) == ("spawn", "ingest.spawn", "approved", "p3.2")
+    assert ex.ledger.steps == 1  # one lease, one step
+
+
+def test_an_unset_usd_ceiling_passes_no_max_usd_flag(tmp_path):
+    ex, launcher = _spawn_executor(tmp_path, approved=frozenset({"1706.03762"}), max_usd=None)
+    asyncio.run(ex.call("spawn", "ingest.spawn", {"target": "1706.03762"}))
+    assert "--max-usd" not in launcher.calls[0][0]
+
+
+def test_a_rejected_spawn_writes_its_row_and_launches_nothing(tmp_path):
+    ex, launcher = _spawn_executor(tmp_path, approved=frozenset({"1706.03762"}))
+    with pytest.raises(Denied) as exc_info:
+        asyncio.run(ex.call("spawn", "ingest.spawn", {"target": "2403.00001"}))
+    assert exc_info.value.decision.decision == "rejected"
+    assert launcher.calls == []
+    assert ex.steps[-1].decision == "rejected"
+
+
+def test_a_spawn_over_the_step_ceiling_is_a_budget_denial(tmp_path):
+    ex, launcher = _spawn_executor(tmp_path, approved=frozenset({"1706.03762"}), max_steps=0)
+    with pytest.raises(Denied) as exc_info:
+        asyncio.run(ex.call("spawn", "ingest.spawn", {"target": "1706.03762"}))
+    assert exc_info.value.decision.decision == "deny:budget:steps"
+    assert launcher.calls == []
+
+
+def test_a_spawn_with_no_spawner_bound_fails_with_a_row():
+    ex = Executor(run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(1, 1.0, 1, None)),
+                  approved_targets=frozenset({"1706.03762"}))
+    with pytest.raises(CallFailed):
+        asyncio.run(ex.call("spawn", "ingest.spawn", {"target": "1706.03762"}))
+    assert ex.steps[-1].error == "no spawner bound to this run"
+
+
+def test_approve_and_spawn_have_argument_schemas():
+    assert {"approve", "ingest.spawn"} <= DEFAULT_SCHEMAS.keys()

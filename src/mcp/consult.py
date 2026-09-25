@@ -1,5 +1,5 @@
 """`ask_hub`'s handler: opens a `kind='consult'` run, drives `src.consult.graph.run_consult`, and
-assembles the trace shape (design.md §V.3, D106, D109). Bound to `Executor.consult_handler`
+assembles the trace shape (design.md §V.3, D106, D109, D115). Bound to `Executor.consult_handler`
 (`src/mediation/executor.py`) at `serve` boot, so `src/mcp/server.py` stays error-mapping only.
 """
 
@@ -11,6 +11,8 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from typing import Any
+
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from src.consult.graph import ConsultAborted, run_consult
 from src.consult.ladder import Readiness
@@ -39,6 +41,35 @@ class ConsultDeps:
     code_rev: str
 
 
+def graph_knobs(settings: Settings) -> dict[str, Any]:
+    """The consult graph's compile-time knobs, read from `Settings` the same way by `ask_hub` and by
+    `christina approve`'s resume."""
+    return {
+        "subquestion_cap": settings.consult_subquestion_cap,
+        "temperature": settings.temperature,
+        "plan_max_output_tokens": settings.max_output_tokens,
+        "worker_max_output_tokens": settings.max_output_tokens,
+        "judge_max_output_tokens": settings.max_output_tokens,
+        "synthesize_max_output_tokens": settings.consolidate_max_output_tokens,
+        "worker_max_turns": settings.consult_worker_max_turns,
+        "fanout_limit": settings.consult_fanout_limit,
+        "propose_max_output_tokens": settings.consolidate_max_output_tokens,
+        "max_proposals": settings.consult_max_proposals,
+    }
+
+
+def _labelled_proposals(proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """D115: `title`/`why` are model prose over paper text, so every item says so."""
+    return [
+        {
+            "title": p["title"], "why": p["why"], "arxiv_id": p["arxiv_id"],
+            "arxiv_url": f"https://arxiv.org/abs/{p['arxiv_id']}" if p["arxiv_id"] else None,
+            "untrusted": True,
+        }
+        for p in proposals
+    ]
+
+
 def _output_json(result: Any, *, partial: bool) -> dict[str, Any]:
     """`run.output_json` (D109): the citation-validity scorer reads this column."""
     return {
@@ -62,7 +93,7 @@ def _output_json(result: Any, *, partial: bool) -> dict[str, Any]:
         "anchor_rules_version": ANCHOR_RULES_VERSION,
         "degradation_rung": result.rung,
         "partial": partial,
-        "proposals": result.proposals,
+        "proposals": _labelled_proposals(result.proposals),
         "judge_verdict": result.judge_verdict,
         "judge_gaps": result.judge_gaps,
     }
@@ -118,17 +149,12 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
         executor.on_step = persist_step
 
         try:
-            result = await run_consult(
-                question, executor, subquestion_cap=settings.consult_subquestion_cap,
-                temperature=settings.temperature,
-                plan_max_output_tokens=settings.max_output_tokens,
-                worker_max_output_tokens=settings.max_output_tokens,
-                judge_max_output_tokens=settings.max_output_tokens,
-                synthesize_max_output_tokens=settings.consolidate_max_output_tokens,
-                worker_max_turns=settings.consult_worker_max_turns,
-                readiness=snapshot,
-                fanout_limit=settings.consult_fanout_limit,
-            )
+            # D119: every consult is checkpointed from `plan` on; the interrupt is durable once
+            # `ainvoke` returns, before this call does (P3-F1).
+            async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_path) as saver:
+                result = await run_consult(
+                    question, executor, readiness=snapshot, checkpointer=saver, **graph_knobs(settings),
+                )
         except ConsultAborted as exc:
             # D113 abort rule: a fatal provider failure, or zero successful model calls by judge
             # time - `is_error model_unavailable` on the caller's row, never a degraded GAP.
@@ -149,13 +175,13 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
         partial = executor.ledger.tripped is not None
         output = _output_json(result, partial=partial)
         finish_run(
-            deps.conn, run_id, status="completed", totals=totals, partial=partial,
-            output_json=json.dumps(output),
+            deps.conn, run_id, status="suspended" if result.suspended else "completed", totals=totals,
+            partial=partial, output_json=json.dumps(output),
         )
 
     degraded = sorted({s.degraded_capability for s in executor.steps if s.degraded_capability})
 
-    return {
+    response: dict[str, Any] = {
         "answer": output["answer"],
         "assertions": output["assertions"],
         "citations": output["citations"],
@@ -178,3 +204,7 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps) -> dict[str, Any]:
             "partial": partial,
         },
     }
+    if result.suspended:
+        # D115: composed from the minted id and a literal only, never from model or paper text.
+        response["approval"] = {"pending": True, "run_id": run_id, "command": f"christina approve {run_id}"}
+    return response

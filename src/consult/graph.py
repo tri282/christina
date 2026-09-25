@@ -1,7 +1,6 @@
-"""`run_consult`: a compiled LangGraph `StateGraph` - plan -> Send fan-out to workers -> reduce ->
-judge -> router -> synthesize | finalize -> finalize -> END (design.md §V.2, D112). `propose`/
-`approve`/`spawn` and the checkpointer are a later phase; the router's `propose` edge points at
-`finalize` until then (D114).
+"""`run_consult`: a compiled, checkpointed LangGraph `StateGraph` - plan -> Send fan-out to workers
+-> reduce -> judge -> synthesize | propose | finalize -> finalize -> END, or on proposals -> approve
+(interrupt) -> spawn -> END (design.md §V.2, D112, D116). `thread_id` is the consult's run id (D119).
 
 Read-only against the spine by construction: every model and tool call goes through `executor`, and
 `worker`'s capability set (`src.mediation.executor.CAPABILITIES`) holds no write tool at all.
@@ -15,8 +14,9 @@ import logging
 import uuid
 from typing import Annotated, Any, TypedDict
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Send
+from langgraph.types import Command, Send, interrupt
 
 from src.consult import nodes
 from src.consult.ladder import Readiness, rung
@@ -69,6 +69,7 @@ class ConsultState(TypedDict, total=False):
     rung: str
     citations: list[dict[str, Any]]
     proposals: list[dict[str, Any]]
+    spawned_ingest_run_ids: list[str]
 
 
 def _worker_result_to_dict(wr: WorkerResult) -> dict[str, Any]:
@@ -167,6 +168,9 @@ def build_graph(
     synthesize_max_output_tokens: int,
     worker_max_turns: int,
     fanout_limit: int,
+    propose_max_output_tokens: int,
+    max_proposals: int,
+    checkpointer: BaseCheckpointSaver[Any],
 ) -> Any:
     """Compile the consult graph. `executor` is closed over, not state - one executor per consult
     run, same as the earlier plain pipeline. `avail` is the deep/cheap outage snapshot `finalize` reads
@@ -212,13 +216,55 @@ def build_graph(
         return {"judge_verdict": verdict, "judge_gaps": gaps}
 
     def route_after_judge(state: ConsultState) -> str:
-        """D114 (j2): only a parsed `insufficient` with named gaps would reach `propose`, and until
-        that node is built this edge - along with `failed`, a gap-less `insufficient`, and a
-        tripped ledger - all route to `finalize`, which reports `GAP`/`proposals: []` (§V.2's own
-        `propose` failure shape, not a stub)."""
-        if state["judge_verdict"] == "sufficient" and executor.ledger.tripped is None:
+        """D114 (j2): only a parsed `insufficient` with named gaps reaches `propose`; `failed`, a
+        gap-less `insufficient` and a tripped ledger go straight to `finalize` (`GAP`, no
+        proposals)."""
+        if executor.ledger.tripped is not None:
+            return "finalize"
+        if state["judge_verdict"] == "sufficient":
             return "synthesize"
+        if state["judge_verdict"] == "insufficient" and state.get("judge_gaps"):
+            return "propose"
         return "finalize"
+
+    async def propose_node(state: ConsultState) -> dict[str, Any]:
+        proposals = await nodes.propose(
+            state["question"], state["judge_gaps"], executor, nonce=state["nonce"],
+            temperature=temperature, max_output_tokens=propose_max_output_tokens, cap=max_proposals,
+        )
+        return {"proposals": proposals}
+
+    def route_after_finalize(state: ConsultState) -> str:
+        """Proposals exist only after a successful `propose`, whose ledger was not tripped, so the
+        rung here is `GAP` (§V.3: a `GAP` with proposals suspends at `approve`)."""
+        return "approve" if state.get("proposals") else END
+
+    async def approve_node(state: ConsultState) -> dict[str, Any]:
+        """The approval and nothing else (D6, D116): re-run from its start on resume (P3-F1), so it
+        writes its `needs_approval` row again on the resume run. The approved set reaches `spawn`
+        through the executor (`approved_targets`), never through state."""
+        targets = [p["arxiv_id"] for p in state["proposals"] if p.get("arxiv_id")]
+        await executor.call("approve", "approve", {"targets": targets})
+        interrupt({"proposals": state["proposals"]})
+        return {}
+
+    async def spawn_node(state: ConsultState) -> dict[str, Any]:
+        """One `ingest.spawn` per checkpointed target (D116): iterates state, never the resume
+        value, so a target outside the checkpointed list is never even asked about."""
+        spawned: list[str] = []
+        for proposal in state["proposals"]:
+            target = proposal.get("arxiv_id")
+            if not target:
+                continue
+            try:
+                child = await executor.call("spawn", "ingest.spawn", {"target": target})
+            except Denied:
+                continue  # `rejected` (or a budget denial); the row is already written
+            except CallFailed as exc:
+                logger.error("spawn of %s failed: %s", target, exc)
+                continue
+            spawned.append(child["run_id"])
+        return {"spawned_ingest_run_ids": spawned}
 
     async def synthesize_node(state: ConsultState) -> dict[str, Any]:
         results = [_worker_result_from_dict(d) for d in state["worker_results"]]
@@ -270,16 +316,45 @@ def build_graph(
     graph.add_node("judge", judge_node)
     graph.add_node("synthesize", synthesize_node)
     graph.add_node("finalize", finalize_node)
+    graph.add_node("propose", propose_node)
+    graph.add_node("approve", approve_node)
+    graph.add_node("spawn", spawn_node)
 
     graph.add_edge(START, "plan")
     graph.add_conditional_edges("plan", dispatch_workers, {"worker": "worker"})
     graph.add_edge("worker", "reduce")
     graph.add_edge("reduce", "judge")
-    graph.add_conditional_edges("judge", route_after_judge, {"synthesize": "synthesize", "finalize": "finalize"})
+    graph.add_conditional_edges(
+        "judge", route_after_judge, {"synthesize": "synthesize", "propose": "propose", "finalize": "finalize"},
+    )
     graph.add_edge("synthesize", "finalize")
-    graph.add_edge("finalize", END)
+    graph.add_edge("propose", "finalize")
+    graph.add_conditional_edges("finalize", route_after_finalize, {"approve": "approve", END: END})
+    graph.add_edge("approve", "spawn")
+    graph.add_edge("spawn", END)
 
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
+
+
+def _thread(run_id: str) -> dict[str, Any]:
+    return {"configurable": {"thread_id": run_id}}
+
+
+async def pending_proposals(app: Any, run_id: str) -> list[dict[str, Any]] | None:
+    """The proposals of the interrupt pending on `run_id`'s thread, as checkpointed, or None when
+    nothing is pending: a second resume is a silent no-op returning stale state (P3-F1), so this is
+    checked before resuming, never discovered after."""
+    snapshot = await app.aget_state(_thread(run_id))
+    if not snapshot.interrupts:
+        return None
+    return list(snapshot.interrupts[0].value["proposals"])
+
+
+async def resume_consult(app: Any, run_id: str, approved: list[str]) -> list[str]:
+    """Resume once (D117). `approved` must equal the executor's `approved_targets`, which is what
+    `decide()` reads; returns the spawned ingests' run ids."""
+    final = await app.ainvoke(Command(resume={"approved": approved}), _thread(run_id))
+    return list(final.get("spawned_ingest_run_ids", []))
 
 
 async def run_consult(
@@ -295,6 +370,9 @@ async def run_consult(
     worker_max_turns: int,
     readiness: Readiness,
     fanout_limit: int,
+    propose_max_output_tokens: int,
+    max_proposals: int,
+    checkpointer: BaseCheckpointSaver[Any],
 ) -> ConsultResult:
     nonce = uuid.uuid4().hex[:12]
 
@@ -307,9 +385,11 @@ async def run_consult(
         judge_max_output_tokens=judge_max_output_tokens,
         synthesize_max_output_tokens=synthesize_max_output_tokens,
         worker_max_turns=worker_max_turns, fanout_limit=fanout_limit,
+        propose_max_output_tokens=propose_max_output_tokens, max_proposals=max_proposals,
+        checkpointer=checkpointer,
     )
     try:
-        final = await app.ainvoke({"question": question, "nonce": nonce})
+        final = await app.ainvoke({"question": question, "nonce": nonce}, _thread(executor.run_id))
     except CallFailed as exc:
         # D113 abort rule: a 401/403/quota failure anywhere ends the consult, not just the node it
         # hit - nothing after it on the same key was going to succeed either.
@@ -328,4 +408,5 @@ async def run_consult(
         worker_results=[_worker_result_from_dict(d) for d in final.get("worker_results", [])],
         judge_verdict=final.get("judge_verdict", ""),
         judge_gaps=final.get("judge_gaps", []),
+        suspended=await pending_proposals(app, executor.run_id) is not None,
     )

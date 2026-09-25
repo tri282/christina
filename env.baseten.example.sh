@@ -16,6 +16,8 @@ export CHRISTINA_SECTION_CHAR_FLOOR=500
 export CHRISTINA_SECTION_CHAR_CEILING=6000
 export CHRISTINA_RETRIEVER_LIMIT=10
 export CHRISTINA_HUB_PATH=data/hub/hub.db
+# One LangGraph checkpoint file: ingest threads and every consult thread (thread_id = run id), shared
+# by serve, christina approve and ingest (D119). Spawned-ingest logs land in data/hub/spawn-logs/.
 export CHRISTINA_CHECKPOINT_PATH=data/hub/checkpoints.db
 export CHRISTINA_FANOUT_LIMIT=4
 # Consolidation (D46-D63). The rules version must match the code's; one arm exists (D60), so there
@@ -30,8 +32,8 @@ export CHRISTINA_BUSY_TIMEOUT_MS=5000
 export CHRISTINA_USER_AGENT="christina/0.1 (+https://github.com/tri282)"
 export CHRISTINA_LOG_LEVEL=INFO
 
-# Consult knobs (D111). loop_n/max_proposals/fanout_limit are placeholders: nothing reads them yet
-# (decide() step 4 and propose are unbuilt), but Settings.from_env requires every field.
+# Consult knobs (D111). loop_n and max_proposals (propose's hard cap per consult, D6) are the
+# operator's provisional values.
 export CHRISTINA_CONSULT_SUBQUESTION_CAP=1
 export CHRISTINA_CONSULT_LOOP_N=3
 # D114 (operator 2026-09-24): both measured workers used all 6 of 6 turns and never returned a
@@ -44,10 +46,8 @@ export CHRISTINA_CONSULT_MAX_STEPS=40
 export CHRISTINA_CONSULT_MAX_WALL_S=600
 export CHRISTINA_CONSULT_MAX_TOKENS=150000
 export CHRISTINA_CONSULT_MAX_USD=0.05
-# The spawned ingest's ceilings (D108): usd is operator-stated ("0.05 per paper"); steps/wall/tokens
-# are open per D108's ruling note (hub-of-record max over 31 ingests: 43 steps, 158109 tokens) and
-# placeholders here pending that ruling.
-export CHRISTINA_INGEST_MAX_STEPS=60
-export CHRISTINA_INGEST_MAX_WALL_S=600
-export CHRISTINA_INGEST_MAX_TOKENS=200000
-export CHRISTINA_INGEST_MAX_USD=0.05
+# The spawned ingest's ceilings, per paper (D108, operator 2026-09-24).
+export CHRISTINA_INGEST_MAX_STEPS=65
+export CHRISTINA_INGEST_MAX_WALL_S=1000
+export CHRISTINA_INGEST_MAX_TOKENS=225000
+export CHRISTINA_INGEST_MAX_USD=0.06

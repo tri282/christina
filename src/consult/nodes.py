@@ -1,9 +1,7 @@
-"""The consult nodes: `plan`, `worker`, `judge`, `synthesize` (design.md §V.2).
+"""The consult nodes: `plan`, `worker`, `judge`, `synthesize`, `propose` (design.md §V.2).
 
 Every model call goes through the executor exactly like an ingest node's - no direct provider access
-(invariant 1). `judge` defaults to `insufficient` on any failure; failing open would synthesize on
-evidence nobody checked. `propose`/`approve` are not built yet: an `insufficient` verdict ends in
-`GAP` with `proposals: []`, which is design.md §V.2's own `propose` failure shape, not a stub.
+(invariant 1). `judge` fails closed; `propose` never fetches and never interrupts (D6).
 """
 
 from __future__ import annotations
@@ -11,6 +9,8 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any
+
+from pydantic import BaseModel, ValidationError
 
 from src.consult.state import (
     Assertion,
@@ -20,6 +20,7 @@ from src.consult.state import (
     WorkerResult,
 )
 from src.mediation.executor import CallFailed, Denied, Executor
+from src.mediation.wiring import is_arxiv_target, parse_target
 from src.prompts.registry import get as get_prompt
 from src.telemetry import scope
 
@@ -90,6 +91,36 @@ SYNTHESIZE_SCHEMA = {
     },
     "required": ["assertions", "citations"],
 }
+
+PROPOSE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "proposals": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "title": {"type": "string"},
+                    "why": {"type": "string"},
+                    "arxiv_id": {"type": ["string", "null"]},
+                },
+                "required": ["title", "why", "arxiv_id"],
+            },
+        },
+    },
+    "required": ["proposals"],
+}
+
+
+class Proposal(BaseModel):
+    """One `propose` item as the model returned it; `title`/`why` are untrusted prose (D115)."""
+
+    title: str
+    why: str
+    arxiv_id: str | None
+
 
 #: The worker's tools, as OpenAI-style function definitions (D39: native tool_calling is PENDING on
 #: Baseten's cheap tier - unverified against a real run).
@@ -385,3 +416,48 @@ async def synthesize(
     ]
     answer = " ".join(a.text for a in assertions)
     return answer, assertions, citations
+
+
+async def propose(
+    question: str, gaps: list[str], executor: Executor, *, nonce: str, temperature: float,
+    max_output_tokens: int, cap: int,
+) -> list[dict[str, Any]]:
+    """§V.2 node 4b: `{title, why, arxiv_id | null}` per suggestion, at most `cap` (a hard
+    truncation, like `plan`'s). An `arxiv_id` that is not an arXiv id becomes null, so nothing but an
+    arXiv id can ever be offered for approval; any failure is `[]`, i.e. `GAP` with no proposals."""
+    prompt = get_prompt("propose")
+    rendered = prompt.render(
+        question=question, gaps="\n".join(f"- {g}" for g in gaps), cap=str(cap), nonce=nonce,
+    )
+    with scope(node="propose"):
+        try:
+            response = await executor.call(
+                "propose", "model.complete:deep",
+                {
+                    "messages": _boundary_messages("You suggest papers that would fill a hub's gaps.", rendered),
+                    "output_schema": PROPOSE_SCHEMA,
+                    "max_output_tokens": max_output_tokens,
+                    "temperature": temperature,
+                    "prompt_id": prompt.prompt_id,
+                    "prompt_version": prompt.prompt_version,
+                },
+            )
+        except (Denied, CallFailed) as exc:
+            if isinstance(exc, CallFailed) and exc.fatal:
+                raise
+            logger.warning("propose failed: %s", exc)
+            return []
+
+    out: list[dict[str, Any]] = []
+    for item in ((response.parsed or {}).get("proposals") or [])[:cap]:
+        try:
+            proposal = Proposal.model_validate(item)
+        except ValidationError as exc:
+            logger.warning("dropping a malformed proposal: %s", exc)
+            continue
+        raw = proposal.arxiv_id
+        arxiv_id = parse_target(raw) if raw is not None and is_arxiv_target(raw) else None
+        if arxiv_id is not None and any(p["arxiv_id"] == arxiv_id for p in out):
+            continue  # one target, one approval, one spawn
+        out.append({"title": proposal.title, "why": proposal.why, "arxiv_id": arxiv_id})
+    return out

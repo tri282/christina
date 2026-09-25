@@ -73,3 +73,9 @@ def test_consult_never_imports_a_hub_write_function():
     appends `run`/`run_step` rows)."""
     importers = modules_importing("src.hub.write")
     assert not any(package_of(p) == "consult" for p in importers)
+
+
+def test_mediation_never_imports_langgraph():
+    """D116: the executor returns `needs_approval` and the `approve` node calls `interrupt()`, so the
+    chokepoint stays independent of the graph library."""
+    assert not any(package_of(p) == "mediation" for p in modules_importing("langgraph"))

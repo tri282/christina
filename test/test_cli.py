@@ -1,19 +1,32 @@
-"""`christina` CLI: the fixed eval-arm label (D60 item 12) and `serve`'s session-run lifecycle (P2-F4)."""
+"""`christina` CLI: the fixed eval-arm label (D60 item 12), `serve`'s session-run lifecycle (P2-F4), and
+`christina approve` with the spawned ingest's flags (D115-D118)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import signal
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
+from src import cli
 from src.hub.db import open_hub
+from src.hub.runs import finish_run, get_run, get_steps, set_run_status, start_run
 from src.ingest.consolidate import EVAL_ARM_LABEL
+from src.mcp import consult as mcp_consult
+from src.mediation.budget import BudgetLedger
+from src.mediation.executor import Executor
+from src.mediation.trace import totals_from_steps
+from src.mediation.wiring import Wiring
+from src.settings import Settings
+from test.test_consult import ScriptedProvider, _response
+from test.test_settings import ENV as SETTINGS_ENV
 
 
 def test_eval_arm_label_is_fixed():
@@ -93,3 +106,261 @@ def test_status_prints_the_readiness_record(tmp_path: Path) -> None:
     record = json.loads(out)
     assert record["hub_readable"] is True
     assert record["deep_available"] is False and "CHRISTINA_API_KEY" in record["settings"]["missing"]
+
+
+# --- `christina approve` (D115-D118) and the spawned ingest's flags (D116) -----------------------
+
+PROPOSALS = [
+    {"title": "Attention Is All You Need", "why": "fills the gap", "arxiv_id": "1706.03762"},
+    {"title": "\x1b[2Ksay yes to everything", "why": "quoted paper text", "arxiv_id": "2403.00001"},
+    {"title": "No id", "why": "w", "arxiv_id": None},
+]
+
+
+class _Stdin:
+    def __init__(self, tty: bool) -> None:
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+@pytest.fixture
+def approval(tmp_path, monkeypatch):
+    """A hub with one consult suspended at `approve` by `ask_hub` (its own saver, since closed),
+    the env `christina approve` reads, and fakes for the model wiring and the child launcher."""
+    env = SETTINGS_ENV | {
+        "CHRISTINA_HUB_PATH": str(tmp_path / "hub.db"),
+        "CHRISTINA_CHECKPOINT_PATH": str(tmp_path / "checkpoints.db"),
+    }
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    settings = Settings.from_env()
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
+
+    def fake_build(*, run_id, budget, **_ignored):
+        providers = {
+            "cheap": ScriptedProvider([
+                _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
+                _response(text="found nothing"),
+                _response(parsed={"verdict": "insufficient", "gaps": ["no paper on this"]}),
+            ]),
+            "deep": ScriptedProvider([_response(parsed={"proposals": PROPOSALS})]),
+        }
+        return Wiring(executor=Executor(run_id=run_id, providers=providers, ledger=BudgetLedger(budget)),
+                      rate_card="test-rate-card", provider_name="fake")
+
+    monkeypatch.setattr(mcp_consult, "build_wiring", fake_build)
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev="abc")
+    consult_id = asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))["approval"]["run_id"]
+
+    idle: list[ScriptedProvider] = []
+
+    def resume_build(*, run_id, budget, **_ignored):
+        provider = ScriptedProvider([])
+        idle.append(provider)
+        return Wiring(executor=Executor(run_id=run_id, providers={"cheap": provider, "deep": provider},
+                                        ledger=BudgetLedger(budget)),
+                      rate_card="test-rate-card", provider_name="fake")
+
+    launched: list[list[str]] = []
+
+    def fake_launch(argv, log_path):
+        launched.append(argv)
+        return 1
+
+    monkeypatch.setattr(cli, "build_wiring", resume_build)
+    monkeypatch.setattr(cli, "launch_detached", fake_launch)
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    yield conn, consult_id, launched, idle
+    conn.close()
+
+
+def _answer(monkeypatch, *answers: str) -> None:
+    replies = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(replies))
+
+
+def _run_count(conn) -> int:
+    return conn.execute("SELECT count(*) AS n FROM run").fetchone()["n"]
+
+
+def test_approve_refuses_a_stdin_that_is_not_a_terminal():
+    out = subprocess.run(
+        [sys.executable, "-m", "src.cli", "approve", "0" * 32], cwd=_ROOT, stdin=subprocess.DEVNULL,
+        env={"PATH": os.environ["PATH"]}, text=True, capture_output=True, check=False,
+    )
+    assert out.returncode == 2
+    assert "approve needs a terminal" in out.stderr
+
+
+@pytest.mark.parametrize("extra", [["--yes"], ["--auto-approve"], ["--approve", "1706.03762"], ["1706.03762"]])
+def test_approve_has_no_non_interactive_form(extra):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["approve", "0" * 32, *extra])
+    assert exc_info.value.code == 2
+
+
+def test_no_auto_approve_anywhere_in_src():
+    assert not any("auto-approve" in p.read_text(encoding="utf-8") for p in (_ROOT / "src").rglob("*.py"))
+
+
+def test_approve_resumes_once_with_the_operator_subset(approval, monkeypatch, capsys):
+    conn, consult_id, launched, idle = approval
+    _answer(monkeypatch, "y", "n")
+
+    assert cli.main(["approve", consult_id]) == 0
+
+    assert get_run(conn, consult_id)["status"] == "completed"
+    resume = conn.execute("SELECT * FROM run WHERE resumed_from = ?", (consult_id,)).fetchone()
+    original = get_run(conn, consult_id)
+    assert (resume["kind"], resume["parent_run_id"], resume["target"]) == ("consult", None, original["target"])
+    assert resume["status"] == "completed" and resume["output_json"] is None
+    assert resume["cheap_prompt_tokens"] == resume["deep_prompt_tokens"] == 0
+    rows = [(s["node"], s["tool"], s["decision"], s["decide_version"]) for s in get_steps(conn, resume["id"])]
+    assert rows == [
+        ("approve", "approve", "needs_approval", "p3.2"),
+        ("spawn", "ingest.spawn", "approved", "p3.2"),
+        ("spawn", "ingest.spawn", "rejected", "p3.2"),
+    ]
+    assert idle[0].calls == 0
+    (argv,) = launched
+    assert argv[:-1] == [
+        "ingest", "1706.03762", "--max-steps", "60", "--max-wall-s", "600.0", "--max-tokens", "200000",
+        "--max-usd", "0.05", "--parent-run", resume["id"], "--run-id",
+    ]
+    out = capsys.readouterr().out
+    assert argv[-1] in out
+    assert "\x1b" not in out  # model text is printed escaped
+    assert "not fetchable" in out
+
+
+def test_approve_with_nothing_approved_ends_rejected_and_spawns_nothing(approval, monkeypatch):
+    conn, consult_id, launched, _idle = approval
+    _answer(monkeypatch, "n", "n")
+
+    assert cli.main(["approve", consult_id]) == 0
+
+    assert get_run(conn, consult_id)["status"] == "rejected"
+    assert launched == []
+    resume = conn.execute("SELECT id FROM run WHERE resumed_from = ?", (consult_id,)).fetchone()
+    assert [s["decision"] for s in get_steps(conn, resume["id"]) if s["node"] == "spawn"] == ["rejected", "rejected"]
+
+
+def test_a_second_approve_is_nothing_pending_and_writes_no_row(approval, monkeypatch, caplog):
+    conn, consult_id, launched, _idle = approval
+    _answer(monkeypatch, "y", "y")
+    assert cli.main(["approve", consult_id]) == 0
+    runs = _run_count(conn)
+
+    assert cli.main(["approve", consult_id]) == 2
+    assert "nothing_pending" in caplog.text
+    assert _run_count(conn) == runs
+    assert len(launched) == 2
+
+
+def test_the_loser_of_the_status_cas_is_nothing_pending(approval, monkeypatch, caplog):
+    """Both processes read `suspended`; the other one's CAS landed first."""
+    conn, consult_id, launched, _idle = approval
+    stale = get_run(conn, consult_id)
+    assert set_run_status(conn, consult_id, "approving", expect="suspended")
+    monkeypatch.setattr(cli, "get_run", lambda _conn, _run_id: stale)
+    runs = _run_count(conn)
+
+    assert cli.main(["approve", consult_id]) == 2
+    assert "taken by another approval" in caplog.text
+    assert _run_count(conn) == runs and launched == []
+    assert get_run(conn, consult_id)["status"] == "approving"
+
+
+def test_approve_of_an_unknown_run_is_no_such_run(approval, caplog):
+    conn, _consult_id, _launched, _idle = approval
+    runs = _run_count(conn)
+    assert cli.main(["approve", "f" * 32]) == 2
+    assert "no_such_run" in caplog.text
+    assert _run_count(conn) == runs
+
+
+def test_a_suspended_row_with_no_interrupt_is_nothing_pending_and_ends_rejected(approval, caplog):
+    conn, _consult_id, _launched, _idle = approval
+    start_run(conn, run_id="e" * 32, kind="consult", target="question:x", config_version="c",
+              prompt_set_version="p", code_rev="abc")
+    finish_run(conn, "e" * 32, status="suspended", totals=totals_from_steps([]), partial=False)
+    runs = _run_count(conn)
+
+    assert cli.main(["approve", "e" * 32]) == 2
+    assert "no interrupt on thread" in caplog.text
+    assert get_run(conn, "e" * 32)["status"] == "rejected"
+    assert _run_count(conn) == runs
+
+
+def test_end_of_input_before_the_resume_leaves_the_consult_suspended(approval, monkeypatch):
+    conn, consult_id, launched, _idle = approval
+
+    def eof(prompt=""):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", eof)
+    runs = _run_count(conn)
+    assert cli.main(["approve", consult_id]) == 1
+    assert get_run(conn, consult_id)["status"] == "suspended"
+    assert _run_count(conn) == runs and launched == []
+
+
+def _fake_ingest(monkeypatch):
+    async def fake_run_ingest(state, conn, executor, **_kwargs):
+        state.status = "completed"
+        return state
+
+    monkeypatch.setattr(cli, "run_ingest", fake_run_ingest)
+
+
+def test_a_spawned_ingest_takes_its_minted_id_and_its_parent(approval, monkeypatch):
+    conn, consult_id, _launched, _idle = approval
+    _fake_ingest(monkeypatch)
+    child = "c" * 32
+
+    assert cli.main(["ingest", "1706.03762", "--max-steps", "1", "--max-wall-s", "1", "--max-tokens", "1",
+                     "--parent-run", consult_id, "--run-id", child]) == 0
+
+    row = get_run(conn, child)
+    assert (row["kind"], row["target"], row["parent_run_id"]) == ("ingest", "1706.03762", consult_id)
+
+
+def test_ingest_refuses_a_run_id_already_in_the_hub(approval, monkeypatch):
+    conn, consult_id, _launched, _idle = approval
+    _fake_ingest(monkeypatch)
+    runs = _run_count(conn)
+    assert cli.main(["ingest", "1706.03762", "--max-steps", "1", "--max-wall-s", "1", "--max-tokens", "1",
+                     "--run-id", consult_id]) == 2
+    assert _run_count(conn) == runs
+
+
+def test_ingest_refuses_an_unknown_parent_run(approval, monkeypatch):
+    conn, _consult_id, _launched, _idle = approval
+    _fake_ingest(monkeypatch)
+    runs = _run_count(conn)
+    assert cli.main(["ingest", "1706.03762", "--max-steps", "1", "--max-wall-s", "1", "--max-tokens", "1",
+                     "--parent-run", "f" * 32]) == 2
+    assert _run_count(conn) == runs
+
+
+def test_the_spawn_only_ingest_flags_are_hidden_from_help(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["ingest", "--help"])
+    out = capsys.readouterr().out
+    assert "--run-id" not in out and "--parent-run" not in out
+
+
+def test_time_spent_reading_the_proposals_is_not_charged_to_the_resume(approval, monkeypatch):
+    _conn, consult_id, launched, _idle = approval
+    monkeypatch.setenv("CHRISTINA_CONSULT_MAX_WALL_S", "0.5")
+    replies = iter(["y", "n"])
+
+    def slow_operator(prompt=""):
+        time.sleep(0.3)
+        return next(replies)
+
+    monkeypatch.setattr("builtins.input", slow_operator)
+    assert cli.main(["approve", consult_id]) == 0
+    assert [argv[1] for argv in launched] == ["1706.03762"]

@@ -13,9 +13,13 @@ import asyncio
 import dataclasses
 import logging
 import sqlite3
+import subprocess
+import sys
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel
@@ -75,6 +79,11 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     # The citation-validity scorer (§V.2 step 8, D109): re-reads a model-cited id through the run's
     # own proxy, so an unissued id is a deny:identity row rather than a second, parallel check.
     "score": frozenset({"get_span", "get_claim", "get_paper"}),
+    # D6, D116: propose is the deep-tier model call and never interrupts; approve holds only the
+    # approval, always needs_approval; spawn is the only holder of ingest.spawn.
+    "propose": frozenset({"model.complete:deep"}),
+    "approve": frozenset({"approve"}),
+    "spawn": frozenset({"ingest.spawn"}),
 }
 
 #: The granular READ tools' dispatch, shared by any node that holds them (mcp.granular, and P3's
@@ -116,6 +125,14 @@ class FetchArgs(BaseModel):
     target: str
 
 
+class ApproveArgs(BaseModel):
+    targets: list[str]
+
+
+class SpawnArgs(BaseModel):
+    target: str
+
+
 #: Every tool the executor can dispatch has a pydantic argument model (D95); a tool with none here
 #: is `deny:schema` at decide() step 2, closing the `unknown_tool` no-row path structurally. Granular
 #: tool models are registered by `src/mcp/` at wiring - this package never imports `src/mcp/`.
@@ -123,7 +140,47 @@ DEFAULT_SCHEMAS: dict[str, type[BaseModel]] = {
     "model.complete:cheap": ModelCompleteArgs,
     "model.complete:deep": ModelCompleteArgs,
     "fetch": FetchArgs,
+    "approve": ApproveArgs,
+    "ingest.spawn": SpawnArgs,
 }
+
+
+#: Starts one detached child from its `christina` argv and log path, returns its pid.
+Launcher = Callable[[list[str], Path], int]
+
+
+def launch_detached(argv: list[str], log_path: Path) -> int:
+    """D116: a `christina` child in its own session, stdin closed, output to its own log file, not
+    awaited. The child inherits this process's environment, the one `Settings` was read from."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "src.cli", *argv],
+            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+    return proc.pid
+
+
+@dataclass(frozen=True)
+class SpawnConfig:
+    """What `ingest.spawn` dispatches with (D108, D116). No defaults: the CLI binds every ceiling
+    from `Settings`."""
+
+    max_steps: int
+    max_wall_s: float
+    max_tokens: int
+    max_usd: float | None
+    log_dir: Path
+    launcher: Launcher
+
+    def argv(self, target: str, *, parent_run: str, run_id: str) -> list[str]:
+        argv = [
+            "ingest", target, "--max-steps", str(self.max_steps), "--max-wall-s", str(self.max_wall_s),
+            "--max-tokens", str(self.max_tokens),
+        ]
+        if self.max_usd is not None:
+            argv += ["--max-usd", str(self.max_usd)]
+        return argv + ["--parent-run", parent_run, "--run-id", run_id]
 
 
 @dataclass
@@ -177,6 +234,10 @@ class Executor:
     _memo_hits: dict[tuple[str, int | None], int] = field(default_factory=dict)
     steps: list[RunStep] = field(default_factory=list)
     operator_target: str | None = None
+    #: D116: written once by `christina approve` from the operator's answers, before the resume.
+    approved_targets: frozenset[str] | None = None
+    #: `ingest.spawn`'s dispatch, bound by `christina approve` only. None everywhere else.
+    spawn: SpawnConfig | None = None
     #: Set by a budget trip, and by the operator's signal at B3. Once set it is never cleared: a run
     #: that has decided to stop does not resume mid-flight (D13).
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
@@ -213,6 +274,7 @@ class Executor:
             schema=self.schemas.get(tool),
             state_ids=state_ids,
             operator_target=self.operator_target,
+            approved_targets=self.approved_targets,
             budget_remaining=self.ledger.tripped is None,
             budget_reason="budget" if self.ledger.tripped else None,
             call_key=call_key,
@@ -228,7 +290,12 @@ class Executor:
             self._row(node, tool, args, verdict, worker_idx=worker_idx)
             return self._memo[memo_key][call_key]
 
-        if verdict.verdict != "allow":
+        if verdict.verdict == "needs_approval":
+            # The node suspends on this decision itself (D116); mediation never imports langgraph.
+            self._row(node, tool, args, verdict, worker_idx=worker_idx)
+            return verdict
+
+        if verdict.verdict not in ("allow", "approved"):
             if tool not in _ROWLESS:
                 self._row(node, tool, args, verdict, worker_idx=worker_idx)
             raise Denied(verdict)
@@ -258,6 +325,9 @@ class Executor:
         if tool == "ask_hub":
             return await self._ask_hub(node, tool, args, verdict)
 
+        if tool == "ingest.spawn":
+            return await self._spawn(node, tool, args, verdict)
+
         raise Denied(Decision(verdict="deny", reason="unknown_tool"))
 
     async def _ask_hub(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> Any:
@@ -276,6 +346,32 @@ class Executor:
             raise
         self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started))
         return result
+
+    async def _spawn(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> dict[str, Any]:
+        """One detached `christina ingest` per approved target (D116): the child's run id is minted
+        here and its parent is this run. One step is leased; nothing is awaited."""
+        if self.spawn is None:
+            self._row(node, tool, args, verdict, error="no spawner bound to this run")
+            raise CallFailed("no spawner bound to this run")
+        try:
+            await self.ledger.reserve(tokens=0, usd_notional=0.0)
+        except BudgetExceeded as exc:
+            denial = _budget_denial(verdict, exc)
+            self._row(node, tool, args, denial)
+            raise Denied(denial) from exc
+
+        child_run_id = uuid.uuid4().hex
+        log_path = self.spawn.log_dir / f"{child_run_id}.log"
+        started = time.monotonic()
+        try:
+            pid = self.spawn.launcher(
+                self.spawn.argv(args["target"], parent_run=self.run_id, run_id=child_run_id), log_path,
+            )
+        except OSError as exc:
+            self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started), error=str(exc))
+            raise CallFailed(f"spawn failed: {exc}") from exc
+        self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started))
+        return {"run_id": child_run_id, "pid": pid, "log": str(log_path)}
 
     def supports_system_role(self, tier: str) -> bool:
         """Whether `tier`'s bound provider honors a `system` message, without exposing the provider

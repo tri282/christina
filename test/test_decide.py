@@ -193,8 +193,8 @@ def test_step_4_denial_never_reaches_the_budget_lease():
     assert d.decision == "deny:loop"
 
 
-def test_decide_version_and_checks_applied_stamp_p3_1_with_loop():
-    assert DECIDE_VERSION == "p3.1"
+def test_decide_version_and_checks_applied_stamp_p3_2_with_loop():
+    assert DECIDE_VERSION == "p3.2"
     assert CHECKS_APPLIED.split(",") == ["capability", "schema", "identity", "loop", "budget", "egress"]
 
 
@@ -209,3 +209,50 @@ def test_id_arg_kind_covers_every_id_bearing_field_in_the_registered_schemas():
             if name == "id" or name.endswith("_id"):
                 assert tool in decide_module.ID_ARG_KIND, f"{tool}.{name} is id-shaped, not in ID_ARG_KIND"
                 assert decide_module.ID_ARG_KIND[tool][0] == name
+
+
+# --- step 6: the approval and the spawn (D116) -------------------------------------------------
+
+SPAWN = frozenset({"ingest.spawn"})
+
+
+def test_approve_needs_approval_even_for_a_target_named_in_the_proposal():
+    d = decide(ctx(tool="approve", capabilities=frozenset({"approve"}), args={"targets": ["1706.03762"]},
+                   operator_target="1706.03762", approved_targets=frozenset({"1706.03762"})))
+    assert d.decision == "needs_approval"
+
+
+def test_spawn_is_approved_only_for_a_target_in_the_approved_set():
+    approved = frozenset({"1706.03762"})
+    assert decide(ctx(tool="ingest.spawn", capabilities=SPAWN, args={"target": "1706.03762"},
+                      approved_targets=approved)).decision == "approved"
+    assert decide(ctx(tool="ingest.spawn", capabilities=SPAWN, args={"target": "2403.00001"},
+                      approved_targets=approved)).decision == "rejected"
+    # Byte-identical, not "the same paper": a prefixed form of an approved id is still rejected.
+    assert decide(ctx(tool="ingest.spawn", capabilities=SPAWN, args={"target": "arxiv:1706.03762"},
+                      approved_targets=approved)).decision == "rejected"
+
+
+def test_spawn_is_rejected_when_no_approved_set_is_bound():
+    """An executor that is not a consult resume carries `approved_targets=None`."""
+    d = decide(ctx(tool="ingest.spawn", capabilities=SPAWN, args={"target": "1706.03762"}))
+    assert d.decision == "rejected"
+
+
+def test_spawn_needs_the_capability_before_the_approved_set_counts():
+    d = decide(ctx(tool="ingest.spawn", capabilities=CHEAP, args={"target": "1706.03762"},
+                   approved_targets=frozenset({"1706.03762"})))
+    assert d.decision == "deny:capability"
+
+
+def test_a_tripped_budget_denies_a_spawn_before_step_6():
+    d = decide(ctx(tool="ingest.spawn", capabilities=SPAWN, args={"target": "1706.03762"},
+                   approved_targets=frozenset({"1706.03762"}), budget_remaining=False))
+    assert d.decision == "deny:budget"
+
+
+def test_approved_and_rejected_are_stamped_p3_2():
+    for target in ("1706.03762", "2403.00001"):
+        d = decide(ctx(tool="ingest.spawn", capabilities=SPAWN, args={"target": target},
+                       approved_targets=frozenset({"1706.03762"})))
+        assert d.decide_version == "p3.2"
