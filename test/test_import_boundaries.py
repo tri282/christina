@@ -79,3 +79,9 @@ def test_mediation_never_imports_langgraph():
     """D116: the executor returns `needs_approval` and the `approve` node calls `interrupt()`, so the
     chokepoint stays independent of the graph library."""
     assert not any(package_of(p) == "mediation" for p in modules_importing("langgraph"))
+
+
+def test_src_never_imports_the_eval_harness():
+    """B0-3: the boundary-control swap (`eval/adversarial/`) is eval-only and gated on
+    `CHRISTINA_EVAL_ARM`; if any shipped module imported it, the gate would be decorative."""
+    assert modules_importing("eval") == set()
