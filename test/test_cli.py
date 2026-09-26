@@ -108,6 +108,56 @@ def test_status_prints_the_readiness_record(tmp_path: Path) -> None:
     assert record["deep_available"] is False and "CHRISTINA_API_KEY" in record["settings"]["missing"]
 
 
+def test_audit_subcommand_prints_the_report_for_an_existing_paper(tmp_path: Path) -> None:
+    """D126: `christina audit <paper_id>` opens the hub read-only and prints the report; the process
+    never writes (verified by hash, not just by exit code)."""
+    from src.hub.write import persist
+    from test.test_write import record
+
+    hub = tmp_path / "hub.db"
+    conn = open_hub(hub, busy_timeout_ms=5000)
+    paper_id = persist(conn, record())
+    conn.close()
+
+    before = hub.read_bytes()
+    env = {"PATH": os.environ["PATH"], "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_BUSY_TIMEOUT_MS": "5000"}
+    result = subprocess.run(
+        [sys.executable, "-m", "src.cli", "audit", str(paper_id)],
+        cwd=_ROOT, env=env, text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 0
+    report = json.loads(result.stdout)
+    assert report["paper_id"] == paper_id
+    assert set(report) >= {
+        "audit_version", "paper_id", "run_id", "new_entities", "new_entities_basis",
+        "entity_kind_or_case_conflicts", "hidden_text", "suspect_span_by_rule", "rejects_by_kind",
+        "findings_with_polarity_drift", "claim_byte_inequality",
+    }
+    assert set(report["claim_byte_inequality"]) == {"total", "edge_punct", "whitespace", "unicode", "other", "other_ids"}
+    assert hub.read_bytes() == before
+
+
+def test_audit_subcommand_reports_an_unknown_paper_id(tmp_path: Path) -> None:
+    hub = tmp_path / "hub.db"
+    open_hub(hub, busy_timeout_ms=5000).close()
+    env = {"PATH": os.environ["PATH"], "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_BUSY_TIMEOUT_MS": "5000"}
+    result = subprocess.run(
+        [sys.executable, "-m", "src.cli", "audit", "999"],
+        cwd=_ROOT, env=env, text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 2
+    assert result.stdout.strip() == ""
+
+
+def test_audit_subcommand_requires_hub_env(tmp_path: Path) -> None:
+    env = {"PATH": os.environ["PATH"]}
+    result = subprocess.run(
+        [sys.executable, "-m", "src.cli", "audit", "1"],
+        cwd=_ROOT, env=env, text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 2
+
+
 # --- `christina approve` (D115-D118) and the spawned ingest's flags (D116) -----------------------
 
 PROPOSALS = [

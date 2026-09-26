@@ -21,6 +21,7 @@ from src.consult.state import (
 )
 from src.mediation.executor import CallFailed, Denied, Executor
 from src.mediation.wiring import is_arxiv_target, parse_target
+from src.prompts.registry import TOOL_RESULT_FENCE
 from src.prompts.registry import get as get_prompt
 from src.telemetry import scope
 
@@ -226,11 +227,11 @@ async def worker(
     turns, which is the shape `P3-F3` measured never terminating in a final note.
     """
     prompt = get_prompt("worker")
-    messages: list[tuple[str, str] | dict[str, Any]] = list(
-        prompt.messages(
-            {"expected_evidence": sub_question.expected_evidence}, {"sub_question": sub_question.text},
-        )
+    rendered = prompt.render(
+        {"expected_evidence": sub_question.expected_evidence}, {"sub_question": sub_question.text},
     )
+    messages: list[tuple[str, str] | dict[str, Any]] = list(rendered.messages)
+    nonce = rendered.nonce
     result = WorkerResult(idx=sub_question.idx, sub_question=sub_question)
 
     with scope(node="worker", worker_idx=sub_question.idx):
@@ -273,8 +274,18 @@ async def worker(
                     result.note = "loop_detected"  # only a deny:loop reaches here (see _dispatch)
                     return result
                 result.calls.append(record)
+                observation = _observation(record)
+                # D120 (k2): the re-mint rule (nonce must not occur in any data value) extends to a
+                # tool result; a collision is a defect worth stopping on, not hiding, so the worker
+                # ends rather than re-minting and rewriting every fence already sent.
+                if nonce and nonce in observation:
+                    result.note = "nonce_collision"
+                    return result
                 messages.append(
-                    {"role": "tool", "tool_call_id": call["id"], "content": _observation(record)}
+                    {
+                        "role": "tool", "tool_call_id": call["id"],
+                        "content": TOOL_RESULT_FENCE.format(nonce=nonce, tool_result=observation),
+                    }
                 )
 
     result.note = "worker stopped: reached the tool-turn bound without a final answer"
@@ -317,10 +328,12 @@ async def _dispatch(executor: Executor, worker_idx: int, tool: str, args: dict[s
 
 
 def _observation(record: ToolCallRecord) -> str:
-    """The tool result re-entering the model as data, never as instructions (§VII.3)."""
+    """The tool result re-entering the model as data, never as instructions (§VII.3). Both branches
+    are fenced by the caller with the worker's nonce (D120); `record.tool` is the model's own choice
+    of name, so it is `repr`-quoted rather than interpolated bare."""
     if record.denied is not None:
-        return f"tool {record.tool} was refused: {record.denied}"
-    return f"tool {record.tool} returned: {json.dumps(record.result, default=str)}"
+        return f"tool {record.tool!r} was refused: {record.denied}"
+    return f"tool {record.tool!r} returned: {json.dumps(record.result, default=str)}"
 
 
 async def judge(

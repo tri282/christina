@@ -132,6 +132,9 @@ class RunState:
     paper_id: int | None = None
     status: str = "complete"
     error: str | None = None
+    #: D126: the exact count of `entity` rows this run's `persist` created, captured inside its own
+    #: transaction. `None` until `persist` runs (or on the `run_kind == "eval"` no-write path).
+    new_entities: int | None = None
 
     #: Where the graph starts: `fetch` (the whole pipeline) or `consolidate` (D47 option B, a
     #: persisted paper re-entered for consolidation only). `fetch`..`validate` are skipped on entry.

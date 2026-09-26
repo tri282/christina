@@ -34,6 +34,11 @@ _DATA_HALF = re.compile(
     r"\s*(?:<<<(?P<name>[A-Z_]+):\{nonce\}\n\{[a-z_]+\}\n(?P=name):\{nonce\}>>>\s*)+"
 )
 
+#: D120: the fence a worker's tool-result turns are wrapped in, filled by `_fill` like a data-half
+#: fence, so the same regex family and the same re-mint rule govern it. `worker.md` v3 names this
+#: exact tag; a marker without it is data, not a fence boundary.
+TOOL_RESULT_FENCE = "<<<TOOL_RESULT:{nonce}\n{tool_result}\nTOOL_RESULT:{nonce}>>>"
+
 
 def _fill(text: str, values: dict[str, str]) -> str:
     """One pass, so a value containing `{nonce}` or another placeholder is never itself filled.
@@ -42,6 +47,15 @@ def _fill(text: str, values: dict[str, str]) -> str:
     `format` reads as a field and rejects.
     """
     return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), text)
+
+
+@dataclass(frozen=True)
+class Rendered:
+    """`render()`'s result: the messages plus the nonce that fenced them, so a caller that must fence
+    more data later (a worker's tool results, D120) reuses this nonce rather than minting a second."""
+
+    messages: list[tuple[str, str]]
+    nonce: str
 
 
 @dataclass(frozen=True)
@@ -61,8 +75,9 @@ class Prompt:
     def data_names(self) -> frozenset[str]:
         return frozenset(_PLACEHOLDER.findall(self.data_half)) - {"nonce"}
 
-    def messages(self, params: dict[str, object], data: dict[str, object]) -> list[tuple[str, str]]:
-        """`[("system", instruction), ("user", fenced data)]` with a fresh nonce (§VII.3, G15).
+    def render(self, params: dict[str, object], data: dict[str, object]) -> Rendered:
+        """`Rendered([("system", instruction), ("user", fenced data)], nonce)` with a fresh nonce
+        (§VII.3, G15) - the one nonce-minting path (D120).
 
         `params` fill the instruction half and must be non-paper values; `data` fill the data half
         only. Both must name exactly the placeholders on their side, so a value cannot cross over.
@@ -76,7 +91,12 @@ class Prompt:
         while any(nonce in v for v in texts.values()):
             nonce = secrets.token_hex(8)
         instruction = _fill(self.instruction, {k: str(v) for k, v in params.items()} | {"nonce": nonce})
-        return [("system", instruction), ("user", _fill(self.data_half, texts | {"nonce": nonce}))]
+        messages = [("system", instruction), ("user", _fill(self.data_half, texts | {"nonce": nonce}))]
+        return Rendered(messages=messages, nonce=nonce)
+
+    def messages(self, params: dict[str, object], data: dict[str, object]) -> list[tuple[str, str]]:
+        """Existing callers that never fence more data later than the initial turn (D120)."""
+        return self.render(params, data).messages
 
 
 def _split(name: str, body: str) -> tuple[str, str]:

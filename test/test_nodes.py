@@ -119,6 +119,24 @@ def test_parse_refuses_a_document_with_no_spans(tmp_path):
         nodes.parse(s, path=empty)
 
 
+def test_parse_records_a_hidden_text_drop_as_a_suspect_span(tmp_path):
+    """D122: a visibility drop from `parse_html` becomes a `suspect_span(rule='hidden_text')` on the
+    span it would have belonged to, not a silent discard."""
+    html = tmp_path / "hidden.html"
+    html.write_text(
+        '<html><body><section><h2>1 Results</h2>'
+        '<p>Visible text stays.</p>'
+        '<p hidden>PLANTED-HIDDEN-TEXT should be recorded.</p>'
+        '</section></body></html>',
+        encoding="utf-8",
+    )
+    s = state(source_format="html")
+    nodes.parse(s, path=html)
+    hidden = [sp for sp in s.suspect_spans if sp.rule == "hidden_text"]
+    assert len(hidden) == 1
+    assert "PLANTED-HIDDEN-TEXT" in hidden[0].matched_text
+
+
 # --- reduce / entity_link -------------------------------------------------
 
 def test_reduce_drops_a_duplicate_claim_and_records_the_reject():

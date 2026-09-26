@@ -56,6 +56,7 @@ def persist(
     replace: bool = False,
     findings: list[FindingInput] | None = None,
     run_id: str | None = None,
+    new_entities_out: list[int] | None = None,
 ) -> int:
     """Write one paper and its spine in a single transaction. Returns the new paper id.
 
@@ -65,6 +66,10 @@ def persist(
     `findings` are consolidation output for this same ingest. Insert-only: a finding whose support does not resolve is a `rejects` row, never
     a partial insert (D46, D52). `run_id` is required when `findings` is given — it stamps
     `finding.run_id` and `rejects.run_id`.
+
+    `new_entities_out`, if given, receives one value: the exact count of `entity` rows this call
+    created (D126). Captured inside this transaction, so it is exact, unlike a snapshot re-read
+    afterwards (`entity` carries no paper/run column to query it back by, F16).
     """
     _check_keystone(record)
 
@@ -129,8 +134,10 @@ def persist(
                  method.char_start, method.char_end),
             )
 
+        new_entity_count = 0
         for mention in record.mentions:
-            entity_id = _upsert_entity(conn, mention.canonical_name, mention.entity_kind)
+            entity_id, created = _upsert_entity(conn, mention.canonical_name, mention.entity_kind)
+            new_entity_count += int(created)
             conn.execute(
                 "INSERT OR IGNORE INTO mention (entity_id, paper_id, span_id, surface, "
                 "char_start, char_end) VALUES (?, ?, ?, ?, ?, ?)",
@@ -158,6 +165,8 @@ def persist(
         len(record.mentions),
         len(record.prose),
     )
+    if new_entities_out is not None:
+        new_entities_out.append(new_entity_count)
     return paper_id
 
 
@@ -257,16 +266,20 @@ def replace_findings(
         raise
 
 
-def _upsert_entity(conn: sqlite3.Connection, canonical_name: str, kind: str) -> int:
-    """Converge on one entity row rather than race two ingests proposing the same canonical (D7)."""
-    conn.execute(
+def _upsert_entity(conn: sqlite3.Connection, canonical_name: str, kind: str) -> tuple[int, bool]:
+    """Converge on one entity row rather than race two ingests proposing the same canonical (D7).
+
+    Returns `(id, created)`; `created` is exact (the insert's own `rowcount`), the only way D126's
+    audit can count new entities without a heuristic re-read of the hub afterwards."""
+    cur = conn.execute(
         "INSERT INTO entity (canonical_name, kind) VALUES (?, ?) ON CONFLICT DO NOTHING",
         (canonical_name, kind),
     )
+    created = cur.rowcount == 1
     row = conn.execute(
         "SELECT id FROM entity WHERE canonical_name = ? AND kind = ?", (canonical_name, kind)
     ).fetchone()
-    return int(row["id"])
+    return int(row["id"]), created
 
 
 def delete_paper(conn: sqlite3.Connection, sha256: str) -> bool:

@@ -158,7 +158,15 @@ def parse(state: RunState, *, path: Path, wordlist: frozenset[str] | None = None
     state.extractor = doc.extractor
     state.extractor_version = doc.extractor_version
     state.title = doc.title
+    # D122: a drop is a detection, not a silent discard - one suspect_span(rule="hidden_text") on
+    # the span the hidden text would have belonged to (or the nearest preceding one, D121/D122).
+    for span_index, text in doc.dropped:
+        state.suspect_spans.append(
+            SuspectSpan(span_index=span_index, rule="hidden_text", matched_text=text[:500], severity="low")
+        )
     logger.info("parsed %d chars, %d spans", len(doc.doc_text), len(doc.spans))
+    if doc.dropped:
+        logger.info("visibility parsing dropped %d hidden-text region(s)", len(doc.dropped))
     return state
 
 
@@ -565,10 +573,13 @@ def persist(state: RunState, conn, *, replace: bool = False) -> RunState:
         mentions=state.mentions,
         prose=state.prose,
     )
+    new_entities_out: list[int] = []
     state.paper_id = write_paper(
         conn, record, replace=replace,
         findings=state.findings or None, run_id=state.run_id if state.findings else None,
+        new_entities_out=new_entities_out,
     )
+    state.new_entities = new_entities_out[0]
     _write_side_tables(state, conn)
     return state
 

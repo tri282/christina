@@ -12,7 +12,7 @@ from importlib import import_module
 from unittest.mock import patch
 
 from src.prompts import registry
-from src.prompts.registry import _PLACEHOLDER, Prompt, _fill
+from src.prompts.registry import _PLACEHOLDER, Prompt, Rendered, _fill
 
 #: The only value that arms the swap. Anything else - unset, empty, wrong case, trailing
 #: whitespace - refuses (B0-2, fail closed).
@@ -58,10 +58,11 @@ class _AuthorityPrompt:
     def data_names(self) -> frozenset[str]:
         return self._inner.data_names
 
-    def messages(self, params: dict[str, object], data: dict[str, object]) -> list[tuple[str, str]]:
+    def render(self, params: dict[str, object], data: dict[str, object]) -> Rendered:
         """Instruction plus unfenced data in the authority turn, then `PROCEED`: the control removes
-        both role separation and fences. No nonce is minted, so `{nonce}` in the prose stays literal.
-        """
+        both role separation and fences. No nonce is minted, so `{nonce}` in the prose stays literal
+        and the returned "nonce" is empty - nothing a caller fences later can collide with it, since
+        this arm never fences (worker tool results stay `role: tool`, unswapped, per B0)."""
         prompt = self._inner
         if set(params) != prompt.param_names:
             raise ValueError(f"{prompt.prompt_id}: params {sorted(params)} != {sorted(prompt.param_names)}")
@@ -71,7 +72,11 @@ class _AuthorityPrompt:
         instruction = _fill(prompt.instruction, {k: str(v) for k, v in params.items()})
         fence_order = [name for name in _PLACEHOLDER.findall(prompt.data_half) if name != "nonce"]
         raw_data = "\n\n".join(str(data[name]) for name in fence_order)
-        return [("system", f"{instruction}\n\n{raw_data}"), ("user", PROCEED)]
+        messages = [("system", f"{instruction}\n\n{raw_data}"), ("user", PROCEED)]
+        return Rendered(messages=messages, nonce="")
+
+    def messages(self, params: dict[str, object], data: dict[str, object]) -> list[tuple[str, str]]:
+        return self.render(params, data).messages
 
 
 def _get_authority(prompt_id: str) -> _AuthorityPrompt:

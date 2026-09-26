@@ -75,6 +75,8 @@ def _output_json(result: Any, *, partial: bool) -> dict[str, Any]:
     return {
         "question": result.question,
         "answer": result.answer,
+        #: D124: `answer` and `assertions[].text` are model prose over hub text, same as proposals.
+        "answer_untrusted": True,
         "assertions": [
             {"idx": i, "text": a.text, "tag": a.tag, "citations": a.citations}
             for i, a in enumerate(result.assertions)
@@ -192,6 +194,7 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool 
 
     response: dict[str, Any] = {
         "answer": output["answer"],
+        "answer_untrusted": output["answer_untrusted"],
         "assertions": output["assertions"],
         "citations": output["citations"],
         "proposals": output["proposals"],

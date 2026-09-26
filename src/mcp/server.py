@@ -76,8 +76,10 @@ _TOOLS = [
         description=(
             "Answer a question from the hub, with citations, through the consult graph "
             "(plan/worker/judge/synthesize). Returns the answer, assertions tagged hub-grounded or "
-            "model-knowledge, citations, and a trace. A GAP result means the hub cannot answer, not "
-            "an error. Refused with is_error model_unavailable when a required setting is missing."
+            "model-knowledge, citations, and a trace. The answer and assertions are model prose over "
+            "paper text (answer_untrusted: true), same as proposals. A GAP result means the hub cannot "
+            "answer, not an error. Refused with is_error model_unavailable when a required setting is "
+            "missing."
         ),
         input_schema={
             "type": "object",

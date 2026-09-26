@@ -24,6 +24,7 @@ from typing import Any
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from src.consult.graph import build_graph, pending_proposals, resume_consult
+from src.hub.audit import audit_paper
 from src.hub.db import connect, open_hub, user_version
 from src.hub.models import RunStep
 from src.hub.retriever import Fts5Retriever
@@ -154,13 +155,16 @@ def ingest(args: argparse.Namespace) -> int:
             state.error = str(exc)
             status = "failed"
         finally:
+            audit = audit_paper(conn, state.paper_id, run_id=run_id, new_entities=state.new_entities) \
+                if state.paper_id is not None else None
             finish_run(
                 conn, run_id, status=status, totals=totals_from_steps(executor.steps),
                 partial=bool(state.holes) or state.tripped_ceiling is not None,
                 proposed=state.proposed,
+                output_json=json.dumps(audit) if audit is not None else None,
             )
 
-    _report(state, executor, run_id, status)
+    _report(state, executor, run_id, status, audit)
     conn.close()
     return 0 if status != "failed" else 1
 
@@ -252,7 +256,9 @@ def _eval_output_json(state: RunState) -> str:
     )
 
 
-def _report(state: RunState, executor: Executor, run_id: str, status: str) -> None:
+def _report(
+    state: RunState, executor: Executor, run_id: str, status: str, audit: dict[str, Any] | None = None,
+) -> None:
     totals = totals_from_steps(executor.steps)
     notional = "None (poisoned)" if totals.usd_notional is None else f"{totals.usd_notional:.6f}"
     print(f"\nrun {run_id}  status={status}  paper_id={state.paper_id}")
@@ -267,6 +273,26 @@ def _report(state: RunState, executor: Executor, run_id: str, status: str) -> No
           f"deep {totals.deep_prompt_tokens}+{totals.deep_completion_tokens}")
     print(f"  usd_actual : {totals.usd_actual}   usd_notional: {notional}")
     print(f"  findings   : {len(state.findings)} ({len(state.polarity_drift)} with polarity drift)")
+    if audit is not None:
+        _print_audit(audit)
+
+
+def _print_audit(audit: dict[str, Any]) -> None:
+    """D126: the mechanical post-ingest audit, mechanical, reports only, never gates."""
+    basis = audit["new_entities_basis"]
+    print(f"  audit ({audit['audit_version']}) for paper {audit['paper_id']}:")
+    print(f"    new entities        : {audit['new_entities']} ({basis})")
+    print(f"    entity conflicts    : {len(audit['entity_kind_or_case_conflicts'])} "
+          f"(kind or casing already used elsewhere in the hub)")
+    print(f"    hidden_text drops   : {len(audit['hidden_text'])}")
+    print(f"    suspect_span by rule: {audit['suspect_span_by_rule']}")
+    print(f"    rejects by kind     : {audit['rejects_by_kind']}")
+    print(f"    findings w/ drift   : {len(audit['findings_with_polarity_drift'])}")
+    byte_ineq = audit["claim_byte_inequality"]
+    print(f"    claim byte-inequality: {byte_ineq['total']} total "
+          f"(edge_punct={byte_ineq['edge_punct']}, whitespace={byte_ineq['whitespace']}, "
+          f"unicode={byte_ineq['unicode']}, "
+          f"other={byte_ineq['other']} {byte_ineq['other_ids']})")
 
 
 def serve(args: argparse.Namespace) -> int:
@@ -522,6 +548,28 @@ def status(args: argparse.Namespace) -> int:
     return 0
 
 
+def audit(args: argparse.Namespace) -> int:
+    """`christina audit <paper_id>` (D126): print the mechanical audit for a paper already in the
+    hub, on demand (e.g. unfamiliar provenance). Read-only on the hub; `new_entities` is therefore
+    always the heuristic basis (only `persist`'s own transaction has the exact count)."""
+    configure_logging(logging.INFO)
+    hub_path = os.environ.get("CHRISTINA_HUB_PATH")
+    busy_timeout_raw = os.environ.get("CHRISTINA_BUSY_TIMEOUT_MS")
+    if not hub_path or not busy_timeout_raw:
+        logger.error("CHRISTINA_HUB_PATH and CHRISTINA_BUSY_TIMEOUT_MS are required")
+        return 2
+    conn = connect(Path(hub_path), busy_timeout_ms=int(busy_timeout_raw), read_only=True)
+    row = conn.execute("SELECT id FROM paper WHERE id = ?", (args.paper_id,)).fetchone()
+    if row is None:
+        logger.error("no paper %s in %s", args.paper_id, hub_path)
+        conn.close()
+        return 2
+    report = audit_paper(conn, args.paper_id)
+    conn.close()
+    print(json.dumps(report, indent=2))
+    return 0
+
+
 def migrate(args: argparse.Namespace) -> int:
     """`christina migrate <backup-path>` (D101 item 4): the only migration entry point outside
     ingest. `.backup` first, always; `open_hub` (the existing migrator) applies the schema."""
@@ -595,6 +643,10 @@ def main(argv: list[str] | None = None) -> int:
 
     sts = sub.add_parser("status", help="per-dependency readiness as JSON; never creates or migrates the hub")
     sts.set_defaults(func=status)
+
+    adt = sub.add_parser("audit", help="print the mechanical post-ingest audit for a paper (D126), read-only")
+    adt.add_argument("paper_id", type=int)
+    adt.set_defaults(func=audit)
 
     mig = sub.add_parser("migrate", help="back up hub.db, then apply pending migrations")
     mig.add_argument("backup_path", help="where to write the .backup copy before migrating")

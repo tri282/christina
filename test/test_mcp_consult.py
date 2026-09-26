@@ -165,6 +165,7 @@ def test_output_json_has_the_d109_shape(monkeypatch, hub):
     )
     output = mcp_consult._output_json(result, partial=False)
     assert output["question"] == "q"
+    assert output["answer_untrusted"] is True
     assert output["assertions"] == [{"idx": 0, "text": "a", "tag": "hub-grounded", "citations": [0]}]
     assert output["citations"][0]["idx"] == 0
     assert output["citation_scorer_version"] == CITATION_SCORER_VERSION == "cs1"

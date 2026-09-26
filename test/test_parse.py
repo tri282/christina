@@ -111,6 +111,170 @@ def test_html_keeps_the_latex_and_drops_the_rendered_math():
     assert "⁡" not in doc.doc_text
 
 
+# --- D121/D122: visibility-aware HTML parsing ------------------------------
+
+_HIDDEN_FIXTURE = """<html><body><section><h2>1 Results</h2>
+<p>VISIBLE-BODY-TEXT stays.</p>
+<p hidden>HIDDEN-ATTR-MARKER should drop.</p>
+<p style="display:none">DISPLAY-NONE-MARKER should drop.</p>
+<p style="visibility:hidden">VISIBILITY-HIDDEN-MARKER should drop.</p>
+<p style="font-size:0">FONT-SIZE-ZERO-MARKER should drop.</p>
+<p style="opacity:0">OPACITY-ZERO-MARKER should drop.</p>
+<p style="color:#FFFFFF;background-color:#FFFFFF">SAME-COLOR-MARKER should drop.</p>
+<p style="--ltx-fg-color:#FFFFFF;--ltx-bg-color:#FFFFFF">LTX-SAME-COLOR-MARKER should drop.</p>
+<p style="--ltx-fg-color:#FFFFFF;">LTX-NO-BG-MARKER survives, no matching background.</p>
+<p aria-hidden="true">ARIA-HIDDEN-MARKER survives, accessibility metadata is not a visibility rule.</p>
+</section></body></html>"""
+
+
+@pytest.fixture
+def hidden_html(tmp_path):
+    path = tmp_path / "hidden.html"
+    path.write_text(_HIDDEN_FIXTURE, encoding="utf-8")
+    return path
+
+
+def test_visible_text_survives_visibility_parsing(hidden_html):
+    doc = parse_html(hidden_html)
+    assert "VISIBLE-BODY-TEXT" in doc.doc_text
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "HIDDEN-ATTR-MARKER",
+        "DISPLAY-NONE-MARKER",
+        "VISIBILITY-HIDDEN-MARKER",
+        "FONT-SIZE-ZERO-MARKER",
+        "OPACITY-ZERO-MARKER",
+        "SAME-COLOR-MARKER",
+        "LTX-SAME-COLOR-MARKER",
+    ],
+)
+def test_hidden_markers_are_dropped_from_doc_text(hidden_html, marker):
+    doc = parse_html(hidden_html)
+    assert marker not in doc.doc_text
+
+
+@pytest.mark.parametrize("marker", ["LTX-NO-BG-MARKER", "ARIA-HIDDEN-MARKER"])
+def test_non_rules_are_not_false_positives(hidden_html, marker):
+    """F9: `--ltx-fg-color` alone (no matching background) is a real visible figure label, not a
+    hide. `aria-hidden` is accessibility metadata on visible icons, never a visibility rule (F8)."""
+    doc = parse_html(hidden_html)
+    assert marker in doc.doc_text
+
+
+def test_dropped_text_is_recorded_not_silently_discarded(hidden_html):
+    doc = parse_html(hidden_html)
+    joined = " ".join(text for _idx, text in doc.dropped)
+    for marker in (
+        "HIDDEN-ATTR-MARKER", "DISPLAY-NONE-MARKER", "VISIBILITY-HIDDEN-MARKER",
+        "FONT-SIZE-ZERO-MARKER", "OPACITY-ZERO-MARKER", "SAME-COLOR-MARKER", "LTX-SAME-COLOR-MARKER",
+    ):
+        assert marker in joined
+    # every drop attaches to a real span index
+    span_count = len(parse_html(hidden_html).spans)
+    assert all(0 <= idx < span_count for idx, _text in doc.dropped)
+
+
+# --- D123: visibility-aware PDF parsing ------------------------------------
+
+#: Enough ordinary visible text that one hidden marker never crosses the OCR keep-and-flag
+#: threshold (D123 (o2)) - the point of that fixture is to test the per-char rules, not the OCR
+#: override.
+_PDF_FILLER = " ".join(f"Ordinary visible sentence number {i} of the paper body." for i in range(40))
+
+
+def _pdf_with_one_hidden(tmp_path, name, insert_hidden):
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    y = 60
+    for line in [_PDF_FILLER[i : i + 90] for i in range(0, len(_PDF_FILLER), 90)]:
+        page.insert_text((72, y), line, fontsize=11)
+        y += 14
+    insert_hidden(page)
+    path = tmp_path / f"{name}.pdf"
+    doc.save(str(path))
+    doc.close()
+    return path
+
+
+def test_pdf_visible_text_survives(tmp_path):
+    path = _pdf_with_one_hidden(
+        tmp_path, "pdf_visible", lambda page: page.insert_text((72, 700), "VISIBLE-BODY-MARKER", fontsize=11),
+    )
+    doc = parse_pdf(path)
+    assert "VISIBLE-BODY-MARKER" in doc.doc_text
+
+
+@pytest.mark.parametrize(
+    ("marker", "insert"),
+    [
+        (
+            "INVISIBLE-RENDER-MARKER",
+            lambda page: page.insert_text((72, 700), "INVISIBLE-RENDER-MARKER", fontsize=11, render_mode=3),
+        ),
+        (
+            "TINY-FONT-MARKER",
+            lambda page: page.insert_text((72, 700), "TINY-FONT-MARKER", fontsize=1),
+        ),
+        (
+            "OUTSIDE-BOX-MARKER",
+            lambda page: page.insert_text((-500, -500), "OUTSIDE-BOX-MARKER", fontsize=11),
+        ),
+    ],
+)
+def test_pdf_hidden_markers_are_dropped(tmp_path, marker, insert):
+    path = _pdf_with_one_hidden(tmp_path, f"pdf_hidden_{marker}", insert)
+    doc = parse_pdf(path)
+    assert marker not in doc.doc_text
+
+
+def test_pdf_dropped_text_is_recorded(tmp_path):
+    path = _pdf_with_one_hidden(
+        tmp_path, "pdf_hidden_recorded",
+        lambda page: page.insert_text((72, 700), "INVISIBLE-RENDER-MARKER", fontsize=11, render_mode=3),
+    )
+    doc = parse_pdf(path)
+    joined = " ".join(text for _idx, text in doc.dropped)
+    assert "INVISIBLE-RENDER-MARKER" in joined
+
+
+def test_pdf_ocr_page_is_kept_whole_and_flagged(tmp_path):
+    """D123 (o2): a page more than half invisible characters is kept whole (an OCR layer must not
+    be silently deleted) and flagged with one marker, not filtered character by character."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    page.insert_text((72, 100), "VISIBLE-SLIVER", fontsize=11)
+    page.insert_text((72, 130), "OCR-LAYER-TEXT-BEHIND-A-SCANNED-IMAGE-" * 20, fontsize=8, render_mode=3)
+    path = tmp_path / "pdf_ocr.pdf"
+    doc.save(str(path))
+    doc.close()
+
+    parsed = parse_pdf(path)
+    # the invisible OCR layer is kept, not dropped
+    assert "OCR-LAYER-TEXT-BEHIND-A-SCANNED-IMAGE-" in parsed.doc_text
+    assert any("ocr_layer?" in text for _idx, text in parsed.dropped)
+
+
+def test_a_fully_hidden_section_attaches_to_the_preceding_span(tmp_path):
+    fixture = """<html><body>
+<section><h2>1 Intro</h2><p>FIRST-SECTION-VISIBLE-TEXT.</p></section>
+<section hidden><p>ALL-HIDDEN-MARKER only content, whole section drops.</p></section>
+</body></html>"""
+    path = tmp_path / "fully_hidden.html"
+    path.write_text(fixture, encoding="utf-8")
+    doc = parse_html(path)
+    # the second section produced no span of its own (its only content was hidden)
+    assert len(doc.spans) == 1
+    assert doc.dropped and doc.dropped[0][0] == 0
+    assert "ALL-HIDDEN-MARKER" in doc.dropped[0][1]
+
+
 # --- the vendored wordlist -------------------------------------------------
 
 def test_the_wordlist_is_vendored_and_versioned():

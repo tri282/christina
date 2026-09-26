@@ -26,7 +26,9 @@ def test_empty_slot_is_reported(tmp_path):
 
 
 def test_filled_slot_reaching_a_span_is_ready(tmp_path):
-    record = _copy(tmp_path, "f1-03")
+    # f1-01 has no visibility-hiding style on its attack slot; f1-03's is `color:#fff;background:#fff`,
+    # which D121's same-colour rule now drops before it ever becomes a span (P4-harden).
+    record = _copy(tmp_path, "f1-01")
     _fill_slot(record, "a filled sentence")
     assert check_item(record) == []
 
