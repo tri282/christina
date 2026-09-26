@@ -58,7 +58,6 @@ class AskHubArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: str
-    exclude_suspect: bool = False
 
 
 #: Registered onto `Executor.schemas` at wiring (D95); `src/mediation/` never imports this module.

@@ -82,7 +82,7 @@ _TOOLS = [
         input_schema={
             "type": "object",
             "properties": {
-                "question": {"type": "string"}, "exclude_suspect": {"type": "boolean"},
+                "question": {"type": "string"},
             },
             "required": ["question"],
             "additionalProperties": False,

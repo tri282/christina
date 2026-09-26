@@ -13,7 +13,7 @@ from src.hub.db import open_hub
 from src.hub.write import persist
 from src.ingest.anchor import ANCHOR_RULES_VERSION
 from src.mcp import consult as mcp_consult
-from src.mcp.models import CONSULT_SCHEMAS, AskHubArgs
+from src.mcp.models import CONSULT_SCHEMAS
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import (
     CAPABILITIES,
@@ -185,11 +185,6 @@ def test_a_run_consult_exception_closes_the_run_as_failed(hub, monkeypatch):
 
     row = hub.execute("SELECT status FROM run WHERE kind = 'consult'").fetchone()
     assert row["status"] == "failed"
-
-
-def test_askhubargs_accepts_exclude_suspect():
-    args = AskHubArgs(question="q", exclude_suspect=True)
-    assert args.exclude_suspect is True
 
 
 def test_the_consult_executor_validates_worker_tools(hub, monkeypatch):
