@@ -104,10 +104,22 @@ async def run_batch(
     arm_b: ArmBFn,
     ceilings: Ceilings,
     log: Callable[[dict[str, Any]], None],
+    prior_attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The loop. `arm_a(question, single_pass)` returns the consult run id or raises; `arm_b(question,
     run_id, target)` returns the arm B `output_json`. Transport-class outcomes get one retry that
-    supersedes the original; harness-class outcomes halt (D141)."""
+    supersedes the original; harness-class outcomes halt (D141).
+
+    `prior_attempts` resumes a halted batch on the same working copy: a (question, column) pair
+    whose last attempt was not transport or harness class is done and skipped; any other pair runs
+    again and its new row supersedes the last prior one."""
+    last: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in prior_attempts or []:
+        last[(entry["qid"], entry["column"])] = entry
+    done = {
+        pair for pair, entry in last.items()
+        if CLASS_GROUP.get(entry["class"]) not in ("transport", "harness") and entry["class"] != "no_row"
+    }
     arm_b_sessions = 0
     arm_b_notional = 0.0
     attempts: list[dict[str, Any]] = []
@@ -119,7 +131,8 @@ async def run_batch(
     async def one_arm_a(q: dict[str, Any], column: str) -> None:
         single = column == "single_pass"
         target = question_target(q["question"])
-        original: str | None = None
+        prior = last.get((q["id"], column))
+        original: str | None = prior["run_id"] if prior else None
         for attempt in (1, 2):
             if project_spend(conn, parent_run_id) >= ceilings.project_usd:
                 raise Halt(f"project ceiling ${ceilings.project_usd} reached before {q['id']} {column}")
@@ -150,7 +163,8 @@ async def run_batch(
     def one_arm_b(q: dict[str, Any]) -> None:
         nonlocal arm_b_sessions, arm_b_notional
         target = question_target(q["question"])
-        original: str | None = None
+        prior = last.get((q["id"], "B"))
+        original: str | None = prior["run_id"] if prior else None
         for attempt in (1, 2):
             if arm_b_sessions >= ceilings.arm_b_sessions:
                 raise Halt(f"arm B session ceiling {ceilings.arm_b_sessions} reached before {q['id']}")
@@ -178,6 +192,8 @@ async def run_batch(
     try:
         for q in questions:
             for column in COLUMNS:
+                if (q["id"], column) in done:
+                    continue
                 if column == "B":
                     one_arm_b(q)  # blocking by design: one writer on the working copy at a time
                 else:
@@ -216,13 +232,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--wall-s", type=float, required=True)
     parser.add_argument("--first-turn-ceiling", type=int, required=True)
     parser.add_argument("--only", nargs="*", help="question ids to run (a rehearsal), default all")
+    parser.add_argument("--resume", action="store_true",
+                        help="continue a halted batch: reuse --work, its parent run and --out's attempt log")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     base, work, out_dir = Path(args.base), Path(args.work), Path(args.out)
     assert_base_hash(base, args.base_hash)
-    if work.exists():
-        logger.error("%s exists: every batch gets a fresh working copy (D136)", work)
+    if work.exists() != args.resume:
+        logger.error("%s: a new batch needs a fresh working copy, a resumed one its own (D136)", work)
         return 2
     claude = shutil.which("claude")
     if claude is None or _claude_version(claude) != args.claude_version:
@@ -232,7 +250,8 @@ def main(argv: list[str] | None = None) -> int:
     questions = [q for q in qset.questions if not args.only or q["id"] in args.only]
 
     base_spine = _ro_spine(base)
-    _backup(base, work)
+    if not args.resume:
+        _backup(base, work)
     if _ro_spine(work) != base_spine:
         logger.error("working copy spine differs from base")
         return 2
@@ -251,10 +270,16 @@ def main(argv: list[str] | None = None) -> int:
         first_turn_context_ceiling=args.first_turn_ceiling, claude_version=args.claude_version,
         max_turns=args.max_turns, wall_s=args.wall_s,
     )
-    parent = open_batch_run(
-        conn, set_version=qset.set_version, mask_id=args.mask_id, seed=args.seed,
-        hub_base_hash=args.base_hash, claude_version=args.claude_version, model=args.model, code_rev=rev,
-    )
+    log_path = out_dir / "attempts.jsonl"
+    prior: list[dict[str, Any]] = []
+    if args.resume:
+        prior = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line]
+        parent = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))["parent_run_id"]
+    else:
+        parent = open_batch_run(
+            conn, set_version=qset.set_version, mask_id=args.mask_id, seed=args.seed,
+            hub_base_hash=args.base_hash, claude_version=args.claude_version, model=args.model, code_rev=rev,
+        )
     python = os.path.abspath(".venv/bin/python")  # not resolve(): the venv symlink leads out of the venv
     repo_root = os.getcwd()
 
@@ -269,8 +294,6 @@ def main(argv: list[str] | None = None) -> int:
                            parent_run_id=parent, hub_path=str(work.resolve()), busy_timeout_ms=busy_ms,
                            scratch_dir=str(scratch), python_executable=python, repo_root=repo_root)
 
-    log_path = out_dir / "attempts.jsonl"
-
     def log(entry: dict[str, Any]) -> None:
         with log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
@@ -278,6 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     report = asyncio.run(run_batch(
         conn, questions=questions, parent_run_id=parent, arm_a=arm_a, arm_b=arm_b,
         ceilings=Ceilings(args.project_usd, args.arm_b_sessions, args.arm_b_notional_usd), log=log,
+        prior_attempts=prior,
     ))
     conn.close()
     report |= {
@@ -286,8 +310,9 @@ def main(argv: list[str] | None = None) -> int:
         "base_hash_after_equal": snapshot_hash(base) == args.base_hash,
         "spine_after_equal": _ro_spine(work) == base_spine,
     }
-    (out_dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    logger.info("report written to %s", out_dir / "report.json")
+    report_path = out_dir / ("report-resume.json" if args.resume else "report.json")
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    logger.info("report written to %s", report_path)
     return 0 if report["halted"] is None and report["spine_after_equal"] else 1
 
 

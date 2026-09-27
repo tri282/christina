@@ -193,3 +193,33 @@ def test_a_transport_failure_repeated_on_its_retry_halts(full_hub):  # noqa: F81
     assert "not transient" in report["halted"]
     assert report["arm_b_sessions"] == 2
     assert all(e["qid"] == "q1" for e in log)
+
+
+def test_resume_skips_done_pairs_and_supersedes_prior_failures(full_hub):  # noqa: F811
+    conn, *_ = full_hub
+    parent = _parent(conn)
+    failed_b = _arm_b_row(conn, parent, "old-b", question_target("first?"),
+                          {"output_absent_reason": "no_stream_json", "arm_b": {}})
+    assert failed_b
+    prior = [
+        {"qid": "q1", "column": "A1", "run_id": "old-a1", "class": "answer"},
+        {"qid": "q1", "column": "single_pass", "run_id": "old-sp", "class": "answer"},
+        {"qid": "q1", "column": "B", "run_id": "old-b", "class": "no_stream_json"},
+    ]
+    ran: list[tuple[str, bool]] = []
+
+    async def arm_a(question, single_pass):
+        ran.append((question, single_pass))
+        return _consult(conn, parent, question)
+
+    def arm_b(question, run_id, target):
+        return _arm_b_row(conn, parent, run_id, target, _answer())
+
+    log: list[dict] = []
+    report = asyncio.run(run_batch(conn, questions=QUESTIONS, parent_run_id=parent, arm_a=arm_a, arm_b=arm_b,
+                                   ceilings=ROOMY, log=log.append, prior_attempts=prior))
+    assert report["halted"] is None
+    assert [(e["qid"], e["column"]) for e in log] == [("q1", "B"), ("q1", "A2")] + [("q2", c) for c in COLUMNS]
+    new_b = log[0]
+    assert new_b["retry_of"] == "old-b"
+    assert json.loads(get_run(conn, "old-b")["output_json"])["superseded_by"] == new_b["run_id"]
