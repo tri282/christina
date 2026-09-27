@@ -28,7 +28,14 @@ from src.hub.audit import audit_paper
 from src.hub.db import connect, open_hub, user_version
 from src.hub.models import RunStep
 from src.hub.retriever import Fts5Retriever
-from src.hub.runs import append_steps, finish_run, get_run, set_run_status, start_run
+from src.hub.runs import (
+    append_steps,
+    finish_run,
+    get_run,
+    set_issued_ids,
+    set_run_status,
+    start_run,
+)
 from src.ingest.consolidate import EVAL_ARM_LABEL
 from src.ingest.graph import run_ingest
 from src.ingest.nodes import load_consolidate_entry
@@ -60,6 +67,11 @@ CACHE_DIR = Path("data/arxiv")
 #: D100: a granular session leases nothing (READ takes no lease), so its honest ceiling is zero on
 #: every axis rather than a flag that would bound nothing.
 SESSION_BUDGET = TrajectoryBudget(max_steps=0, max_wall_s=0.0, max_tokens=0, max_usd=0.0)
+
+
+def _dump_issued_ids(issued_ids: dict[str, set[int]]) -> str:
+    """`run.issued_ids` JSON (D131): sorted ints per kind, deterministic for the byte-stable test."""
+    return json.dumps({kind: sorted(ids) for kind, ids in sorted(issued_ids.items())})
 
 
 def code_rev() -> str:
@@ -315,15 +327,44 @@ def serve(args: argparse.Namespace) -> int:
     busy_timeout_ms = int(busy_timeout_raw)
     retriever_limit = int(retriever_limit_raw)
 
+    # D132: CHRISTINA_EVAL_ARM=B is the A/B eval harness's arm B mode. Any other value exits 2 (fail-closed,
+    # the boundary_swap precedent); "B" requires four more harness-minted values, opens a
+    # kind='eval' run under the driver's own id, and never binds ask_hub even if a full Settings
+    # env is present (D132 ruling 7) - a stray ANTHROPIC_API_KEY cannot make arm B answer with it.
+    eval_arm_env = os.environ.get("CHRISTINA_EVAL_ARM")
+    eval_arm_b = False
+    eval_run_id: str = ""
+    eval_target: str = ""
+    eval_parent_run_id: str = ""
+    eval_config_version: str = ""
+    if eval_arm_env is not None:
+        if eval_arm_env != "B":
+            logger.error("CHRISTINA_EVAL_ARM=%r is not a serve-recognised value", eval_arm_env)
+            return 2
+        eval_arm_b = True
+        eval_run_id = os.environ.get("CHRISTINA_RUN_ID") or ""
+        eval_target = os.environ.get("CHRISTINA_EVAL_TARGET") or ""
+        eval_parent_run_id = os.environ.get("CHRISTINA_PARENT_RUN_ID") or ""
+        eval_config_version = os.environ.get("CHRISTINA_CONFIG_VERSION") or ""
+        if not eval_run_id or not eval_target or not eval_parent_run_id or not eval_config_version:
+            logger.error(
+                "CHRISTINA_EVAL_ARM=B requires CHRISTINA_RUN_ID, CHRISTINA_EVAL_TARGET, "
+                "CHRISTINA_PARENT_RUN_ID and CHRISTINA_CONFIG_VERSION"
+            )
+            return 2
+
     # D107: serve attempts Settings.from_env() once at boot; on a missing variable it serves the
     # granular tools and hub_status and refuses ask_hub by name, rather than crashing keyless.
     consult_settings: Settings | None = None
     consult_missing: list[str] = []
-    try:
-        consult_settings = Settings.from_env()
-    except ValueError as exc:
-        consult_missing = [name.strip() for name in str(exc).partition(":")[2].split(",") if name.strip()]
-        logger.info("ask_hub unavailable: %s", exc)
+    if eval_arm_b:
+        consult_missing = ["eval_arm=B: ask_hub is never bound on an arm B session (D132)"]
+    else:
+        try:
+            consult_settings = Settings.from_env()
+        except ValueError as exc:
+            consult_missing = [name.strip() for name in str(exc).partition(":")[2].split(",") if name.strip()]
+            logger.info("ask_hub unavailable: %s", exc)
 
     ready = readiness(os.environ)
     conn = None
@@ -336,7 +377,7 @@ def serve(args: argparse.Namespace) -> int:
             ready.hub.user_version, ready.hub.expected,
         )
 
-    run_id = new_run_id()
+    run_id = eval_run_id if eval_arm_b else new_run_id()
     executor = Executor(
         run_id=run_id, providers={}, ledger=BudgetLedger(SESSION_BUDGET),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS) | dict(CONSULT_SCHEMAS),
@@ -353,13 +394,25 @@ def serve(args: argparse.Namespace) -> int:
     with scope(run_id=run_id):
         if conn is not None:
             hub = conn
-            start_run(
-                hub, run_id=run_id, kind="session", target="mcp.stdio",
-                # No Settings is loaded (D101). The session's only answer-affecting knob is the hit
-                # count (D103), stamped literally rather than as a hash over config it never read.
-                config_version=f"retriever_limit={retriever_limit}", prompt_set_version="n/a",
-                code_rev=code_rev(), retriever="fts5",
-            )
+            if eval_arm_b and get_run(hub, run_id) is not None:
+                logger.error("run %s already exists: a harness-minted id must be unused", run_id)
+                conn.close()
+                return 2
+            if eval_arm_b:
+                start_run(
+                    hub, run_id=run_id, kind="eval", target=eval_target,
+                    config_version=eval_config_version, prompt_set_version=prompt_set_version("armb"),
+                    code_rev=code_rev(), retriever="fts5", eval_arm="B",
+                    parent_run_id=eval_parent_run_id,
+                )
+            else:
+                start_run(
+                    hub, run_id=run_id, kind="session", target="mcp.stdio",
+                    # No Settings is loaded (D101). The session's only answer-affecting knob is the hit
+                    # count (D103), stamped literally rather than as a hash over config it never read.
+                    config_version=f"retriever_limit={retriever_limit}", prompt_set_version="n/a",
+                    code_rev=code_rev(), retriever="fts5",
+                )
 
             def persist_step(row: RunStep) -> None:
                 append_steps(hub, [row])
@@ -387,6 +440,7 @@ def serve(args: argparse.Namespace) -> int:
                 status = "completed"
             if conn is not None:
                 finish_run(conn, run_id, status=status, totals=totals_from_steps(executor.steps), partial=False)
+                set_issued_ids(conn, run_id, _dump_issued_ids(executor.issued_ids))
             if terminated:
                 # The signal surfaces wrapped in the SDK's task group, and its stdin reader thread
                 # stays blocked on fd 0, holding the interpreter open at shutdown. The run is

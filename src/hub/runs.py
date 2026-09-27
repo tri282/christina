@@ -167,6 +167,38 @@ def set_run_status(conn: sqlite3.Connection, run_id: str, status: str, *, expect
     return cursor.rowcount == 1
 
 
+def set_issued_ids(conn: sqlite3.Connection, run_id: str, issued_ids: str) -> None:
+    """Serialise the executor's issued-id set onto its run row (D131). `serve` is the only writer,
+    called once at session close (EOF or SIGTERM); the model, the driver and the scorer never write
+    this column, so a model-supplied id can only ever be checked against it, not enter it."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("UPDATE run SET issued_ids = ? WHERE id = ?", (issued_ids, run_id))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+def set_run_output(conn: sqlite3.Connection, run_id: str, output_json: str, *, expect_null: bool = True) -> bool:
+    """Compare-and-set write of `output_json` for a run `finish_run` never touches: an arm B eval
+    driver's post-hoc write after `serve` (and the session) has already exited (D132). Only ever
+    targets a `kind='eval'` row so it can never collide with `finish_run`'s own write. Returns False
+    when the row was not eligible (already written, wrong kind), i.e. this is not the one writer."""
+    sql = "UPDATE run SET output_json = ? WHERE id = ? AND kind = 'eval'"
+    params: list[object] = [output_json, run_id]
+    if expect_null:
+        sql += " AND output_json IS NULL"
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        cursor = conn.execute(sql, params)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return cursor.rowcount == 1
+
+
 def get_run(conn: sqlite3.Connection, run_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM run WHERE id = ?", (run_id,)).fetchone()
 

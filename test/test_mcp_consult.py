@@ -371,3 +371,24 @@ def test_single_pass_is_stamped_on_eval_arm_and_config_version(monkeypatch, full
     row = conn.execute("SELECT eval_arm, config_version FROM run WHERE kind = 'consult'").fetchone()
     assert (row["eval_arm"], row["config_version"]) == ("single_pass", "cv-consult-single_pass")
 
+
+def test_eval_arm_label_is_stamped(monkeypatch, full_hub):
+    """D132: `eval_arm="A"` is a keyword the arm A driver passes; `config_version` stays the plain
+    `consult` id (the label is not a graph change), unlike `single_pass`'s own config id."""
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    synth = {"assertions": [{"text": "nothing found", "grounding": "model-knowledge", "citation_indices": []}], "citations": []}
+    cheap = ScriptedProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
+            _response(text="found nothing"),
+            _response(parsed={"verdict": "sufficient", "gaps": []}),
+        ]
+    )
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=ScriptedProvider([_response(parsed=synth)]))
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps, eval_arm="A"))
+
+    row = conn.execute("SELECT eval_arm, config_version FROM run WHERE kind = 'consult'").fetchone()
+    assert (row["eval_arm"], row["config_version"]) == ("A", "cv-consult")
+

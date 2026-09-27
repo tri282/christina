@@ -1,7 +1,7 @@
 -- hub.db schema, version 8. See docs/04-data-model.md.
 -- citation, author and embedding tables are out of scope by decision, not omission.
 
-PRAGMA user_version = 8;
+PRAGMA user_version = 9;
 
 -- ---------------------------------------------------------------- spine
 
@@ -244,7 +244,9 @@ CREATE TABLE run (
     eval_arm                 TEXT,
     output_json              TEXT,
     -- The run that opened this one: session -> consult, resume -> spawned ingest (D106).
-    parent_run_id            TEXT    REFERENCES run(id)
+    parent_run_id            TEXT    REFERENCES run(id),
+    -- The executor's issued-id set at session close, JSON {"paper":[...],...} sorted ints (D131).
+    issued_ids               TEXT
 );
 
 -- A model call is a step too (tool='model.complete'). decide_version/checks_applied stamp which

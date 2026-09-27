@@ -24,6 +24,7 @@ from src.mediation.budget import BudgetLedger
 from src.mediation.executor import Executor
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import Wiring
+from src.prompts.registry import prompt_set_version
 from src.settings import Settings
 from test.test_consult import ScriptedProvider, _response
 from test.test_settings import ENV as SETTINGS_ENV
@@ -35,9 +36,10 @@ def test_eval_arm_label_is_fixed():
 _ROOT = Path(__file__).resolve().parent.parent
 
 
-def _serve(hub: Path, *calls: tuple[str, dict]) -> tuple[subprocess.Popen[str], list[dict]]:
+def _serve(hub: Path, *calls: tuple[str, dict], extra_env: dict[str, str] | None = None) -> tuple[subprocess.Popen[str], list[dict]]:
     """Start `serve`, initialize, make each tool call; return the process and the call responses."""
     env = dict(os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000", CHRISTINA_RETRIEVER_LIMIT="10")
+    env.update(extra_env or {})
     proc = subprocess.Popen(
         [sys.executable, "-m", "src.cli", "serve"], cwd=_ROOT, env=env, text=True,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -74,11 +76,90 @@ def test_serve_finishes_its_session_run_however_the_client_ends_it(tmp_path: Pat
     assert proc.wait(timeout=15) == 0
 
     conn = sqlite3.connect(hub)
-    status, steps, ended, config_version = conn.execute(
-        "SELECT status, steps, ended_at IS NOT NULL, config_version FROM run WHERE kind = 'session'"
+    status, steps, ended, config_version, issued_ids = conn.execute(
+        "SELECT status, steps, ended_at IS NOT NULL, config_version, issued_ids FROM run WHERE kind = 'session'"
     ).fetchone()
     assert (status, steps, ended) == ("completed", 1, 1)
     assert config_version == "retriever_limit=10"
+    # D131: serve persists the issued-id set at close on both the EOF and SIGTERM paths, even when
+    # the session issued nothing (an empty JSON object, never NULL and never skipped).
+    assert json.loads(issued_ids) == {}
+
+
+def test_serve_eval_arm_unknown_value_exits_2(tmp_path: Path) -> None:
+    hub = tmp_path / "hub.db"
+    open_hub(hub, busy_timeout_ms=5000).close()
+    env = dict(
+        os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000",
+        CHRISTINA_RETRIEVER_LIMIT="10", CHRISTINA_EVAL_ARM="boundary-control",
+    )
+    proc = subprocess.Popen([sys.executable, "-m", "src.cli", "serve"], cwd=_ROOT, env=env, text=True,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    assert proc.wait(timeout=15) == 2
+
+
+def test_serve_eval_arm_b_requires_all_vars_and_exits_2(tmp_path: Path) -> None:
+    hub = tmp_path / "hub.db"
+    open_hub(hub, busy_timeout_ms=5000).close()
+    env = dict(
+        os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000",
+        CHRISTINA_RETRIEVER_LIMIT="10", CHRISTINA_EVAL_ARM="B",
+        CHRISTINA_RUN_ID="r1",  # missing the other three
+    )
+    proc = subprocess.Popen([sys.executable, "-m", "src.cli", "serve"], cwd=_ROOT, env=env, text=True,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    assert proc.wait(timeout=15) == 2
+
+
+def test_serve_eval_arm_b_opens_eval_run_with_given_id_and_never_binds_consult_handler(tmp_path: Path) -> None:
+    hub = tmp_path / "hub.db"
+    conn = open_hub(hub, busy_timeout_ms=5000)
+    start_run(
+        conn, run_id="p5-batch-1", kind="eval", target="p5:set-v1", config_version="set-v1",
+        prompt_set_version="n/a", code_rev="x", eval_arm="p5-batch",
+    )
+    conn.close()
+    extra_env = SETTINGS_ENV | {
+        "CHRISTINA_HUB_PATH": str(hub),
+        "CHRISTINA_EVAL_ARM": "B", "CHRISTINA_RUN_ID": "armb-r1",
+        "CHRISTINA_EVAL_TARGET": "question:deadbeefdeadbeef",
+        "CHRISTINA_PARENT_RUN_ID": "p5-batch-1", "CHRISTINA_CONFIG_VERSION": "cfg-abc123",
+    }
+    proc, responses = _serve(
+        hub, ("ask_hub", {"question": "does a full Settings env matter here?"}), extra_env=extra_env,
+    )
+    proc.stdin.close()
+    assert proc.wait(timeout=15) == 0
+    # ask_hub is never bound on an arm B session even though a full Settings() env is present
+    # (D132 ruling 7): the call fails model_unavailable, not with a real consult run.
+    (resp,) = responses
+    assert resp["result"]["isError"] is True
+    assert "model_unavailable" in json.dumps(resp["result"])
+
+    conn = sqlite3.connect(hub)
+    row = conn.execute(
+        "SELECT kind, eval_arm, target, parent_run_id, config_version, prompt_set_version "
+        "FROM run WHERE id = 'armb-r1'"
+    ).fetchone()
+    assert row == ("eval", "B", "question:deadbeefdeadbeef", "p5-batch-1", "cfg-abc123", prompt_set_version("armb"))
+
+
+def test_serve_refuses_existing_run_id(tmp_path: Path) -> None:
+    hub = tmp_path / "hub.db"
+    conn = open_hub(hub, busy_timeout_ms=5000)
+    start_run(
+        conn, run_id="dupe-1", kind="eval", target="t", config_version="c",
+        prompt_set_version="n/a", code_rev="x", eval_arm="B",
+    )
+    conn.close()
+    env = dict(
+        os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000",
+        CHRISTINA_RETRIEVER_LIMIT="10", CHRISTINA_EVAL_ARM="B", CHRISTINA_RUN_ID="dupe-1",
+        CHRISTINA_EVAL_TARGET="question:x", CHRISTINA_PARENT_RUN_ID="dupe-1", CHRISTINA_CONFIG_VERSION="c",
+    )
+    proc = subprocess.Popen([sys.executable, "-m", "src.cli", "serve"], cwd=_ROOT, env=env, text=True,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    assert proc.wait(timeout=15) == 2
 
 
 def test_serve_boots_on_a_missing_hub_and_reports_it_without_creating_one(tmp_path: Path) -> None:

@@ -270,7 +270,7 @@ def test_a_reader_sees_the_pre_commit_snapshot_while_a_write_is_open(tmp_path):
 # --- migration 004: finding, rejects.kind (P1b B0, C0) ---------------------
 
 def test_fresh_hub_is_at_expected_user_version(conn):
-    assert user_version(conn) == EXPECTED_USER_VERSION == 8
+    assert user_version(conn) == EXPECTED_USER_VERSION == 9
 
 
 def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
@@ -620,7 +620,7 @@ def test_migration_007_accepts_session_kind_and_preserves_run_and_run_step(tmp_p
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 8
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 9
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
     assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
     migrated.execute(
@@ -645,7 +645,7 @@ def test_migration_008_adds_parent_run_id_without_rebuild(tmp_path):
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 8
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 9
     assert migrated.execute("SELECT parent_run_id FROM run WHERE id = 'r1'").fetchone()[0] is None
     insert = (
         "INSERT INTO run (id, kind, target, started_at, status, config_version, prompt_set_version, "
@@ -655,4 +655,35 @@ def test_migration_008_adds_parent_run_id_without_rebuild(tmp_path):
     migrated.execute(insert, ("c1", "r1"))
     with pytest.raises(sqlite3.IntegrityError):
         migrated.execute(insert, ("c2", "no-such-run"))
+    migrated.close()
+
+
+def test_migration_009_adds_run_issued_ids_without_rebuild(tmp_path):
+    """D131: an old hub gains a nullable run.issued_ids; existing rows survive, untouched (NULL)."""
+    path = tmp_path / "hub.db"
+    pre = sqlite3.connect(path)
+    pre.execute("PRAGMA foreign_keys = ON")
+    # SQLite's DROP COLUMN chokes on the inline `--` comment ahead of `issued_ids` (it reconstructs
+    # the CREATE TABLE text and leaves the comment dangling), so the v8 shape is built directly.
+    v8_schema = SCHEMA_PATH.read_text(encoding="utf-8").replace(
+        "    parent_run_id            TEXT    REFERENCES run(id),\n"
+        "    -- The executor's issued-id set at session close, JSON {\"paper\":[...],...} sorted ints (D131).\n"
+        "    issued_ids               TEXT\n"
+        ");",
+        "    parent_run_id            TEXT    REFERENCES run(id)\n);",
+    )
+    pre.executescript(v8_schema)
+    pre.executescript("PRAGMA user_version = 8;")
+    _run(pre, run_id="r1")
+    pre.commit()
+    row_count_before = pre.execute("SELECT count(*) FROM run").fetchone()[0]
+    pre.close()
+
+    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 9
+    assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == row_count_before
+    assert migrated.execute("SELECT issued_ids FROM run WHERE id = 'r1'").fetchone()[0] is None
+    migrated.execute("UPDATE run SET issued_ids = '{\"paper\": [1]}' WHERE id = 'r1'")
+    migrated.commit()
+    assert migrated.execute("SELECT issued_ids FROM run WHERE id = 'r1'").fetchone()[0] == '{"paper": [1]}'
     migrated.close()

@@ -101,12 +101,19 @@ def _output_json(result: Any, *, partial: bool) -> dict[str, Any]:
     }
 
 
-async def ask_hub(args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool = False) -> dict[str, Any]:
+async def ask_hub(
+    args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool = False, eval_arm: str | None = None,
+) -> dict[str, Any]:
     """Raises `CallFailed` for a keyless (D107) or hub-unreadable session, so the one row this call
     writes on the caller's own run carries the reason - no consult run is opened for either.
 
     `single_pass` is the eval-only arm (O5): a keyword no MCP argument can reach, set only by an
-    in-process eval driver, and stamped on `run.eval_arm` and `config_version`."""
+    in-process eval driver, and stamped on `run.eval_arm` and `config_version`.
+
+    `eval_arm` (D132) is stamped verbatim onto `run.eval_arm` when given (the arm A driver passes
+    `"A"`); it never reaches `config_version`, which stays the plain `consult` id - the label is not
+    a graph change. `single_pass=True` still wins the `"single_pass"` label when both are absent of
+    each other's use; a caller does not pass both."""
     if deps.settings is None:
         raise CallFailed(f"model_unavailable: {', '.join(deps.missing)}")
     if deps.conn is None:
@@ -150,7 +157,8 @@ async def ask_hub(args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool 
             ),
             prompt_set_version=prompt_set_version("consult"),
             code_rev=deps.code_rev, rate_card=wiring.rate_card, retriever="fts5",
-            parent_run_id=deps.session_run_id, eval_arm="single_pass" if single_pass else None,
+            parent_run_id=deps.session_run_id,
+            eval_arm=eval_arm if eval_arm is not None else ("single_pass" if single_pass else None),
         )
 
         def persist_step(row: RunStep) -> None:

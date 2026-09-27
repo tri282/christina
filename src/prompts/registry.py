@@ -22,7 +22,7 @@ _HERE = Path(__file__).parent
 
 #: The only prompt homes. A file outside one of these is not loaded - "one prompt, one graph" is
 #: enforced by refusal, not by convention (D111 residual risk).
-GRAPHS = ("ingest", "consult")
+GRAPHS = ("ingest", "consult", "armb")
 
 
 #: The line that splits a prompt body into its instruction half and its data half.

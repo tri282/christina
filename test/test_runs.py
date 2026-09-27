@@ -11,6 +11,8 @@ from src.hub.runs import (
     finish_run,
     get_run,
     get_steps,
+    set_issued_ids,
+    set_run_output,
     set_run_status,
     start_run,
 )
@@ -174,3 +176,27 @@ def test_a_status_move_leaves_the_totals_as_written(conn):
     assert set_run_status(conn, "r1", "rejected") is True
     row = get_run(conn, "r1")
     assert (row["status"], row["steps"], row["output_json"]) == ("rejected", 1, '{"answer": ""}')
+
+
+def test_set_issued_ids_writes_the_column(conn):
+    """D131: `serve` is the one writer, called once at session close."""
+    start_run(conn, run_id="r1", kind="session", target="mcp.stdio", **VERSIONS)
+    assert get_run(conn, "r1")["issued_ids"] is None
+    set_issued_ids(conn, "r1", '{"paper": [1, 2], "span": [7]}')
+    assert get_run(conn, "r1")["issued_ids"] == '{"paper": [1, 2], "span": [7]}'
+
+
+def test_set_run_output_cas_writes_once(conn):
+    """D132: the arm B driver's post-hoc write, only ever targeting a kind='eval' row, once."""
+    start_run(conn, run_id="e1", kind="eval", target="question:abc", eval_arm="B", **VERSIONS)
+    assert set_run_output(conn, "e1", '{"answer": "x"}') is True
+    assert get_run(conn, "e1")["output_json"] == '{"answer": "x"}'
+    # A second write with expect_null=True is refused: exactly one writer.
+    assert set_run_output(conn, "e1", '{"answer": "y"}') is False
+    assert get_run(conn, "e1")["output_json"] == '{"answer": "x"}'
+
+
+def test_set_run_output_refuses_a_non_eval_run(conn):
+    start_run(conn, run_id="r1", kind="consult", target="question:abc", **VERSIONS)
+    assert set_run_output(conn, "r1", '{"answer": "x"}') is False
+    assert get_run(conn, "r1")["output_json"] is None

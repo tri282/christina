@@ -15,16 +15,31 @@ def test_every_prompt_loads():
     prompts = load_all()
     assert set(prompts) == {
         "extract", "summarize", "digest", "merge", "plan", "worker", "judge", "synthesize", "propose",
+        "instruction",
     }
     assert {p.prompt_id: p.tier for p in prompts.values()} == {
         "extract": "deep", "summarize": "cheap", "digest": "deep", "merge": "deep",
         "plan": "cheap", "worker": "cheap", "judge": "cheap", "synthesize": "deep", "propose": "deep",
+        "instruction": "external",
     }
 
 
 def test_load_all_scopes_to_one_graph():
     assert set(load_all("ingest")) == {"extract", "summarize", "digest", "merge"}
     assert set(load_all("consult")) == {"plan", "worker", "judge", "synthesize", "propose"}
+
+
+def test_armb_prompt_loads_and_has_one_fenced_question():
+    """D133: the arm B instruction is a registry prompt, `GRAPHS += ("armb",)`."""
+    prompts = load_all("armb")
+    assert set(prompts) == {"instruction"}
+    prompt = prompts["instruction"]
+    assert prompt.data_names == {"question"}
+    rendered = prompt.render({}, {"question": "does X hold?"})
+    system, user = rendered.messages
+    assert system[0] == "system" and user[0] == "user"
+    assert "does X hold?" in user[1]
+    assert user[1].count("QUESTION:") == 2
 
 
 def test_prompt_set_version_is_stable():

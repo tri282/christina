@@ -17,7 +17,7 @@ _HERE = Path(__file__).parent
 SCHEMA_PATH = _HERE / "schema.sql"
 MIGRATIONS_DIR = _HERE / "migrations"
 
-EXPECTED_USER_VERSION = 8
+EXPECTED_USER_VERSION = 9
 
 #: Migrations that rebuild a table FK children point at. `foreign_keys` must be OFF for these (a
 #: DROP TABLE with it ON cascades every child instead of failing) and ON for every other script, so
