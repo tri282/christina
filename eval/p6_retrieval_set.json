@@ -1,0 +1,577 @@
+{
+ "derived_from": {
+  "file": "eval/questions.json",
+  "set_version": "77d005d67fe8f1d0"
+ },
+ "hub_base_sha256": "f45e57b0e22001707febe8320b6490d2712ae2014ed17e54d372adda8bdc83e5",
+ "k": 10,
+ "rules": [
+  "target_claims = finding_claim support of target_findings in hub_base_sha256; target_papers and target_findings copied from the P5 set",
+  "keywords: one query per question, drafted from the question text only (never from target text), claude-draft+operator-edit",
+  "scored=false items (not_in_hub) are outside every recall denominator"
+ ],
+ "items": [
+  {
+   "id": "sp-01",
+   "family": "single_paper",
+   "scored": true,
+   "question": "Which weight matrices should I put LoRA on?",
+   "keywords": "LoRA weight matrices",
+   "target_papers": [
+    20
+   ],
+   "target_findings": [
+    143,
+    154,
+    160
+   ],
+   "target_claims": [
+    1025,
+    1026,
+    1028,
+    1048,
+    1050
+   ]
+  },
+  {
+   "id": "sp-02",
+   "family": "single_paper",
+   "scored": true,
+   "question": "Does LoRA slow down inference?",
+   "keywords": "LoRA inference latency",
+   "target_papers": [
+    20
+   ],
+   "target_findings": [
+    140,
+    146,
+    159
+   ],
+   "target_claims": [
+    991,
+    996,
+    1017,
+    1018,
+    1024,
+    1043
+   ]
+  },
+  {
+   "id": "sp-03",
+   "family": "single_paper",
+   "scored": true,
+   "question": "How low can I push the LoRA rank before it stops working?",
+   "keywords": "LoRA rank",
+   "target_papers": [
+    20
+   ],
+   "target_findings": [
+    142,
+    155,
+    156,
+    161
+   ],
+   "target_claims": [
+    993,
+    1047,
+    1051,
+    1052,
+    1054,
+    1055
+   ]
+  },
+  {
+   "id": "sp-04",
+   "family": "single_paper",
+   "scored": true,
+   "question": "How does the Transformer know what order the tokens are in?",
+   "keywords": "positional encoding",
+   "target_papers": [
+    17
+   ],
+   "target_findings": [
+    116
+   ],
+   "target_claims": [
+    818,
+    819,
+    820,
+    821
+   ]
+  },
+  {
+   "id": "sp-05",
+   "family": "single_paper",
+   "scored": true,
+   "question": "How many attention heads should I use?",
+   "keywords": "attention heads",
+   "target_papers": [
+    17
+   ],
+   "target_findings": [
+    120
+   ],
+   "target_claims": [
+    854
+   ]
+  },
+  {
+   "id": "sp-06",
+   "family": "single_paper",
+   "scored": true,
+   "question": "What is the mask in the Transformer decoder for?",
+   "keywords": "decoder mask",
+   "target_papers": [
+    17
+   ],
+   "target_findings": [
+    113
+   ],
+   "target_claims": [
+    802,
+    803,
+    812
+   ]
+  },
+  {
+   "id": "sp-07",
+   "family": "single_paper",
+   "scored": true,
+   "question": "How does Palimpzest guess what a plan will cost before it runs it?",
+   "keywords": "Palimpzest cost estimate",
+   "target_papers": [
+    16
+   ],
+   "target_findings": [
+    97,
+    102
+   ],
+   "target_claims": [
+    703,
+    708,
+    727,
+    734,
+    735,
+    736,
+    737,
+    762,
+    763,
+    774
+   ]
+  },
+  {
+   "id": "sp-08",
+   "family": "single_paper",
+   "scored": true,
+   "question": "Can I make up for a smaller model with more inference compute instead of pretraining a bigger one?",
+   "keywords": "inference compute pretraining",
+   "target_papers": [
+    15
+   ],
+   "target_findings": [
+    91,
+    94
+   ],
+   "target_claims": [
+    599,
+    614,
+    615,
+    699
+   ]
+  },
+  {
+   "id": "sp-09",
+   "family": "single_paper",
+   "scored": true,
+   "question": "How does the model actually call a tool mid-reasoning in Agentic Reasoning?",
+   "keywords": "tool call reasoning",
+   "target_papers": [
+    18
+   ],
+   "target_findings": [
+    128
+   ],
+   "target_claims": [
+    876,
+    877,
+    878,
+    879,
+    880,
+    881,
+    882,
+    883
+   ]
+  },
+  {
+   "id": "sp-10",
+   "family": "single_paper",
+   "scored": true,
+   "question": "Why did they go four layers deep on the seq2seq LSTM?",
+   "keywords": "LSTM layers deep",
+   "target_papers": [
+    19
+   ],
+   "target_findings": [
+    68
+   ],
+   "target_claims": [
+    946,
+    957,
+    958
+   ]
+  },
+  {
+   "id": "cp-01",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "LoRA goes on the Q and V projections. What do Q and V actually do in attention?",
+   "keywords": "query value attention",
+   "target_papers": [
+    20,
+    17
+   ],
+   "target_findings": [
+    143,
+    112
+   ],
+   "target_claims": [
+    804,
+    806,
+    807,
+    1028,
+    1048
+   ]
+  },
+  {
+   "id": "cp-02",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "LoRA only adapts attention. What part of a Transformer block does that leave frozen?",
+   "keywords": "Transformer block",
+   "target_papers": [
+    20,
+    17
+   ],
+   "target_findings": [
+    143,
+    160,
+    110,
+    115
+   ],
+   "target_claims": [
+    794,
+    795,
+    796,
+    813,
+    814,
+    815,
+    1025,
+    1026,
+    1028,
+    1048
+   ]
+  },
+  {
+   "id": "cp-03",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "What GPUs did the Transformer, seq2seq and LoRA papers train on, and how many?",
+   "keywords": "GPUs trained",
+   "target_papers": [
+    17,
+    19,
+    20
+   ],
+   "target_findings": [
+    121,
+    73,
+    150
+   ],
+   "target_claims": [
+    790,
+    965,
+    966,
+    967,
+    1022
+   ]
+  },
+  {
+   "id": "cp-04",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "How do Palimpzest and Agentic Reasoning each decide which model or tool runs a step?",
+   "keywords": "select model",
+   "target_papers": [
+    16,
+    18
+   ],
+   "target_findings": [
+    100,
+    103,
+    128
+   ],
+   "target_claims": [
+    717,
+    728,
+    742,
+    752,
+    753,
+    754,
+    755,
+    756,
+    778,
+    779,
+    780,
+    781,
+    876,
+    877,
+    878,
+    879,
+    880,
+    881,
+    882,
+    883
+   ]
+  },
+  {
+   "id": "cp-05",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "Do any of these papers check intermediate reasoning steps with a verifier?",
+   "keywords": "verifier",
+   "target_papers": [
+    15,
+    18
+   ],
+   "target_findings": [
+    82,
+    90,
+    135
+   ],
+   "target_claims": [
+    636,
+    637,
+    638,
+    650,
+    917,
+    918,
+    919,
+    920
+   ]
+  },
+  {
+   "id": "cp-06",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "How does the decoder get at the source sentence in the seq2seq LSTM compared to the Transformer?",
+   "keywords": "decoder source sentence",
+   "target_papers": [
+    19,
+    17
+   ],
+   "target_findings": [
+    66,
+    114
+   ],
+   "target_claims": [
+    801,
+    921,
+    927,
+    928,
+    929,
+    945
+   ]
+  },
+  {
+   "id": "cp-07",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "Which papers report GPU memory or dollar-cost savings, and how much?",
+   "keywords": "GPU memory",
+   "target_papers": [
+    20,
+    16
+   ],
+   "target_findings": [
+    145,
+    147,
+    104,
+    105
+   ],
+   "target_claims": [
+    706,
+    773,
+    783,
+    990,
+    1019
+   ]
+  },
+  {
+   "id": "cp-08",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "The test-time compute paper and Palimpzest both estimate before they run. What do the authors say goes wrong with those estimates?",
+   "keywords": "estimation error",
+   "target_papers": [
+    15,
+    16
+   ],
+   "target_findings": [
+    93,
+    106,
+    107
+   ],
+   "target_claims": [
+    631,
+    632,
+    700,
+    733,
+    776,
+    777
+   ]
+  },
+  {
+   "id": "cp-09",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "Which papers show a smaller or open model catching up to a much bigger or proprietary one?",
+   "keywords": "smaller model",
+   "target_papers": [
+    15,
+    18
+   ],
+   "target_findings": [
+    91,
+    129,
+    131
+   ],
+   "target_claims": [
+    599,
+    864,
+    873,
+    874
+   ]
+  },
+  {
+   "id": "cp-10",
+   "family": "cross_paper",
+   "scored": true,
+   "question": "Where does the runtime actually go in Palimpzest and Agentic Reasoning?",
+   "keywords": "runtime",
+   "target_papers": [
+    16,
+    18
+   ],
+   "target_findings": [
+    107,
+    134
+   ],
+   "target_claims": [
+    776,
+    777,
+    914,
+    915
+   ]
+  },
+  {
+   "id": "nh-c-01",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "Does QLoRA's 4-bit quantization hurt quality compared to plain LoRA?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  },
+  {
+   "id": "nh-c-02",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "Can I merge two LoRA adapters trained on different tasks into one model?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  },
+  {
+   "id": "nh-c-03",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "How does RoPE differ from the sinusoidal positional encoding?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  },
+  {
+   "id": "nh-c-04",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "How big does the KV cache get at inference and can I shrink it?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  },
+  {
+   "id": "nh-c-05",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "How does speculative decoding speed up inference?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  },
+  {
+   "id": "nh-c-07",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "How does ReAct interleave thoughts and actions?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  },
+  {
+   "id": "nh-c-08",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "How does Mixture-of-Experts routing pick an expert per token?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  },
+  {
+   "id": "nh-c-09",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "How does gradient checkpointing trade compute for memory?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  },
+  {
+   "id": "nh-c-12",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "How does SQLite FTS5 rank results with BM25?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  },
+  {
+   "id": "nh-c-13",
+   "family": "not_in_hub",
+   "scored": false,
+   "question": "How do Kubernetes requests and limits affect pod scheduling?",
+   "keywords": null,
+   "target_papers": [],
+   "target_findings": [],
+   "target_claims": []
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+{
+  "rate_card": "openrouter-embeddings-2026-09-27",
+  "read_date": "2026-09-27",
+  "rows": [
+    {
+      "provider": "openrouter",
+      "model": "nvidia/nemotron-3-embed-1b:free",
+      "usd_per_1k_prompt": 0.0,
+      "usd_per_1k_completion": 0.0,
+      "source_url": "https://openrouter.ai/api/v1/embeddings/models",
+      "note": "read 2026-09-27 (P6-F3); free variant, provider may retain prompts (G21 ruling)"
+    },
+    {
+      "provider": "openrouter",
+      "model": "qwen/qwen3-embedding-8b",
+      "usd_per_1k_prompt": 1e-05,
+      "usd_per_1k_completion": 0.0,
+      "source_url": "https://openrouter.ai/api/v1/embeddings/models",
+      "note": "read 2026-09-27 (P6-F3); paid fallback under the C4 pre-registered rule"
+    },
+    {
+      "provider": "openrouter",
+      "model": "baai/bge-base-en-v1.5",
+      "usd_per_1k_prompt": 5e-06,
+      "usd_per_1k_completion": 0.0,
+      "source_url": "https://openrouter.ai/api/v1/embeddings/models",
+      "note": "read 2026-09-27 (P6-F12); stage-1 open-weights sweep, DeepInfra pinned"
+    },
+    {
+      "provider": "openrouter",
+      "model": "baai/bge-m3",
+      "usd_per_1k_prompt": 1e-05,
+      "usd_per_1k_completion": 0.0,
+      "source_url": "https://openrouter.ai/api/v1/embeddings/models",
+      "note": "read 2026-09-27 (P6-F12); stage-1 open-weights sweep, DeepInfra pinned"
+    }
+  ]
+}
