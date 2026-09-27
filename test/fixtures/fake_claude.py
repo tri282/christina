@@ -153,6 +153,48 @@ def main() -> int:
         time.sleep(30)
         return 0
 
+    if "CASE_MAX_TURNS" in prompt:
+        # D135/D141: unverified `result.subtype` spelling, named once (`MAX_TURNS_SUBTYPE`).
+        emit(
+            CLEAN_INIT, FIRST_TURN,
+            {"type": "result", "subtype": "error_max_turns", "is_error": True,
+             "result": "reached max turns", "num_turns": 24, "permission_denials": [],
+             "total_cost_usd": 0.02, "duration_api_ms": 5000, "session_id": "s9",
+             "modelUsage": BASE_USAGE, "usage": RESULT_USAGE},
+        )
+        return 0
+
+    if "CASE_NO_TURN_ERROR" in prompt:
+        # No assistant turn ever happened: D141 classes this transport, not a model outcome.
+        emit(
+            CLEAN_INIT,
+            {"type": "result", "subtype": "error", "is_error": True, "result": "startup failure",
+             "num_turns": 0, "permission_denials": [], "total_cost_usd": 0.0, "duration_api_ms": 50,
+             "session_id": "s10", "modelUsage": {}},
+        )
+        return 0
+
+    if "CASE_WINDOW_STOP" in prompt:
+        emit(
+            CLEAN_INIT, FIRST_TURN,
+            {"type": "result", "subtype": "error", "is_error": True,
+             "result": "five-hour rate limit reached", "num_turns": 3, "permission_denials": [],
+             "total_cost_usd": 0.01, "duration_api_ms": 900, "session_id": "s11",
+             "modelUsage": BASE_USAGE, "usage": RESULT_USAGE},
+        )
+        return 0
+
+    if "CASE_MODEL_MISMATCH" in prompt:
+        init = dict(CLEAN_INIT, model="claude-opus-4")
+        emit(
+            init, FIRST_TURN,
+            {"type": "result", "subtype": "success", "is_error": False,
+             "structured_output": SUCCESS_STRUCTURED, "num_turns": 2, "permission_denials": [],
+             "total_cost_usd": 0.0137, "duration_api_ms": 1200, "session_id": "s12",
+             "modelUsage": BASE_USAGE, "usage": RESULT_USAGE},
+        )
+        return 0
+
     # Unknown case: behave like CASE_NO_OUTPUT rather than guess.
     return 1
 

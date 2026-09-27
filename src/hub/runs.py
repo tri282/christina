@@ -8,6 +8,7 @@ transaction across many inserts.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from collections.abc import Iterable
@@ -167,10 +168,17 @@ def set_run_status(conn: sqlite3.Connection, run_id: str, status: str, *, expect
     return cursor.rowcount == 1
 
 
+def dump_issued_ids(issued_ids: dict[str, set[int]]) -> str:
+    """`run.issued_ids` JSON (D131): sorted ints per kind, deterministic for the byte-stable test.
+    The one shape both `serve` (every session kind) and `ask_hub` (D139) write
+    through `set_issued_ids`."""
+    return json.dumps({kind: sorted(ids) for kind, ids in sorted(issued_ids.items())})
+
+
 def set_issued_ids(conn: sqlite3.Connection, run_id: str, issued_ids: str) -> None:
-    """Serialise the executor's issued-id set onto its run row (D131). `serve` is the only writer,
-    called once at session close (EOF or SIGTERM); the model, the driver and the scorer never write
-    this column, so a model-supplied id can only ever be checked against it, not enter it."""
+    """Serialise the executor's issued-id set onto its run row (D131). Written only by the process
+    that owns the executor, once at close: `serve` for a session (EOF or SIGTERM), `ask_hub` for a
+    consult (D139). The model, the driver and the scorer never write this column, so a model-supplied id can only ever be checked against it, not enter it."""
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute("UPDATE run SET issued_ids = ? WHERE id = ?", (issued_ids, run_id))

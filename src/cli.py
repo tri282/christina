@@ -30,6 +30,7 @@ from src.hub.models import RunStep
 from src.hub.retriever import Fts5Retriever
 from src.hub.runs import (
     append_steps,
+    dump_issued_ids,
     finish_run,
     get_run,
     set_issued_ids,
@@ -67,11 +68,6 @@ CACHE_DIR = Path("data/arxiv")
 #: D100: a granular session leases nothing (READ takes no lease), so its honest ceiling is zero on
 #: every axis rather than a flag that would bound nothing.
 SESSION_BUDGET = TrajectoryBudget(max_steps=0, max_wall_s=0.0, max_tokens=0, max_usd=0.0)
-
-
-def _dump_issued_ids(issued_ids: dict[str, set[int]]) -> str:
-    """`run.issued_ids` JSON (D131): sorted ints per kind, deterministic for the byte-stable test."""
-    return json.dumps({kind: sorted(ids) for kind, ids in sorted(issued_ids.items())})
 
 
 def code_rev() -> str:
@@ -440,7 +436,7 @@ def serve(args: argparse.Namespace) -> int:
                 status = "completed"
             if conn is not None:
                 finish_run(conn, run_id, status=status, totals=totals_from_steps(executor.steps), partial=False)
-                set_issued_ids(conn, run_id, _dump_issued_ids(executor.issued_ids))
+                set_issued_ids(conn, run_id, dump_issued_ids(executor.issued_ids))
             if terminated:
                 # The signal surfaces wrapped in the SDK's task group, and its stdin reader thread
                 # stays blocked on fd 0, holding the interpreter open at shutdown. The run is

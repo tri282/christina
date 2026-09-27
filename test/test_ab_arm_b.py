@@ -33,6 +33,7 @@ def _tup(**overrides) -> ArmBTuple:
     base = {
         "claude_binary": FAKE_CLAUDE, "model": "claude-sonnet-5", "effort": "medium",
         "retriever_limit": 10, "first_turn_context_ceiling": 10_000, "claude_version": "2.1.283",
+        "max_turns": 24, "wall_s": 300.0,
     }
     return ArmBTuple(**(base | overrides))
 
@@ -58,6 +59,7 @@ def test_argv_is_built_from_tuple_only():
         "--permission-mode", "dontAsk",
         "--permission-prompts", "none",
         "--no-session-persistence",
+        "--max-turns", "24",
         "--system-prompt", "SYS",
         "--json-schema", json.dumps(
             __import__("eval.ab_arm_b", fromlist=["ANSWER_SCHEMA"]).ANSWER_SCHEMA, separators=(",", ":")
@@ -171,7 +173,7 @@ def test_system_init_outside_list_fails_closed():
     assert check_witness(no_mcp, 1887, tup) == "arm_b_env_contaminated"
 
     wrong_model = dict(_clean_init(), model="claude-opus-4")
-    assert check_witness(wrong_model, 1887, tup) == "arm_b_env_contaminated"
+    assert check_witness(wrong_model, 1887, tup) == "arm_b_model_mismatch"
 
     with_skills = dict(_clean_init(), skills=["some-skill"])
     assert check_witness(with_skills, 1887, tup) == "arm_b_env_contaminated"
@@ -238,7 +240,7 @@ def _run(conn, tmp_path, question, run_id="armb-1"):
     run_id = _open_eval_row(conn, run_id)
     return run_id, run_session(
         conn, tup=tup, question=question, run_id=run_id, target="question:abc",
-        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000, wall_s=15.0,
+        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000,
         scratch_dir=str(tmp_path),
     )
 
@@ -310,7 +312,7 @@ def test_set_run_output_is_never_written_twice(tmp_path, eval_conn):
     tup = _tup()
     run_session(
         eval_conn, tup=tup, question="CASE_SUCCESS", run_id=run_id, target="question:abc",
-        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000, wall_s=15.0,
+        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000,
         scratch_dir=str(tmp_path),
     )
     first = get_run(eval_conn, run_id)["output_json"]
@@ -318,7 +320,7 @@ def test_set_run_output_is_never_written_twice(tmp_path, eval_conn):
     with pytest.raises(RuntimeError):
         run_session(
             eval_conn, tup=tup, question="CASE_NOT_IN_HUB", run_id=run_id, target="question:abc",
-            parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000, wall_s=15.0,
+            parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000,
             scratch_dir=str(tmp_path),
         )
     assert get_run(eval_conn, run_id)["output_json"] == first
@@ -327,8 +329,8 @@ def test_set_run_output_is_never_written_twice(tmp_path, eval_conn):
 def test_timeout_is_a_row_with_a_reason(tmp_path, eval_conn):
     run_id = _open_eval_row(eval_conn)
     output = run_session(
-        eval_conn, tup=_tup(), question="CASE_TIMEOUT", run_id=run_id, target="question:abc",
-        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000, wall_s=2.0,
+        eval_conn, tup=_tup(wall_s=2.0), question="CASE_TIMEOUT", run_id=run_id, target="question:abc",
+        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000,
         scratch_dir=str(tmp_path),
     )
     assert output["output_absent_reason"] == "timeout"
@@ -339,9 +341,87 @@ def test_serve_never_started_still_leaves_a_stamped_eval_row(tmp_path, eval_conn
     start_run(eval_conn, run_id="p1", kind="eval", target="p5-batch", eval_arm="p5-batch", **VERSIONS)
     output = run_session(
         eval_conn, tup=_tup(), question="CASE_NO_OUTPUT", run_id="armb-orphan", target="question:abc",
-        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000, wall_s=15.0,
+        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000,
         scratch_dir=str(tmp_path),
     )
     row = get_run(eval_conn, "armb-orphan")
     assert (row["kind"], row["eval_arm"], row["status"]) == ("eval", "B", "failed")
     assert output["serve_started"] is False
+
+
+# --- D135: the per-session bound is a stamped tuple member -----------------
+
+
+def test_max_turns_and_wall_s_are_tuple_members():
+    base = _tup()
+    mutated = _tup(max_turns=12)
+    assert base.config_version() != mutated.config_version()
+    mutated_wall = _tup(wall_s=60.0)
+    assert base.config_version() != mutated_wall.config_version()
+    base_argv = build_argv(base, mcp_config_path="p", system_prompt="s", question_prompt="q")
+    mutated_argv = build_argv(mutated, mcp_config_path="p", system_prompt="s", question_prompt="q")
+    assert base_argv != mutated_argv
+    assert "--max-turns" in mutated_argv
+
+
+def test_tuple_requires_max_turns_and_wall_s():
+    with pytest.raises(TypeError):
+        ArmBTuple(
+            claude_binary=FAKE_CLAUDE, model="claude-sonnet-5", effort="medium", retriever_limit=10,
+            first_turn_context_ceiling=10_000, claude_version="2.1.283",
+        )  # type: ignore[call-arg]
+
+
+def test_max_turns_none_omits_the_flag_and_is_stamped_as_such():
+    tup = _tup(max_turns=None)
+    argv = build_argv(tup, mcp_config_path="p", system_prompt="s", question_prompt="q")
+    assert "--max-turns" not in argv
+    assert tup.config_version() != _tup().config_version()
+
+
+# --- D141: arm B's non-answer classing --------------------------------------
+
+
+def test_max_turns_trip_is_bound_turns_row(tmp_path, eval_conn):
+    run_id, output = _run(eval_conn, tmp_path, "CASE_MAX_TURNS")
+    assert output["output_absent_reason"] == "bound:turns"
+    assert get_run(eval_conn, run_id)["status"] == "failed"
+
+
+def test_is_error_before_first_turn_is_transport(tmp_path, eval_conn):
+    _run_id, output = _run(eval_conn, tmp_path, "CASE_NO_TURN_ERROR")
+    assert output["output_absent_reason"] == "transport"
+
+
+def test_is_error_after_first_turn_is_model_class(tmp_path, eval_conn):
+    _run_id, output = _run(eval_conn, tmp_path, "CASE_IS_ERROR")
+    assert output["output_absent_reason"] == "is_error"
+
+
+def test_window_stop_is_transport(tmp_path, eval_conn):
+    _run_id, output = _run(eval_conn, tmp_path, "CASE_WINDOW_STOP")
+    assert output["output_absent_reason"] == "window_stop"
+
+
+def test_model_mismatch_is_its_own_harness_class(tmp_path, eval_conn):
+    _run_id, output = _run(eval_conn, tmp_path, "CASE_MODEL_MISMATCH")
+    assert output["output_absent_reason"] == "arm_b_model_mismatch"
+
+
+@pytest.mark.parametrize(
+    "case", ["CASE_SUCCESS", "CASE_IS_ERROR", "CASE_MALFORMED", "CASE_NO_OUTPUT", "CASE_TIMEOUT",
+             "CASE_MAX_TURNS", "CASE_NO_TURN_ERROR", "CASE_WINDOW_STOP", "CASE_MODEL_MISMATCH"],
+)
+def test_reason_is_from_the_enum_only(tmp_path, eval_conn, case):
+    from eval.ab_arm_b import NON_ANSWER_CLASSES
+
+    run_id = _open_eval_row(eval_conn, run_id=f"armb-{case}")
+    tup = _tup(wall_s=2.0 if case == "CASE_TIMEOUT" else 300.0)
+    output = run_session(
+        eval_conn, tup=tup, question=case, run_id=run_id, target="question:abc",
+        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000,
+        scratch_dir=str(tmp_path),
+    )
+    reason = output.get("output_absent_reason")
+    if reason is not None:
+        assert reason in NON_ANSWER_CLASSES

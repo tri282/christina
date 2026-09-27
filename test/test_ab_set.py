@@ -1,42 +1,75 @@
-"""P5 B0: the question-set loader, its version stamp, and the mask generator (mitya shape)."""
+"""P5 B0: the question-set loader, its version stamp, the stratified mask generator (mitya shape),
+the not-in-hub screen, and the hub spine hash (D136, D140, amended 2026-09-26)."""
 
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import pytest
 
-from eval.ab_set import build_mask, load_set, snapshot_hash
+from eval.ab_set import (
+    FAMILIES,
+    assert_base_hash,
+    assert_spine_hash,
+    build_mask,
+    build_stratified_mask,
+    load_set,
+    screen_not_in_hub,
+    snapshot_hash,
+    spine_hash,
+)
 
 
-def test_load_set_accepts_the_minimal_g9_schema(tmp_path):
+def _row(id_, family="single_paper", **overrides):
+    row = {
+        "id": id_, "question": f"does X hold in {id_}?", "family": family,
+        "expected_papers": [] if family == "not_in_hub" else [1],
+        "expected_findings": [] if family == "not_in_hub" else [10],
+        "author": "operator", "minutes": 5,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_load_set_requires_family_and_expectations(tmp_path):
     path = tmp_path / "set.json"
-    path.write_text(json.dumps([{"id": "q1", "question": "does X hold?", "family": "primary"}]))
-    qs = load_set(path)
-    assert qs.ids() == ("q1",)
-    assert qs.questions[0]["family"] == "primary"  # passed through untouched
+    path.write_text(json.dumps([_row("q1", family="not_a_family")]))
+    with pytest.raises(ValueError, match="family"):
+        load_set(path)
+
+    path.write_text(json.dumps([_row("q2", family="not_in_hub", expected_papers=[1])]))
+    with pytest.raises(ValueError, match="not_in_hub"):
+        load_set(path)
 
 
 def test_load_set_refuses_a_duplicate_id(tmp_path):
     path = tmp_path / "set.json"
-    path.write_text(json.dumps([{"id": "q1", "question": "a"}, {"id": "q1", "question": "b"}]))
+    path.write_text(json.dumps([_row("q1"), _row("q1")]))
     with pytest.raises(ValueError, match="duplicate"):
         load_set(path)
 
 
 def test_load_set_refuses_a_row_missing_a_required_field(tmp_path):
     path = tmp_path / "set.json"
-    path.write_text(json.dumps([{"id": "q1"}]))
-    with pytest.raises(ValueError, match="id.*question"):
+    path.write_text(json.dumps([{"id": "q1", "question": "a"}]))
+    with pytest.raises(ValueError, match="missing"):
         load_set(path)
+
+
+def test_load_set_accepts_every_family(tmp_path):
+    path = tmp_path / "set.json"
+    path.write_text(json.dumps([_row(f"q{i}", family=fam) for i, fam in enumerate(sorted(FAMILIES))]))
+    qs = load_set(path)
+    assert set(qs.ids_by_family()) == FAMILIES
 
 
 def test_set_version_moves_iff_the_bytes_move(tmp_path):
     path = tmp_path / "set.json"
-    path.write_text(json.dumps([{"id": "q1", "question": "a"}]))
+    path.write_text(json.dumps([_row("q1")]))
     v1 = load_set(path).set_version
     assert v1 == load_set(path).set_version
-    path.write_text(json.dumps([{"id": "q1", "question": "a "}]))  # one byte moves
+    path.write_text(json.dumps([_row("q1", minutes=6)]))  # one byte moves
     assert load_set(path).set_version != v1
 
 
@@ -70,3 +103,126 @@ def test_snapshot_hash_hashes_exactly_the_given_file(tmp_path):
     assert snapshot_hash(a) == snapshot_hash(b)
     b.write_bytes(b"hellp")
     assert snapshot_hash(a) != snapshot_hash(b)
+
+
+# --- D140: the stratified mask + per-family admissibility verdict ----------
+
+
+def test_mask_is_stratified_per_family():
+    ids_by_family = {
+        "single_paper": tuple(f"sp{i}" for i in range(12)),
+        "cross_paper": tuple(f"cp{i}" for i in range(4)),
+        "not_in_hub": tuple(f"nh{i}" for i in range(12)),
+    }
+    mask, counts = build_stratified_mask(ids_by_family, seed=7, fraction=1.0)
+    # fraction 1.0 selects every id of every family independently.
+    assert counts.selected == {"single_paper": 12, "cross_paper": 4, "not_in_hub": 12}
+    assert mask.selected_ids == frozenset(
+        ids_by_family["single_paper"] + ids_by_family["cross_paper"] + ids_by_family["not_in_hub"]
+    )
+    mask2, counts2 = build_stratified_mask(ids_by_family, seed=7, fraction=1.0)
+    assert mask == mask2
+    assert counts2.selected == counts.selected
+
+
+def test_family_admissibility_verdict():
+    ids_by_family = {
+        "single_paper": tuple(f"sp{i}" for i in range(12)),
+        "cross_paper": tuple(f"cp{i}" for i in range(4)),
+    }
+    _mask, counts = build_stratified_mask(ids_by_family, seed=1, fraction=1.0)
+    assert counts.admissible == {"single_paper": True, "cross_paper": False}
+
+
+# --- D140: the not-in-hub screen (paper title, finding, claim, span) -------
+
+
+def test_not_in_hub_screen_flags_title_overlap():
+    questions = (
+        _row("q1", family="not_in_hub",
+             question="Does the paper on Low-Rank Adaptation of Large Language Models discuss LoRA?"),
+    )
+    hub_rows = {
+        "paper": ((20, "LoRA: Low-Rank Adaptation of Large Language Models"),),
+        "finding": (), "claim": (), "span": (),
+    }
+    flagged = screen_not_in_hub(questions, hub_rows=hub_rows)
+    assert flagged[0]["matched_table"] == "paper"
+    assert flagged[0]["matched_row_id"] == 20
+
+
+def test_not_in_hub_screen_flags_a_claim_only_hit():
+    """A findings-only screen missed claim 839's warmup schedule; the screen must cover claims too."""
+    questions = (
+        _row("q1", family="not_in_hub",
+             question="Did the base model use warmup_steps = 4000 for training?"),
+    )
+    hub_rows = {
+        "paper": (), "finding": (),
+        "claim": ((839, "We used warmup_steps = 4000 for the base model."),),
+        "span": (),
+    }
+    flagged = screen_not_in_hub(questions, hub_rows=hub_rows)
+    assert len(flagged) == 1
+    assert flagged[0]["matched_table"] == "claim"
+    assert flagged[0]["matched_row_id"] == 839
+
+
+def test_not_in_hub_screen_reports_nothing_below_threshold():
+    questions = (_row("q1", family="not_in_hub", question="What is the capital of France?"),)
+    hub_rows = {"paper": ((1, "Attention Is All You Need"),), "finding": (), "claim": (), "span": ()}
+    assert screen_not_in_hub(questions, hub_rows=hub_rows) == []
+
+
+# --- D136: the spine hash --------------------------------------------------
+
+
+def _memory_hub() -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(
+        """
+        CREATE TABLE paper (id INTEGER PRIMARY KEY, title TEXT);
+        CREATE TABLE claim (id INTEGER PRIMARY KEY, paper_id INTEGER, text TEXT);
+        CREATE TABLE run (id TEXT PRIMARY KEY, status TEXT);
+        CREATE TABLE run_step (run_id TEXT, seq INTEGER);
+        """
+    )
+    conn.execute("INSERT INTO paper VALUES (1, 'A Paper')")
+    return conn
+
+
+def test_spine_hash_ignores_run_and_run_step():
+    conn = _memory_hub()
+    before = spine_hash(conn)
+    conn.execute("INSERT INTO run VALUES ('r1', 'running')")
+    conn.execute("INSERT INTO run_step VALUES ('r1', 1)")
+    assert spine_hash(conn) == before
+    conn.execute("INSERT INTO claim VALUES (1, 1, 'a claim')")
+    assert spine_hash(conn) != before
+
+
+def test_spine_hash_is_order_independent():
+    a = _memory_hub()
+    b = _memory_hub()
+    a.execute("INSERT INTO claim VALUES (1, 1, 'x')")
+    a.execute("INSERT INTO claim VALUES (2, 1, 'y')")
+    b.execute("INSERT INTO claim VALUES (2, 1, 'y')")
+    b.execute("INSERT INTO claim VALUES (1, 1, 'x')")
+    assert spine_hash(a) == spine_hash(b)
+
+
+def test_assert_base_hash_raises_on_mismatch(tmp_path):
+    path = tmp_path / "hub.p5-base.db"
+    path.write_bytes(b"base")
+    assert_base_hash(path, snapshot_hash(path))  # does not raise
+    with pytest.raises(ValueError, match="hub base hash"):
+        assert_base_hash(path, "0" * 64)
+
+
+def test_assert_spine_hash_raises_on_mismatch():
+    conn = _memory_hub()
+    base = spine_hash(conn)
+    assert_spine_hash(conn, base)  # does not raise
+    conn.execute("INSERT INTO claim VALUES (1, 1, 'a claim')")
+    with pytest.raises(ValueError, match="spine hash"):
+        assert_spine_hash(conn, base)

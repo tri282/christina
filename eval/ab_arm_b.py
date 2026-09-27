@@ -1,6 +1,6 @@
-"""A/B eval arm B driver: one `claude -p` per question under D133's frozen isolation tuple, revised
-2026-09-26 (subscription billing, hand-composed isolation, fail-closed `system/init` witness). See
-plans/christina/02-decide/d131-p5-harness.md D133 + its revision.
+"""A/B eval arm B driver: one `claude -p` per question under D133's frozen isolation tuple, with
+D135's per-session bound and D141's non-answer classing. See
+plans/christina/02-decide/d131-p5-harness.md D133 + its revision, and d135-p5-set-axis.md D135/D141.
 
 Nothing here calls the real `claude` binary itself - `claude_binary` is a parameter so a test injects
 a fixture script; running the real thing is `[RUN - needs approval]`, never this module's default.
@@ -85,10 +85,34 @@ _PRICES_PER_MTOK: dict[str, dict[str, float]] = {
 #: `plugins` builtin allow-list under the D133 revision's witness (agent-md, telemetry).
 _ALLOWED_PLUGINS = frozenset({"agents-md", "telemetry"})
 
+#: D141's closed enum for `output_absent_reason`. Nothing outside this set is
+#: ever written; a new failure shape gets a new named constant here, never a free-text reason.
+NON_ANSWER_CLASSES: frozenset[str] = frozenset({
+    "arm_b_env_contaminated", "arm_b_model_mismatch", "transport", "window_stop", "timeout",
+    "bound:turns", "is_error", "unparseable_output", "no_stream_json",
+})
+
+#: D141's three groups: 0 retries and in every denominator (model), 1 retry replacing the attempt
+#: (transport), no retry and the batch halts (harness).
+CLASS_GROUP: dict[str, str] = {
+    "arm_b_env_contaminated": "harness", "arm_b_model_mismatch": "harness",
+    "transport": "transport", "window_stop": "transport", "no_stream_json": "transport",
+    "timeout": "model", "bound:turns": "model", "is_error": "model", "unparseable_output": "model",
+}
+
+#: Unverified until `B2` attempt 1 (D135/D141 residual): the `result.subtype` a max-turns trip
+#: carries on Claude Code 2.1.283. Until read, a max-turns trip is indistinguishable from any other
+#: `is_error` and lands in that class instead.
+MAX_TURNS_SUBTYPE = "error_max_turns"
+
+#: Unverified until `B2` attempt 1 (D141 residual): `P5-F1` saw a `rate_limit_event`'s utilisation
+#: only, never an exhausted one. This is the field this driver would read for it once confirmed.
+RATE_LIMIT_EVENT_TYPE = "rate_limit_event"
+
 
 @dataclass(frozen=True)
 class ArmBTuple:
-    """D133's frozen tuple (+ the 2026-09-26 revision): every member the argv/isolation depend on.
+    """D133's frozen tuple: every member the argv/isolation depend on.
     A change to any field is a new arm (D133); `config_version()` is this tuple's own hash, so
     the stamp and the argv can never drift apart."""
 
@@ -100,6 +124,14 @@ class ArmBTuple:
     #: operator's environment must move this number, never inherit a convenient one.
     first_turn_context_ceiling: int
     claude_version: str
+    #: Arm B's per-session bound (D135): Claude Code's own `--max-turns`, `None`
+    #: iff the binary rejects the flag (probed at zero spend, `B2` attempt 1) - a runaway session is
+    #: then bounded by `wall_s` alone, stamped as such. No default: a bound this project controls
+    #: must be stated, never inherited.
+    max_turns: int | None
+    #: The driver's subprocess timeout, required, no default (D135): a trip is `output_absent_reason
+    #: = 'timeout'`, a model-class outcome, never a retry.
+    wall_s: float
     allowed_tools: tuple[str, ...] = ALLOWED_TOOLS
     disallowed_tools: tuple[str, ...] = DISALLOWED_TOOLS
     tools: str = ""
@@ -123,6 +155,7 @@ class ArmBTuple:
             "disallowed_tools": list(self.disallowed_tools),
             "effort": self.effort,
             "json_schema_sha16": _ANSWER_SCHEMA_SHA16,
+            "max_turns": self.max_turns,
             "model": self.model,
             "permission_mode": self.permission_mode,
             "permission_prompts": self.permission_prompts,
@@ -131,6 +164,7 @@ class ArmBTuple:
             "settings_json": self.settings_json,
             "strict_mcp_config": self.strict_mcp_config,
             "tools": self.tools,
+            "wall_s": self.wall_s,
         }
 
     def config_version(self) -> str:
@@ -198,7 +232,7 @@ def build_argv(
     file's path - nothing here reads the shell environment. A golden-argv test mutates one tuple
     field at a time and checks both the argv and `config_version()` move together."""
     validate_tuple(tup)
-    return [
+    argv = [
         tup.claude_binary, "-p",
         "--setting-sources", tup.setting_sources,
         "--settings", tup.settings_json,
@@ -213,12 +247,19 @@ def build_argv(
         "--permission-mode", tup.permission_mode,
         "--permission-prompts", tup.permission_prompts,
         "--no-session-persistence",
+    ]
+    if tup.max_turns is not None:
+        # D135: absent iff `--max-turns` was probed and rejected by the binary (`B2` attempt 1);
+        # then arm B runs under `wall_s` alone, stamped as such via `config_version`.
+        argv += ["--max-turns", str(tup.max_turns)]
+    argv += [
         "--system-prompt", system_prompt,
         "--json-schema", json.dumps(ANSWER_SCHEMA, separators=(",", ":")),
         "--output-format", "stream-json",
         "--verbose",
         question_prompt,
     ]
+    return argv
 
 
 def _stream_json(stdout: str) -> list[dict[str, Any]]:
@@ -249,13 +290,26 @@ def check_witness(system_init: dict[str, Any], first_turn_tokens: int | None, tu
         s.get("name") == "christina" and s.get("status") == "connected" for s in mcp_servers
     ):
         return "arm_b_env_contaminated"
+    #: D141: a wrong model is its own class, distinct from the rest of the witness (harness group
+    #: either way, but a reader should not have to guess which axis failed from one label).
     if system_init.get("model") != tup.model:
-        return "arm_b_env_contaminated"
+        return "arm_b_model_mismatch"
     if system_init.get("apiKeySource") != "none":
         return "arm_b_env_contaminated"
     if first_turn_tokens is not None and first_turn_tokens > tup.first_turn_context_ceiling:
         return "arm_b_env_contaminated"
     return None
+
+
+def _window_stop(lines: list[dict[str, Any]], result_line: dict[str, Any]) -> bool:
+    """D141's `window_stop` class: a `rate_limit_event` reporting the five-hour window exhausted, or
+    an `is_error` whose `result` text names the rate limit. The exhausted-window shape is unverified
+    (`RATE_LIMIT_EVENT_TYPE` residual); the text check is the fallback until it is read."""
+    for line in lines:
+        if line.get("type") == RATE_LIMIT_EVENT_TYPE and line.get("status") == "exhausted":
+            return True
+    text = str(result_line.get("result") or "").lower()
+    return "rate limit" in text or "five-hour" in text or "5-hour" in text
 
 
 def first_turn_tokens(lines: list[dict[str, Any]]) -> int | None:
@@ -317,7 +371,6 @@ def run_session(
     parent_run_id: str,
     hub_path: str,
     busy_timeout_ms: int,
-    wall_s: float,
     scratch_dir: str,
     python_executable: str = "python",
     repo_root: str | None = None,
@@ -356,7 +409,8 @@ def run_session(
     }
     try:
         proc = subprocess.run(
-            argv, cwd=str(scratch), env=env, capture_output=True, text=True, timeout=wall_s, check=False,
+            argv, cwd=str(scratch), env=env, capture_output=True, text=True, timeout=tup.wall_s,
+            check=False,
         )
         stdout, stderr, timed_out = proc.stdout, proc.stderr, False
     except subprocess.TimeoutExpired as exc:
@@ -369,9 +423,15 @@ def run_session(
 
     output: dict[str, Any]
     status: str
-    if timed_out or system_init is None or result_line is None:
-        reason = "timeout" if timed_out else "no_stream_json"
-        output = {"output_absent_reason": reason, "arm_b": {"stderr": stderr[-2000:]}}
+    if timed_out:
+        # D141: the wall bound is arm B's own model outcome (a looping session), not a transport
+        # failure - 0 retries.
+        output = {"output_absent_reason": "timeout", "arm_b": {"stderr": stderr[-2000:]}}
+        status = "failed"
+    elif system_init is None or result_line is None:
+        # D141: no `system/init` ever arrived - the process never started a session, transport class,
+        # 1 retry.
+        output = {"output_absent_reason": "no_stream_json", "arm_b": {"stderr": stderr[-2000:]}}
         status = "failed"
     else:
         first_turn = first_turn_tokens(lines)
@@ -397,7 +457,18 @@ def run_session(
             output = {"output_absent_reason": contamination, "arm_b": arm_b_block}
             status = "failed"
         elif result_line.get("is_error"):
-            output = {"output_absent_reason": "is_error", "arm_b": arm_b_block}
+            # D141's ordered classing: no assistant turn ever happened -> transport (1 retry); an
+            # exhausted five-hour window -> window_stop (transport, retried after reset); the
+            # max-turns subtype -> bound:turns (model, 0 retries); anything else -> is_error (model).
+            if first_turn is None:
+                reason = "transport"
+            elif _window_stop(lines, result_line):
+                reason = "window_stop"
+            elif result_line.get("subtype") == MAX_TURNS_SUBTYPE:
+                reason = "bound:turns"
+            else:
+                reason = "is_error"
+            output = {"output_absent_reason": reason, "arm_b": arm_b_block}
             status = "failed"
         else:
             structured, absent_reason = _parse_structured_output(result_line)

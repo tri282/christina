@@ -18,7 +18,13 @@ from src.consult.graph import ConsultAborted, run_consult
 from src.consult.ladder import Readiness
 from src.consult.scorer import CITATION_SCORER_VERSION
 from src.hub.models import RunStep
-from src.hub.runs import append_steps, finish_run, start_run
+from src.hub.runs import (
+    append_steps,
+    dump_issued_ids,
+    finish_run,
+    set_issued_ids,
+    start_run,
+)
 from src.ingest.anchor import ANCHOR_RULES_VERSION
 from src.mcp.models import GRANULAR_SCHEMAS
 from src.mediation.budget import TrajectoryBudget
@@ -197,6 +203,10 @@ async def ask_hub(
             deps.conn, run_id, status="suspended" if result.suspended else "completed", totals=totals,
             partial=partial, output_json=json.dumps(output),
         )
+        # D139: every consult persists its own issued set the same way `serve`
+        # does for a session, so `evidence_reached` is computable for arm A without a second,
+        # parallel identity check.
+        set_issued_ids(deps.conn, run_id, dump_issued_ids(executor.issued_ids))
 
     degraded = sorted({s.degraded_capability for s in executor.steps if s.degraded_capability})
 
