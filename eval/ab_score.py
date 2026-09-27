@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -123,8 +123,12 @@ async def score_arm_b(hub_conn: sqlite3.Connection, run_id: str) -> list[Citatio
     output = json.loads(row["output_json"]) if row["output_json"] else {}
     citations = _citations_from_output(output)
 
+    seq_base = hub_conn.execute(
+        "SELECT coalesce(max(seq), 0) FROM run_step WHERE run_id = ?", (run_id,)
+    ).fetchone()[0]
+
     def persist_step(step: RunStep) -> None:
-        append_steps(hub_conn, [step])
+        append_steps(hub_conn, [replace(step, seq=seq_base + step.seq)])
 
     executor = Executor(
         run_id=run_id, providers={}, ledger=BudgetLedger(_ZERO_BUDGET),

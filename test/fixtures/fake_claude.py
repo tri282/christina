@@ -15,7 +15,7 @@ ALLOWED_TOOLS = [
 ]
 
 CLEAN_INIT = {
-    "type": "system", "subtype": "init", "model": "claude-sonnet-5", "tools": ALLOWED_TOOLS,
+    "type": "system", "subtype": "init", "model": "claude-sonnet-5", "tools": ["StructuredOutput", *ALLOWED_TOOLS],
     "mcp_servers": [{"name": "christina", "status": "connected"}],
     "plugins": [
         {"name": "agents-md", "path": "builtin", "source": "agents-md@builtin"},

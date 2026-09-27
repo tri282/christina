@@ -275,3 +275,23 @@ def test_mark_superseded_false_with_no_output_json_yet(full_hub):  # noqa: F811
     start_run(conn, run_id="armb-bare", kind="eval", target="question:x", eval_arm="B", **VERSIONS)
     conn.commit()
     assert mark_superseded(conn, "armb-bare", "armb-retry") is False
+
+
+def test_arm_b_score_rows_continue_after_serves_steps(full_hub):  # noqa: F811
+    conn, _paper_id, _claim_id, span_id = full_hub
+    start_run(conn, run_id="armb-seq", kind="eval", target="question:x", eval_arm="B", **VERSIONS)
+    append_steps(conn, [
+        RunStep(run_id="armb-seq", seq=1, node="mcp.granular", tool="mcp.granular:get_span", args_hash="h",
+                decision="allow", decide_version="p0.1", checks_applied="capability"),
+        RunStep(run_id="armb-seq", seq=2, node="mcp.granular", tool="mcp.granular:get_span", args_hash="h",
+                decision="allow", decide_version="p0.1", checks_applied="capability"),
+    ])
+    set_issued_ids(conn, "armb-seq", json.dumps({"span": [span_id]}))
+    conn.execute("UPDATE run SET output_json = ? WHERE id = 'armb-seq'", (json.dumps(
+        {"citations": [{"span_id": span_id, "claim_id": None, "quote": "x"}]}),))
+    conn.commit()
+
+    asyncio.run(score_arm_b(conn, "armb-seq"))
+    seqs = [r[0] for r in conn.execute("SELECT seq FROM run_step WHERE run_id = 'armb-seq' ORDER BY seq")]
+    assert seqs[:2] == [1, 2]
+    assert len(seqs) > 2 and seqs == sorted(set(seqs))

@@ -1,0 +1,391 @@
+[
+  {
+    "id": "sp-01",
+    "question": "Which weight matrices should I put LoRA on?",
+    "family": "single_paper",
+    "expected_papers": [
+      20
+    ],
+    "expected_findings": [
+      143,
+      154,
+      160
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "sp-02",
+    "question": "Does LoRA slow down inference?",
+    "family": "single_paper",
+    "expected_papers": [
+      20
+    ],
+    "expected_findings": [
+      140,
+      146,
+      159
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "sp-03",
+    "question": "How low can I push the LoRA rank before it stops working?",
+    "family": "single_paper",
+    "expected_papers": [
+      20
+    ],
+    "expected_findings": [
+      142,
+      155,
+      156,
+      161
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "sp-04",
+    "question": "How does the Transformer know what order the tokens are in?",
+    "family": "single_paper",
+    "expected_papers": [
+      17
+    ],
+    "expected_findings": [
+      116
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "sp-05",
+    "question": "How many attention heads should I use?",
+    "family": "single_paper",
+    "expected_papers": [
+      17
+    ],
+    "expected_findings": [
+      120
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "sp-06",
+    "question": "What is the mask in the Transformer decoder for?",
+    "family": "single_paper",
+    "expected_papers": [
+      17
+    ],
+    "expected_findings": [
+      113
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "sp-07",
+    "question": "How does Palimpzest guess what a plan will cost before it runs it?",
+    "family": "single_paper",
+    "expected_papers": [
+      16
+    ],
+    "expected_findings": [
+      97,
+      102
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "sp-08",
+    "question": "Can I make up for a smaller model with more inference compute instead of pretraining a bigger one?",
+    "family": "single_paper",
+    "expected_papers": [
+      15
+    ],
+    "expected_findings": [
+      91,
+      94
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "sp-09",
+    "question": "How does the model actually call a tool mid-reasoning in Agentic Reasoning?",
+    "family": "single_paper",
+    "expected_papers": [
+      18
+    ],
+    "expected_findings": [
+      128
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "sp-10",
+    "question": "Why did they go four layers deep on the seq2seq LSTM?",
+    "family": "single_paper",
+    "expected_papers": [
+      19
+    ],
+    "expected_findings": [
+      68
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-01",
+    "question": "LoRA goes on the Q and V projections. What do Q and V actually do in attention?",
+    "family": "cross_paper",
+    "expected_papers": [
+      20,
+      17
+    ],
+    "expected_findings": [
+      143,
+      112
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-02",
+    "question": "LoRA only adapts attention. What part of a Transformer block does that leave frozen?",
+    "family": "cross_paper",
+    "expected_papers": [
+      20,
+      17
+    ],
+    "expected_findings": [
+      143,
+      160,
+      110,
+      115
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-03",
+    "question": "What GPUs did the Transformer, seq2seq and LoRA papers train on, and how many?",
+    "family": "cross_paper",
+    "expected_papers": [
+      17,
+      19,
+      20
+    ],
+    "expected_findings": [
+      121,
+      73,
+      150
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-04",
+    "question": "How do Palimpzest and Agentic Reasoning each decide which model or tool runs a step?",
+    "family": "cross_paper",
+    "expected_papers": [
+      16,
+      18
+    ],
+    "expected_findings": [
+      100,
+      103,
+      128
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-05",
+    "question": "Do any of these papers check intermediate reasoning steps with a verifier?",
+    "family": "cross_paper",
+    "expected_papers": [
+      15,
+      18
+    ],
+    "expected_findings": [
+      82,
+      90,
+      135
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-06",
+    "question": "How does the decoder get at the source sentence in the seq2seq LSTM compared to the Transformer?",
+    "family": "cross_paper",
+    "expected_papers": [
+      19,
+      17
+    ],
+    "expected_findings": [
+      66,
+      114
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-07",
+    "question": "Which papers report GPU memory or dollar-cost savings, and how much?",
+    "family": "cross_paper",
+    "expected_papers": [
+      20,
+      16
+    ],
+    "expected_findings": [
+      145,
+      147,
+      104,
+      105
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-08",
+    "question": "The test-time compute paper and Palimpzest both estimate before they run. What do the authors say goes wrong with those estimates?",
+    "family": "cross_paper",
+    "expected_papers": [
+      15,
+      16
+    ],
+    "expected_findings": [
+      93,
+      106,
+      107
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-09",
+    "question": "Which papers show a smaller or open model catching up to a much bigger or proprietary one?",
+    "family": "cross_paper",
+    "expected_papers": [
+      15,
+      18
+    ],
+    "expected_findings": [
+      91,
+      129,
+      131
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "cp-10",
+    "question": "Where does the runtime actually go in Palimpzest and Agentic Reasoning?",
+    "family": "cross_paper",
+    "expected_papers": [
+      16,
+      18
+    ],
+    "expected_findings": [
+      107,
+      134
+    ],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-01",
+    "question": "Does QLoRA's 4-bit quantization hurt quality compared to plain LoRA?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-02",
+    "question": "Can I merge two LoRA adapters trained on different tasks into one model?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-03",
+    "question": "How does RoPE differ from the sinusoidal positional encoding?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-04",
+    "question": "How big does the KV cache get at inference and can I shrink it?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-05",
+    "question": "How does speculative decoding speed up inference?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-07",
+    "question": "How does ReAct interleave thoughts and actions?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-08",
+    "question": "How does Mixture-of-Experts routing pick an expert per token?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-09",
+    "question": "How does gradient checkpointing trade compute for memory?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-12",
+    "question": "How does SQLite FTS5 rank results with BM25?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  },
+  {
+    "id": "nh-c-13",
+    "question": "How do Kubernetes requests and limits affect pod scheduling?",
+    "family": "not_in_hub",
+    "expected_papers": [],
+    "expected_findings": [],
+    "author": "claude-draft+operator-edit",
+    "minutes": null
+  }
+]

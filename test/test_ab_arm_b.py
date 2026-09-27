@@ -18,6 +18,7 @@ from eval.ab_arm_b import (
     check_witness,
     first_turn_tokens,
     run_session,
+    tool_sequence,
     usd_notional,
     validate_tuple,
 )
@@ -144,7 +145,7 @@ def test_mcp_config_env_has_no_provider_keys():
 
 def _clean_init():
     return {
-        "type": "system", "subtype": "init", "model": "claude-sonnet-5", "tools": list(ALLOWED_TOOLS),
+        "type": "system", "subtype": "init", "model": "claude-sonnet-5", "tools": ["StructuredOutput", *ALLOWED_TOOLS],
         "mcp_servers": [{"name": "christina", "status": "connected"}],
         "plugins": [
             {"name": "agents-md", "path": "builtin", "source": "agents-md@builtin"},
@@ -166,7 +167,10 @@ def test_system_init_outside_list_fails_closed():
     wrong_key_source = dict(_clean_init(), apiKeySource="ANTHROPIC_API_KEY")
     assert check_witness(wrong_key_source, 1887, tup) == "arm_b_env_contaminated"
 
-    extra_tool = dict(_clean_init(), tools=[*ALLOWED_TOOLS, "Bash"])
+    no_structured_output = dict(_clean_init(), tools=list(ALLOWED_TOOLS))
+    assert check_witness(no_structured_output, 1887, tup) == "arm_b_env_contaminated"
+
+    extra_tool = dict(_clean_init(), tools=["StructuredOutput", *ALLOWED_TOOLS, "Bash"])
     assert check_witness(extra_tool, 1887, tup) == "arm_b_env_contaminated"
 
     no_mcp = dict(_clean_init(), mcp_servers=[])
@@ -425,3 +429,13 @@ def test_reason_is_from_the_enum_only(tmp_path, eval_conn, case):
     reason = output.get("output_absent_reason")
     if reason is not None:
         assert reason in NON_ANSWER_CLASSES
+
+
+def test_tool_sequence_keeps_call_order():
+    call = lambda *names: {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": n} for n in names]}}
+    lines = [{"type": "system"}, call("mcp__christina__search_hub"), {"type": "user"},
+             call("mcp__christina__get_span", "mcp__christina__get_claim"), call("StructuredOutput")]
+    assert tool_sequence(lines) == [
+        "mcp__christina__search_hub", "mcp__christina__get_span", "mcp__christina__get_claim", "StructuredOutput",
+    ]

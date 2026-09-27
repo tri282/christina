@@ -275,30 +275,68 @@ def _stream_json(stdout: str) -> list[dict[str, Any]]:
     return lines
 
 
-def check_witness(system_init: dict[str, Any], first_turn_tokens: int | None, tup: ArmBTuple) -> str | None:
-    """The fail-closed isolation witness (D133 revision). Returns `None` when every axis holds, else
-    `"arm_b_env_contaminated"`."""
+#: `--json-schema` adds this built-in tool: it is how the structured answer is returned, and it has
+#: no side effect (P5-F3). The witness expects exactly the six hub tools plus this one.
+STRUCTURED_OUTPUT_TOOL = "StructuredOutput"
+
+
+def witness_axis(system_init: dict[str, Any], first_turn_tokens: int | None, tup: ArmBTuple) -> str | None:
+    """The first isolation axis that fails (D133 revision), or `None` when every axis holds."""
     plugins = {p.get("name") if isinstance(p, dict) else p for p in system_init.get("plugins", [])}
     if not plugins <= _ALLOWED_PLUGINS:
-        return "arm_b_env_contaminated"
+        return "plugins"
     if list(system_init.get("skills", [])) != []:
-        return "arm_b_env_contaminated"
-    if set(system_init.get("tools", [])) != set(tup.allowed_tools):
-        return "arm_b_env_contaminated"
+        return "skills"
+    if set(system_init.get("tools", [])) != {*tup.allowed_tools, STRUCTURED_OUTPUT_TOOL}:
+        return "tools"
     mcp_servers = system_init.get("mcp_servers", [])
     if not any(
         s.get("name") == "christina" and s.get("status") == "connected" for s in mcp_servers
     ):
-        return "arm_b_env_contaminated"
-    #: D141: a wrong model is its own class, distinct from the rest of the witness (harness group
-    #: either way, but a reader should not have to guess which axis failed from one label).
+        return "mcp_servers"
     if system_init.get("model") != tup.model:
-        return "arm_b_model_mismatch"
+        return "model"
     if system_init.get("apiKeySource") != "none":
-        return "arm_b_env_contaminated"
+        return "apiKeySource"
     if first_turn_tokens is not None and first_turn_tokens > tup.first_turn_context_ceiling:
-        return "arm_b_env_contaminated"
+        return "first_turn_tokens"
     return None
+
+
+def check_witness(system_init: dict[str, Any], first_turn_tokens: int | None, tup: ArmBTuple) -> str | None:
+    """The fail-closed isolation witness (D133 revision). Returns `None` when every axis holds, else
+    `"arm_b_env_contaminated"`, or `"arm_b_model_mismatch"` for the model axis (D141: its own class,
+    so a reader need not guess which axis failed from one label)."""
+    axis = witness_axis(system_init, first_turn_tokens, tup)
+    if axis is None:
+        return None
+    return "arm_b_model_mismatch" if axis == "model" else "arm_b_env_contaminated"
+
+
+def tool_sequence(lines: list[dict[str, Any]]) -> list[str]:
+    """Every `tool_use` name in the order the model issued it, `StructuredOutput` included: D139's
+    tool-usage counts, and the only trace of what a session did before an odd final answer."""
+    names: list[str] = []
+    for line in lines:
+        if line.get("type") != "assistant":
+            continue
+        for block in (line.get("message") or {}).get("content") or []:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                names.append(str(block.get("name")))
+    return names
+
+
+def _init_snapshot(system_init: dict[str, Any]) -> dict[str, Any]:
+    """The witnessed `system/init` fields, kept on every row so a failed axis can be read back."""
+    return {
+        "model": system_init.get("model"),
+        "tools": system_init.get("tools"),
+        "mcp_servers": system_init.get("mcp_servers"),
+        "plugins": [p.get("name") if isinstance(p, dict) else p for p in system_init.get("plugins", [])],
+        "skills": system_init.get("skills"),
+        "apiKeySource": system_init.get("apiKeySource"),
+        "claude_code_version": system_init.get("claude_code_version"),
+    }
 
 
 def _window_stop(lines: list[dict[str, Any]], result_line: dict[str, Any]) -> bool:
@@ -448,6 +486,10 @@ def run_session(
             "modelUsage": model_usage,
             "usage": usage,
             "first_turn_tokens": first_turn,
+            "witness_axis": witness_axis(system_init, first_turn, tup),
+            "structured_output_present": isinstance(result_line.get("structured_output"), dict),
+            "tool_sequence": tool_sequence(lines),
+            "system_init": _init_snapshot(system_init),
             "duration_api_ms": result_line.get("duration_api_ms"),
             "session_id": result_line.get("session_id"),
             "rate_card": RATE_CARD, "usd_notional": notional, "usd_notional_unpriced": unpriced,
