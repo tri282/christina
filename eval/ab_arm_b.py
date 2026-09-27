@@ -421,7 +421,8 @@ def run_session(
     validate_tuple(tup)
     repo_root = repo_root or os.getcwd()
     config_version = tup.config_version()
-    scratch = Path(scratch_dir)
+    # Absolute: `claude` runs with cwd=scratch, so a relative --mcp-config would resolve twice.
+    scratch = Path(scratch_dir).absolute()
     mcp_config_path = scratch / "mcp-config.json"
     mcp_config = build_mcp_config(
         hub_path=hub_path, busy_timeout_ms=busy_timeout_ms, retriever_limit=tup.retriever_limit,

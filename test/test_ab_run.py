@@ -177,3 +177,19 @@ def test_arm_a_transport_failure_retries_once_with_retry_of(full_hub):  # noqa: 
     assert [e["class"] for e in a1] == ["transport", "answer"]
     assert a1[1]["retry_of"] == a1[0]["run_id"]
     assert a1[0]["error"] == "provider unreachable"
+
+
+def test_a_transport_failure_repeated_on_its_retry_halts(full_hub):  # noqa: F811
+    conn, *_ = full_hub
+    parent = _parent(conn)
+
+    async def arm_a(question, single_pass):
+        return _consult(conn, parent, question)
+
+    def arm_b(question, run_id, target):
+        return _arm_b_row(conn, parent, run_id, target, {"output_absent_reason": "no_stream_json", "arm_b": {}})
+
+    report, log = _run(conn, parent, arm_a, arm_b)
+    assert "not transient" in report["halted"]
+    assert report["arm_b_sessions"] == 2
+    assert all(e["qid"] == "q1" for e in log)

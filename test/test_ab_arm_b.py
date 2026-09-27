@@ -439,3 +439,15 @@ def test_tool_sequence_keeps_call_order():
     assert tool_sequence(lines) == [
         "mcp__christina__search_hub", "mcp__christina__get_span", "mcp__christina__get_claim", "StructuredOutput",
     ]
+
+
+def test_relative_scratch_dir_still_finds_the_mcp_config(tmp_path, eval_conn, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "rel" / "scratch").mkdir(parents=True)
+    run_id = _open_eval_row(eval_conn)
+    output = run_session(
+        eval_conn, tup=_tup(), question="CASE_SUCCESS", run_id=run_id, target="question:abc",
+        parent_run_id="p1", hub_path=str(tmp_path / "hub.db"), busy_timeout_ms=5000,
+        scratch_dir="rel/scratch",
+    )
+    assert output["degradation_rung"] == "FULL"

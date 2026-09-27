@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 ALLOWED_TOOLS = [
     "mcp__christina__search_hub", "mcp__christina__list_papers", "mcp__christina__get_paper",
@@ -61,6 +62,15 @@ def emit(*lines: dict) -> None:
 
 def main() -> int:
     prompt = sys.argv[-1]
+
+    # Like the real binary: a --mcp-config path that does not exist (resolved against this process's
+    # cwd) fails before any output.
+    if "--mcp-config" in sys.argv:
+        config = sys.argv[sys.argv.index("--mcp-config") + 1]
+        if not Path(config).is_file():
+            print(f"Error: Invalid MCP configuration:\nMCP config file not found: {Path(config).resolve()}",
+                  file=sys.stderr)
+            return 1
 
     if "CASE_NO_OUTPUT" in prompt:
         return 1

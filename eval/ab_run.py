@@ -139,7 +139,9 @@ async def run_batch(
                     "class": cls, "error": error, "retry_of": original})
             if cls == "no_row":
                 raise Halt(f"{q['id']} {column}: ask_hub failed before opening a consult run: {error}")
-            if CLASS_GROUP.get(cls) != "transport" or attempt == 2:
+            if CLASS_GROUP.get(cls) == "transport" and attempt == 2:
+                raise Halt(f"{q['id']} {column}: transport failure repeated on its retry, not transient")
+            if CLASS_GROUP.get(cls) != "transport":
                 return
             # A failed consult has no output_json to carry `superseded_by`; the attempt log's
             # `retry_of` is the supersession record for arm A.
@@ -166,7 +168,9 @@ async def run_batch(
             group = CLASS_GROUP.get(cls)
             if group == "harness":
                 raise Halt(f"{q['id']} B: harness-class outcome {cls}")
-            if group != "transport" or attempt == 2:
+            if group == "transport" and attempt == 2:
+                raise Halt(f"{q['id']} B: transport-class {cls} repeated on its retry, not transient")
+            if group != "transport":
                 return
             original = run_id
 
