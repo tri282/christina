@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -209,7 +210,7 @@ def evidence_reached(
 # --- D141: non-answer classing (arm A), groups, denominators, retries -------
 
 
-def classify_arm_a(row: sqlite3.Row, steps: list[sqlite3.Row | RunStep]) -> str:
+def classify_arm_a(row: sqlite3.Row, steps: Sequence[sqlite3.Row | RunStep]) -> str:
     """D141's arm A classing, the same three groups as arm B (`CLASS_GROUP`). A `failed` run with 0
     model calls never reached the graph - transport, 1 retry. A `failed` run after >= 1 model call
     (`ConsultAborted`, an uncaught exception mid-run) is the model class `is_error`. Everything else
