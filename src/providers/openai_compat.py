@@ -20,6 +20,7 @@ from typing import Any
 from src.providers.contract import (
     AuthorityRole,
     Capabilities,
+    Embeddings,
     Message,
     Request,
     Response,
@@ -117,7 +118,7 @@ class OpenAICompatProvider:
         estimated_tokens = self._estimate_tokens(messages) + req.max_output_tokens
         await self._limiter.acquire(estimated_tokens)
 
-        body = await self._post_with_retry(payload)
+        body = await self._post_with_retry("/chat/completions", payload)
         usage = self._usage(body)
         self._limiter.true_up(usage.total_tokens)
 
@@ -139,11 +140,26 @@ class OpenAICompatProvider:
             degraded_capabilities=degraded,
         )
 
-    async def _post_with_retry(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def embed(self, texts: list[str], *, routing: dict[str, Any] | None = None) -> Embeddings:
+        """`/embeddings` for a batch, in input order. Offline index builds only (P6-F2, G23).
+        `routing` is a router's upstream-preference object (OpenRouter `provider`), sent as is."""
+        await self._limiter.acquire(sum(len(t) for t in texts) // _CHARS_PER_TOKEN)
+        payload: dict[str, Any] = {"model": self.model, "input": texts}
+        if routing is not None:
+            payload["provider"] = routing
+        body = await self._post_with_retry("/embeddings", payload)
+        usage = self._usage(body)
+        self._limiter.true_up(usage.total_tokens)
+        data = sorted(body["data"], key=lambda d: d.get("index", 0))  # stable: no index keeps wire order
+        if len(data) != len(texts):
+            raise TransportError(f"{self.name} returned {len(data)} embeddings for {len(texts)} inputs")
+        return Embeddings(vectors=[d["embedding"] for d in data], usage=usage, upstream=body.get("provider"))
+
+    async def _post_with_retry(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Retry only a 429, for the interval the provider names, up to `max_attempts` total (D43)."""
         for attempt in range(1, self._max_attempts + 1):
             try:
-                return await asyncio.to_thread(self._post, "/chat/completions", payload)
+                return await asyncio.to_thread(self._post, path, payload)
             except TransportError as exc:
                 last = attempt == self._max_attempts
                 if exc.status != 429 or last:

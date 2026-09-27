@@ -144,6 +144,15 @@ class Usage:
 
 
 @dataclass(frozen=True)
+class Embeddings:
+    """One `/embeddings` batch. `upstream` is the host that served it, as the router reports it."""
+
+    vectors: list[list[float]]
+    usage: Usage
+    upstream: str | None
+
+
+@dataclass(frozen=True)
 class Message:
     """`tool_calls`/`tool_call_id` are OpenAI chat-completions shape (verified against
     `openai_compat.py`'s own response parsing, `choice["message"]["tool_calls"]`): an `assistant`

@@ -6,6 +6,7 @@ run, so arms are never pooled. See docs/02-provider-seam.md.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from typing import Protocol, runtime_checkable
@@ -83,6 +84,61 @@ class Fts5Retriever:
                 locator=r["locator"],
                 locator_kind=r["locator_kind"],
                 score=r["score"],
+            )
+            for r in rows
+        ]
+
+
+# `doc`/`doc_vec`/`query` live in the index file; the hub is attached read-only as `hub` for the
+# same span join FTS5 does. Brute-force KNN over every row, then filter: at this scale (~700 rows,
+# §IV.5) a filtered scan is cheaper than vec0 metadata columns are to reason about.
+_VEC_SEARCH = """
+WITH knn AS (
+    SELECT rowid, distance FROM doc_vec WHERE embedding MATCH :vec AND k = :n
+)
+SELECT d.kind, d.ref_id, d.paper_id, d.text, knn.distance AS score,
+       s.id AS span_id, s.locator, s.locator_kind
+FROM knn
+JOIN doc d ON d.rowid = knn.rowid
+LEFT JOIN hub.claim  c ON d.kind = 'claim'  AND c.id = CAST(d.ref_id AS INTEGER)
+LEFT JOIN hub.method m ON d.kind = 'method' AND m.id = CAST(d.ref_id AS INTEGER)
+LEFT JOIN hub.span   s ON s.id = COALESCE(c.span_id, m.span_id)
+WHERE d.kind IN (SELECT value FROM json_each(:kinds))
+  AND (:kind IS NULL OR d.kind = :kind)
+  AND (:paper_id IS NULL OR d.paper_id = :paper_id)
+ORDER BY knn.distance
+LIMIT :limit
+"""
+
+
+class VecRetriever:
+    """`sqlite-vec` KNN over a prebuilt index file (P6). Queries must be pre-embedded into its `query`
+    table: `src/hub/` makes no model call (P6-F2, G23), so an unseen query raises `KeyError`.
+
+    `kinds` scopes the corpus (`O8`: spine rows, findings, or both) and is part of `name`.
+    """
+
+    def __init__(self, conn: sqlite3.Connection, *, kinds: frozenset[str]) -> None:
+        self._conn = conn
+        self._kinds = kinds
+        model = conn.execute("SELECT value FROM meta WHERE key = 'model'").fetchone()[0]
+        self.name = f"vec:{model}:{'+'.join(sorted(kinds))}"
+        self._n = conn.execute("SELECT count(*) FROM doc").fetchone()[0]
+
+    def search(
+        self, query: str, kind: str | None = None, limit: int = 10, paper_id: int | None = None,
+    ) -> list[Hit]:
+        row = self._conn.execute("SELECT embedding FROM query WHERE text = ?", (query,)).fetchone()
+        if row is None:
+            raise KeyError(f"query not pre-embedded: {query!r}")
+        rows = self._conn.execute(_VEC_SEARCH, {
+            "vec": row[0], "n": self._n, "kinds": json.dumps(sorted(self._kinds)),
+            "kind": kind, "paper_id": paper_id, "limit": limit,
+        }).fetchall()
+        return [
+            Hit(
+                kind=r["kind"], ref_id=str(r["ref_id"]), paper_id=r["paper_id"], span_id=r["span_id"],
+                text=r["text"], locator=r["locator"], locator_kind=r["locator_kind"], score=r["score"],
             )
             for r in rows
         ]

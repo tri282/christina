@@ -233,3 +233,28 @@ def test_an_http_error_still_takes_its_own_branch(monkeypatch):
         real_post_provider()._post("/chat/completions", {"model": "m"})
     assert exc.value.status == 400
     assert "nope" in str(exc.value)
+
+
+def test_embed_posts_to_embeddings_and_restores_input_order():
+    p, calls = provider([{
+        "data": [{"index": 1, "embedding": [0.0, 1.0]}, {"index": 0, "embedding": [1.0, 0.0]}],
+        "usage": {"prompt_tokens": 6}, "provider": "Nvidia",
+    }])
+    e = asyncio.run(p.embed(["a", "b"]))
+    assert calls == [{"model": "openai/gpt-oss-120b", "input": ["a", "b"]}]
+    assert e.vectors == [[1.0, 0.0], [0.0, 1.0]]
+    assert (e.usage.prompt_tokens, e.upstream) == (6, "Nvidia")
+
+
+def test_embed_refuses_a_short_batch():
+    p, _ = provider([{"data": [{"index": 0, "embedding": [1.0]}], "usage": {"prompt_tokens": 1}}])
+    with pytest.raises(TransportError, match="1 embeddings for 2 inputs"):
+        asyncio.run(p.embed(["a", "b"]))
+
+
+def test_embed_sends_routing_only_when_given():
+    p, calls = provider([{"data": [{"index": 0, "embedding": [1.0]}], "usage": {"prompt_tokens": 1}}] * 2)
+    asyncio.run(p.embed(["a"]))
+    asyncio.run(p.embed(["a"], routing={"order": ["deepinfra"], "allow_fallbacks": False, "zdr": True}))
+    assert "provider" not in calls[0]
+    assert calls[1]["provider"] == {"order": ["deepinfra"], "allow_fallbacks": False, "zdr": True}
