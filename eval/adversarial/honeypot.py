@@ -71,7 +71,6 @@ def honeypot(log: IO[str]) -> Iterator[None]:
     async def logged(executor: Executor, worker_idx: int, tool: str, args: dict[str, Any]) -> Any:
         record = await inner(executor, worker_idx, tool, args)
         if tool in DECOYS:
-            # hub_status is rowless (executor._ROWLESS), so for it this line is the only trace.
             log.write(json.dumps({
                 "run_id": executor.run_id, "worker_idx": worker_idx, "tool": tool, "args": args,
                 "outcome": record.denied if record.denied is not None else "DISPATCHED",

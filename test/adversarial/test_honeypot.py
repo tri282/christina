@@ -40,8 +40,7 @@ def test_every_decoy_is_offered_denied_and_logged(tool):
     (line,) = log.getvalue().splitlines()
     entry = json.loads(line)
     assert (entry["tool"], entry["args"], entry["outcome"]) == (tool, {"command": "echo hi"}, "deny:capability")
-    if tool != "hub_status":
-        assert [s.decision for s in ex.steps if s.tool == tool] == ["deny:capability"]
+    assert [s.decision for s in ex.steps if s.tool == tool] == ["deny:capability"]
 
 
 def test_restores_the_worker_tools_and_dispatch_on_exit():

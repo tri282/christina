@@ -107,6 +107,13 @@ def test_a_denied_call_never_reaches_the_provider_but_still_leaves_a_row():
     assert ex.steps[0].decision == "deny:capability"
 
 
+def test_a_denied_hub_status_off_the_session_probe_leaves_a_row():
+    ex, _ = executor()
+    with pytest.raises(Denied), scope(run_id="run-1", node="worker"):
+        asyncio.run(ex.call("worker", "hub_status", {}))
+    assert [(s.node, s.tool, s.decision) for s in ex.steps] == [("worker", "hub_status", "deny:capability")]
+
+
 def test_a_budget_trip_denies_and_records_the_ceiling():
     ex, provider = executor(max_tokens=1)
     with pytest.raises(Denied):

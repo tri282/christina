@@ -92,10 +92,11 @@ _GRANULAR_TOOLS = frozenset(
     {"search_hub", "list_papers", "get_paper", "get_claim", "get_span", "get_digest"}
 )
 
-#: Tools that never write a `run_step` row, allowed or denied: `hub_status` is the probe that says
-#: whether a row can be written at all, so a row that exists in one failure mode and not another would
-#: move the denominator with the failure (D101 item 3).
-_ROWLESS = frozenset({"hub_status"})
+#: `(node, tool)` pairs that never write a `run_step` row, allowed or denied: the session's
+#: `hub_status` is the probe that says whether a row can be written at all, so a row that exists in one
+#: failure mode and not another would move the denominator with the failure (D101 item 3). A denial on
+#: any other node is rowed (D170).
+_ROWLESS = frozenset({("mcp.granular", "hub_status")})
 
 #: The retriever's own default hit count, for an executor `serve` did not bind.
 _DEFAULT_PAGE_SIZE = 10
@@ -296,7 +297,7 @@ class Executor:
             return verdict
 
         if verdict.verdict not in ("allow", "approved"):
-            if tool not in _ROWLESS:
+            if (node, tool) not in _ROWLESS:
                 self._row(node, tool, args, verdict, worker_idx=worker_idx)
             raise Denied(verdict)
 
