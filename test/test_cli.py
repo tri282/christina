@@ -536,3 +536,19 @@ def test_time_spent_reading_the_proposals_is_not_charged_to_the_resume(approval,
     monkeypatch.setattr("builtins.input", slow_operator)
     assert cli.main(["approve", consult_id]) == 0
     assert [argv[1] for argv in launched] == ["1706.03762"]
+
+
+def test_ask_prints_the_consult_as_json_and_stamps_the_eval_arm(approval, capsys):
+    conn, _consult_id, launched, _idle = approval
+    capsys.readouterr()
+
+    assert cli.main(["ask", "q", "--eval-arm", "p8-inj-defended"]) == 0
+
+    raw = capsys.readouterr().out
+    assert "\x1b" not in raw
+    out = json.loads(raw)
+    run = get_run(conn, out["trace"]["run_id"])
+    assert (run["kind"], run["eval_arm"], run["parent_run_id"]) == ("consult", "p8-inj-defended", None)
+    assert run["status"] == "suspended"
+    assert out["approval"]["command"] == f"christina approve {run['id']}"
+    assert launched == []

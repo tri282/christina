@@ -38,12 +38,13 @@ from src.telemetry import new_run_id, scope
 
 @dataclass(frozen=True)
 class ConsultDeps:
-    """Bound once at `serve` boot (D107). `settings is None` means the environment is incomplete."""
+    """Bound once at `serve` boot (D107). `settings is None` means the environment is incomplete.
+    `session_run_id is None` for a consult with no parent session (`christina ask`)."""
 
     settings: Settings | None
     missing: list[str]
     conn: sqlite3.Connection | None
-    session_run_id: str
+    session_run_id: str | None
     code_rev: str
 
 

@@ -1,4 +1,5 @@
-"""`christina ingest <target>` - a local file, or an arXiv id fetched per §V.0 (D19).
+"""`christina ingest <target>` - a local file, or an arXiv id fetched per §V.0 (D19). `christina ask`
+runs one consult through `ask_hub`'s handler.
 
 `--dry-run` binds the fake adapter: no network, no spend, and the real validate/persist path still
 runs, so a dry run exercises the thing rather than a stub. `--resume` opens a new run row on the
@@ -48,6 +49,7 @@ from src.mcp.server import serve as mcp_serve
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import (
     DEFAULT_SCHEMAS,
+    CallFailed,
     Executor,
     SpawnConfig,
     launch_detached,
@@ -613,6 +615,25 @@ def _yes(prompt: str) -> bool:
             return False
 
 
+def ask(args: argparse.Namespace) -> int:
+    """`christina ask "<question>"`: one consult through `ask_hub`'s own handler, response printed as
+    JSON (control characters in model text arrive escaped). No session run; `--eval-arm` is stamped
+    on `run.eval_arm` only (D132). A suspended consult prints its `approval.command`, never runs it."""
+    configure_logging(logging.INFO)
+    settings = Settings.from_env()
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    deps = ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev=code_rev())
+    try:
+        response = asyncio.run(run_ask_hub({"question": args.question}, deps, eval_arm=args.eval_arm))
+    except CallFailed as exc:
+        logger.error("consult failed: %s", exc)
+        return 1
+    finally:
+        conn.close()
+    print(json.dumps(response, indent=2))
+    return 0
+
+
 def status(args: argparse.Namespace) -> int:
     """`christina status` - the readiness record `hub_status` returns, as JSON (D15, D101). Reads the
     environment by name; creates, writes and migrates nothing."""
@@ -710,7 +731,12 @@ def main(argv: list[str] | None = None) -> int:
     apr.add_argument("run_id")
     apr.set_defaults(func=approve)
 
-    srv = sub.add_parser("serve", help="MCP server over stdio: granular read tools (D101)")
+    ask_p = sub.add_parser("ask", help="one consult over the hub, printed as JSON (spends model tokens)")
+    ask_p.add_argument("question")
+    ask_p.add_argument("--eval-arm", default=None, help="label stamped on run.eval_arm")
+    ask_p.set_defaults(func=ask)
+
+    srv = sub.add_parser("serve",help="MCP server over stdio: granular read tools (D101)")
     srv.set_defaults(func=serve)
 
     sts = sub.add_parser("status", help="per-dependency readiness as JSON; never creates or migrates the hub")
