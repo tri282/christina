@@ -361,8 +361,13 @@ def resume_hub(tmp_path):
     c.close()
 
 
-def resume_ingest(tmp_path, conn, *, run_id, thread_id, provider, resumed_from=None, crash=False):
+def resume_ingest(tmp_path, conn, *, run_id, thread_id, provider, resumed_from=None, crash=False,
+                  edit_source: bool = False):
     path = paper_html(tmp_path)
+    if edit_source:
+        # D149 test: same target path, different bytes - the resumed run's own re-fetch (F12) must
+        # see this, not the original bytes `paper_html` just regenerated.
+        path.write_text(path.read_text(encoding="utf-8") + "<p>edited after the first run</p>", encoding="utf-8")
     executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider},
                         ledger=BudgetLedger(BUDGET))
     start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
@@ -448,6 +453,20 @@ def test_ingest_section_records_the_final_status_of_every_section(tmp_path, resu
     assert [r["status"] for r in rows] == ["extracted", "extracted", "held", *["extracted"] * 3]
     # The checkpoint the rows were derived from is the FIRST run's thread, not this run's id.
     assert {r["checkpoint_ref"] for r in rows} == {"run-a"}
+
+
+def test_resume_refuses_when_the_source_changed_since_the_first_run(tmp_path, resume_hub):
+    """D149: a resume past the fan-out (here, killed at persist) re-enters at `START` with a fresh
+    input, so `fetch` re-reads the source; a changed source must refuse rather than re-anchor the
+    old run's `section_results`."""
+    crashed_first_run(tmp_path, resume_hub, OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3))
+    papers_before = resume_hub.execute("SELECT count(*) AS n FROM paper").fetchone()["n"]
+
+    with pytest.raises(ValueError, match="source changed"):
+        resume_ingest(tmp_path, resume_hub, run_id="run-b", thread_id="run-a",
+                      provider=OrderedFake([0.0] * (2 * SECTIONS)), resumed_from="run-a", edit_source=True)
+
+    assert resume_hub.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] == papers_before
 
 
 def test_a_crash_inside_the_fan_out_does_not_re_pay_for_the_workers_that_finished(tmp_path, resume_hub):

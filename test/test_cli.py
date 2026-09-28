@@ -476,6 +476,47 @@ def test_ingest_refuses_an_unknown_parent_run(approval, monkeypatch):
     assert _run_count(conn) == runs
 
 
+def test_ingest_terminated_by_sigterm_exits_143_and_closes_the_row_failed(approval, monkeypatch):
+    """D148: a killed ingest tells the truth - `status='failed'`, `ended_at` set, exit 143 - instead
+    of `serve`'s `SystemExit(0)`/`completed` shape, which would relabel a kill as success."""
+    conn, _consult_id, _launched, _idle = approval
+    run_id = "d" * 32
+    previous = signal.getsignal(signal.SIGTERM)
+
+    async def killed_run_ingest(state, conn, executor, **_kwargs):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return state  # unreached: the signal handler raises before this returns
+
+    monkeypatch.setattr(cli, "run_ingest", killed_run_ingest)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["ingest", "1706.03762", "--max-steps", "1", "--max-wall-s", "1", "--max-tokens", "1",
+                 "--run-id", run_id])
+
+    assert exc_info.value.code == 143
+    row = get_run(conn, run_id)
+    assert row["status"] == "failed"
+    assert row["ended_at"] is not None
+    # the handler is restored in a `finally`, not left installed past this run
+    assert signal.getsignal(signal.SIGTERM) == previous
+
+
+def test_resume_refuses_a_run_whose_target_differs_before_start_run(approval, monkeypatch):
+    """D149: a mistyped `--resume` target is refused before any network, before a new `run` row -
+    exit 2, not a fetch that discovers the mismatch only after paying for it."""
+    conn, _consult_id, _launched, _idle = approval
+    _fake_ingest(monkeypatch)
+    run_id = "e" * 32
+    assert cli.main(["ingest", "1706.03762", "--max-steps", "1", "--max-wall-s", "1", "--max-tokens", "1",
+                     "--run-id", run_id]) == 0
+    runs = _run_count(conn)
+
+    assert cli.main(["ingest", "1706.99999", "--max-steps", "1", "--max-wall-s", "1", "--max-tokens", "1",
+                     "--resume", run_id]) == 2
+    assert _run_count(conn) == runs
+
+
 def test_the_spawn_only_ingest_flags_are_hidden_from_help(capsys):
     with pytest.raises(SystemExit):
         cli.main(["ingest", "--help"])

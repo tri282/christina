@@ -212,6 +212,10 @@ async def run_ingest(
         # pending, not whether results exist — `aget_state` already applies the pending writes, so a
         # results check cannot tell a finished fan-out from an interrupted one.
         snapshot = await app.aget_state(config)
+        # D149: the fresh `RunState` has no `sha256`; the resumed run's value lives in the snapshot.
+        checkpointed_sha256 = snapshot.values.get("sha256") if snapshot.values else None
+        if checkpointed_sha256:
+            state.expected_sha256 = checkpointed_sha256
         result = await app.ainvoke(
             None if FANOUT_NODE in (snapshot.next or ()) else state, config=config
         )

@@ -115,10 +115,20 @@ def ingest(args: argparse.Namespace) -> int:
     # only when the tool's target is byte-identical to this (docs/03-security-model.md §IV).
     executor.operator_target = target
     conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
-    if args.resume is not None and get_run(conn, args.resume) is None:
-        logger.error("no run %s in this hub; nothing to resume", args.resume)
-        conn.close()
-        return 2
+    if args.resume is not None:
+        resumed_run = get_run(conn, args.resume)
+        if resumed_run is None:
+            logger.error("no run %s in this hub; nothing to resume", args.resume)
+            conn.close()
+            return 2
+        # D149: refused before `start_run` and before any network.
+        if resumed_run["target"] != target:
+            logger.error(
+                "run %s was ingesting %r, not %r; refusing to resume under a different target",
+                args.resume, resumed_run["target"], target,
+            )
+            conn.close()
+            return 2
     if args.run_id is not None and get_run(conn, args.run_id) is not None:
         logger.error("run %s already exists in this hub; refusing to reuse its id", args.run_id)
         conn.close()
@@ -145,6 +155,14 @@ def ingest(args: argparse.Namespace) -> int:
 
         executor.on_step = persist_step
         status = "failed"
+
+        def on_sigterm(signum: int, frame: object) -> None:
+            # D148: `run` has no error column, so the signal is logged; `finally` closes the row.
+            # SIGINT keeps Python's default handler (`P0-F44`).
+            logger.warning("ingest %s terminated by signal %d", run_id, signum)
+            raise SystemExit(128 + signum)
+
+        previous_sigterm = signal.signal(signal.SIGTERM, on_sigterm)
         try:
             state = asyncio.run(
                 run_ingest(
@@ -158,11 +176,15 @@ def ingest(args: argparse.Namespace) -> int:
                 )
             )
             status = state.status
+        except SystemExit:
+            status = "failed"
+            raise
         except Exception as exc:
             logger.exception("ingest failed")
             state.error = str(exc)
             status = "failed"
         finally:
+            signal.signal(signal.SIGTERM, previous_sigterm)
             audit = audit_paper(conn, state.paper_id, run_id=run_id, new_entities=state.new_entities) \
                 if state.paper_id is not None else None
             finish_run(

@@ -127,6 +127,9 @@ async def fetch(
 
     state.sha256 = hashlib.sha256(data).hexdigest()
     state.local_path = str(path)
+    if state.expected_sha256 is not None and state.sha256 != state.expected_sha256:
+        # D149: checkpointed `section_results` are keyed to the old bytes; never re-anchor them.
+        raise ValueError(f"source changed since run {state.thread_id}; start a fresh ingest")
     logger.info(
         "fetched %s as %s, %d bytes, sha256 %s",
         state.target, state.source_format, len(data), state.sha256[:12],

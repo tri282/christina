@@ -100,6 +100,8 @@ class RunState:
     #: this run's (D2, §VIII.4); empty means "use run_id".
     thread_id: str = ""
     sha256: str = ""
+    #: D149: on a resume, the checkpointed run's `sha256`; `fetch` refuses a mismatch. `None` fresh.
+    expected_sha256: str | None = None
     #: Where the bytes are on disk: the operator's file, or the arXiv download's cache entry.
     local_path: str = ""
     title: str = ""
