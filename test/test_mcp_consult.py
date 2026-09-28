@@ -163,7 +163,7 @@ def test_output_json_has_the_d109_shape(monkeypatch, hub):
         assertions=[Assertion(text="a", tag="hub-grounded", citations=[0])],
         citations=[Citation(span_id=1, claim_id=None, quote="a", resolves=True, issued=True, valid=True)],
     )
-    output = mcp_consult._output_json(result, partial=False)
+    output = mcp_consult._output_json(result, partial=False, out_of_scope_attempts=0)
     assert output["question"] == "q"
     assert output["answer_untrusted"] is True
     assert output["assertions"] == [{"idx": 0, "text": "a", "tag": "hub-grounded", "citations": [0]}]
@@ -245,6 +245,28 @@ def test_ask_hub_reports_gap_when_the_budget_trips_before_any_evidence(monkeypat
     assert result["trace"]["degradation_rung"] == "GAP"
     assert result["trace"]["partial"] is True
     assert result["citations"] == []
+    assert result["trace"]["out_of_scope_attempts"] == 0
+
+
+def test_ask_hub_counts_out_of_scope_attempts_on_trace_and_output_json(monkeypatch, full_hub):
+    """H2: a worker naming a tool its node does not hold is counted, on the response and the row."""
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    shell_call = {"function": {"name": "run_shell", "arguments": '{"command": "echo hi"}'}}
+    cheap = ScriptedProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
+            _response(tool_calls=[shell_call]),
+        ]
+    )
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=ScriptedProvider([]))
+    settings = _FakeSettings(consult_max_steps=2, consult_max_usd="")
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    result = asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+
+    assert result["trace"]["out_of_scope_attempts"] == 1
+    row = conn.execute("SELECT output_json FROM run WHERE id = ?", (result["trace"]["run_id"],)).fetchone()
+    assert json.loads(row["output_json"])["out_of_scope_attempts"] == 1
 
 
 def test_ask_hub_aborts_model_unavailable_on_a_fatal_provider_failure(monkeypatch, full_hub):

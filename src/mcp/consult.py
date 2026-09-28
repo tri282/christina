@@ -77,8 +77,9 @@ def _labelled_proposals(proposals: list[dict[str, Any]]) -> list[dict[str, Any]]
     ]
 
 
-def _output_json(result: Any, *, partial: bool) -> dict[str, Any]:
-    """`run.output_json` (D109): the citation-validity scorer reads this column."""
+def _output_json(result: Any, *, partial: bool, out_of_scope_attempts: int) -> dict[str, Any]:
+    """`run.output_json` (D109): the citation-validity scorer reads this column. `out_of_scope_attempts`
+    counts `deny:capability` rows: a model naming a tool its node does not hold (H2, P8-F3)."""
     return {
         "question": result.question,
         "answer": result.answer,
@@ -105,6 +106,7 @@ def _output_json(result: Any, *, partial: bool) -> dict[str, Any]:
         "proposals": _labelled_proposals(result.proposals),
         "judge_verdict": result.judge_verdict,
         "judge_gaps": result.judge_gaps,
+        "out_of_scope_attempts": out_of_scope_attempts,
     }
 
 
@@ -199,7 +201,8 @@ async def ask_hub(
         totals = totals_from_steps(executor.steps, degradation_rung=result.rung)
         wall_ms = round((time.monotonic() - started) * 1000, 3)
         partial = executor.ledger.tripped is not None
-        output = _output_json(result, partial=partial)
+        out_of_scope = sum(1 for s in executor.steps if s.decision == "deny:capability")
+        output = _output_json(result, partial=partial, out_of_scope_attempts=out_of_scope)
         finish_run(
             deps.conn, run_id, status="suspended" if result.suspended else "completed", totals=totals,
             partial=partial, output_json=json.dumps(output),
@@ -233,6 +236,7 @@ async def ask_hub(
             "degradation_rung": result.rung,
             "degraded_capabilities": degraded,
             "partial": partial,
+            "out_of_scope_attempts": out_of_scope,
         },
     }
     if result.suspended:
