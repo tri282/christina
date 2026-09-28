@@ -63,7 +63,7 @@ class FindingRow:
 
 def load_labeled_gold(gold_path: Path, adjudications: frozenset[str] | None) -> tuple[list[GoldClaim], str | None]:
     """The D65-shape gold claims (idea units, D62's `idea: null`) plus the file's `gold_version`."""
-    gold, _dedupe_candidates = load_gold(gold_path, adjudications)
+    gold, _dedupe_candidates = load_gold(gold_path, adjudications, cluster_only_ok=True)
     gold_version = json.loads(gold_path.read_text(encoding="utf-8")).get("gold_version")
     return gold, gold_version
 
@@ -187,7 +187,7 @@ def load_committed_findings(conn, run_id: str) -> tuple[int | None, list[Finding
         support_ids = [
             r[0] for r in conn.execute("SELECT claim_id FROM finding_claim WHERE finding_id = ?", (fid,))
         ]
-        starts = [starts_by_id[cid] for cid in support_ids if starts_by_id.get(cid) is not None]
+        starts = [v for cid in support_ids if (v := starts_by_id.get(cid)) is not None]
         findings.append(FindingRow(
             finding_id=fid, kind=kind, role=role, text=text,
             claim_indices=[local_index[cid] for cid in support_ids if cid in local_index],
@@ -206,7 +206,7 @@ def load_committed_findings(conn, run_id: str) -> tuple[int | None, list[Finding
 
 def sweep_findings_to_rows(output: dict, claim_texts: list[str], char_starts: list[int | None]) -> list[FindingRow]:
     """`output_json["findings"]` (source a) into `FindingRow`s. `claim_indices` as today (D64)."""
-    rows = []
+    rows: list[FindingRow] = []
     for f in output.get("findings", []):
         indices = f.get("claim_indices", [])
         starts = [char_starts[i] for i in indices if i < len(char_starts) and char_starts[i] is not None]

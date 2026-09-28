@@ -12,7 +12,9 @@ from typing import Any
 
 #: Bumped when the report's shape changes. au2: `claim_byte_inequality` classifies by cause
 #: (edge_punct/whitespace/unicode/other; au3 combines layout folds) instead of one flat count+id list.
-AUDIT_VERSION = "au3"
+#: au4 (D145): the whitespace bucket also drops a space beside a math symbol, the unicode bucket
+#: also folds hyphen variants.
+AUDIT_VERSION = "au4"
 
 #: Mirrors `src.ingest.consolidate_rules.NEGATION_CONTRAST_MARKERS`/`polarity_drift` (D52): `src/hub/`
 #: imports nothing outside itself (see `write._resolve_finding`'s own mirror of the same rule), so
@@ -30,6 +32,27 @@ _EDGE_PUNCTUATION = " \t\n\r.,;:!?\"'()[]{}<>«»‘’“”–—-"
 
 #: Mirrors `src.ingest.anchor._WHITESPACE`: any run of whitespace is one join point (D127 audit).
 _WHITESPACE = re.compile(r"\s+")
+
+#: Mirrors `src.ingest.anchor._MATH_SYMBOLS`/`_HYPHENS` (D90, D145): `src/hub/` imports nothing
+#: outside itself, so these two folds are recomputed locally rather than imported across the layer
+#: (same rule as `_NEGATION_CONTRAST_MARKERS` above). `test_audit_folds_mirror_anchor_folds` keeps
+#: the two copies from drifting apart.
+_MATH_SYMBOLS = frozenset("√^=+-*/()[]{}·×∑Σ∏<>≤≥|")
+_HYPHENS = str.maketrans({"‐": "-", "‑": "-", "‒": "-", "−": "-"})
+
+
+def _fold_math_spaces(text: str) -> str:
+    """Drop a space adjacent to a math symbol (D90); diagnostic-only mirror, no offset map needed."""
+    out = []
+    last = len(text) - 1
+    for index, char in enumerate(text):
+        if char == " " and (
+            (index > 0 and text[index - 1] in _MATH_SYMBOLS)
+            or (index < last and text[index + 1] in _MATH_SYMBOLS)
+        ):
+            continue
+        out.append(char)
+    return "".join(out)
 
 
 def _normalize(text: str) -> str:
@@ -189,13 +212,16 @@ def _classify_byte_inequality(claim_text: str, doc_slice: str) -> str:
         return "edge_punct"
 
     def layout(text: str) -> str:
-        return _WHITESPACE.sub(" ", text).strip(_EDGE_PUNCTUATION)
+        folded = _fold_math_spaces(_WHITESPACE.sub(" ", text))
+        return _WHITESPACE.sub(" ", folded).strip(_EDGE_PUNCTUATION)
 
     if layout(claim_text) == layout(doc_slice):
         return "whitespace"
-    if unicodedata.normalize("NFKC", layout(claim_text)).lower() == unicodedata.normalize(
-        "NFKC", layout(doc_slice)
-    ).lower():
+
+    def unicode_fold(text: str) -> str:
+        return unicodedata.normalize("NFKC", layout(text)).lower().translate(_HYPHENS)
+
+    if unicode_fold(claim_text) == unicode_fold(doc_slice):
         return "unicode"
     return "other"
 

@@ -6,10 +6,12 @@ from dataclasses import replace
 
 import pytest
 
-from src.hub.audit import AUDIT_VERSION, audit_paper
+from src.hub.audit import AUDIT_VERSION, _classify_byte_inequality, audit_paper
 from src.hub.db import open_hub
 from src.hub.models import FindingInput
 from src.hub.write import persist
+from src.ingest.anchor import _HYPHENS as _ANCHOR_HYPHENS
+from src.ingest.anchor import _MATH_SYMBOLS as _ANCHOR_MATH_SYMBOLS
 from test.test_write import record
 
 BUSY_TIMEOUT_MS = 5_000
@@ -155,3 +157,31 @@ def test_claim_byte_inequality_other_is_classified_and_ids_reported(conn):
     conn.commit()
     byte_ineq = audit_paper(conn, paper_id)["claim_byte_inequality"]
     assert byte_ineq == {"total": 1, "edge_punct": 0, "whitespace": 0, "unicode": 0, "other": 1, "other_ids": [claim_id]}
+
+
+def test_audit_folds_mirror_anchor_folds():
+    """D145: `src.hub.audit`'s local mirror of `src.ingest.anchor`'s math-symbol set and hyphen
+    translation table must stay byte-identical to the copy `locate()` uses, since the two are
+    kept as separate constants by the `src/hub/` layer rule (F6) rather than imported."""
+    from src.hub.audit import _HYPHENS, _MATH_SYMBOLS
+
+    assert _MATH_SYMBOLS == _ANCHOR_MATH_SYMBOLS
+    assert _HYPHENS == _ANCHOR_HYPHENS
+
+
+def test_classify_byte_inequality_math_space_is_whitespace():
+    """D145, id 804 (paper 17): a line break inside a formula splits a math symbol from its
+    operand with a space; folded away by au4's math-space fold, joining `whitespace`."""
+    assert _classify_byte_inequality("√\ndk", "√dk") == "whitespace"
+
+
+def test_classify_byte_inequality_math_symbol_gap_with_extra_space_is_whitespace():
+    """D145, id 644 (paper 15): a math-alphanumeric slice with a stray space beside `/` folds to
+    `whitespace` once the math-space fold runs before the unicode fold."""
+    assert _classify_byte_inequality("\U0001d441 /\U0001d440", "\U0001d441/\U0001d440") == "whitespace"
+
+
+def test_classify_byte_inequality_hyphen_variant_is_unicode():
+    """D145, ids 1046/1047/1055 (paper 20): a non-ASCII hyphen (U+2011) folds to `-` under au4's
+    hyphen translation, applied after NFKC + lower, joining `unicode`."""
+    assert _classify_byte_inequality("well‑known", "well-known") == "unicode"
