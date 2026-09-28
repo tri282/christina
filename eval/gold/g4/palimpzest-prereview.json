@@ -1,0 +1,475 @@
+{
+  "slug": "palimpzest",
+  "reviewer": "agent (fable, blind to findings, D144)",
+  "date": "2026-09-27",
+  "items": [
+    {
+      "claim_id": 703,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i03",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "g33 precedent: 'large space of optimizations is the core feature' was rejected as generic; 703 is the abstract's version of the same sentence, no estimation or policy content."
+    },
+    {
+      "claim_id": 704,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i03",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "g32 precedent: a purpose sentence naming the three axes with no mechanism; g53 was accepted only because it names sample data and logical+physical planning."
+    },
+    {
+      "claim_id": 705,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i04",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "g05/g47 class: unmeasured value claim ('no additional work from the user'); g21's content is 'automatically compute an implementation', which 705 does not state."
+    },
+    {
+      "claim_id": 706,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i10",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i10",
+      "status": "agree",
+      "reason": "Abstract restatement of the headline numbers; the operator kept three restatements of this result in i10."
+    },
+    {
+      "claim_id": 707,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Identical to g01, operator reject."
+    },
+    {
+      "claim_id": 709,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "g16 class motivation framing."
+    },
+    {
+      "claim_id": 710,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Motivation for policies; g14/g16 class."
+    },
+    {
+      "claim_id": 711,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "g16 class."
+    },
+    {
+      "claim_id": 713,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i04",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i04",
+      "status": "agree",
+      "reason": "The relational-algebra half is g18's programming model; the library half alone would be g19 (null). Low confidence shared."
+    },
+    {
+      "claim_id": 715,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i05",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "operator",
+      "reason": "Verbatim g08, which the operator excluded as 'collapse -> g07'. Collapsed claims were excluded from g1-g3 gold (relabel review: 'none of them is a gold claim'). Whether a prior collapse binds as reject in g4 or converts to the target's idea under D65 is the operator's call. My reading: excluded stays excluded."
+    },
+    {
+      "claim_id": 716,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Figure 2 caption; worksheet caption rule."
+    },
+    {
+      "claim_id": 717,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Figure 2 caption."
+    },
+    {
+      "claim_id": 718,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Figure 2 caption; the i03 content it restates is already carried by g04."
+    },
+    {
+      "claim_id": 719,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Identical to g13, operator reject."
+    },
+    {
+      "claim_id": 722,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i04",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "One-line data-model fact with no claim content (missed-14 'just a fact' class); the typed-schema content is already carried by g18 and g07."
+    },
+    {
+      "claim_id": 723,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i04",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "Generic dataflow statement true of any query system (g34/g35 genericness rulings); g18 already carries the programming model."
+    },
+    {
+      "claim_id": 724,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i04",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "operator",
+      "reason": "Verbatim g21, operator 'collapse -> g06'. Same collapse-semantics question as 715."
+    },
+    {
+      "claim_id": 727,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i03",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i03",
+      "status": "agree",
+      "reason": "'(near) Pareto-optimal implementations that meet user preferences' states the optimizer's target; more content than g32."
+    },
+    {
+      "claim_id": 729,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Step narration keyed to figure lines."
+    },
+    {
+      "claim_id": 730,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "g34/g35 content."
+    },
+    {
+      "claim_id": 731,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Step narration; candidate generation alone is not i03 content."
+    },
+    {
+      "claim_id": 732,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "Continuation of the step-3 narration (731); 'includes decisions such as model choice and prompt generation' states no mechanism. Model selection itself is carried by 752."
+    },
+    {
+      "claim_id": 734,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i06",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i06",
+      "status": "agree",
+      "reason": "Independence lets per-operator estimates compose."
+    },
+    {
+      "claim_id": 739,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Same narration class as 731."
+    },
+    {
+      "claim_id": 741,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i08",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i08",
+      "status": "agree",
+      "reason": "Per-operator evaluation against the champion plan."
+    },
+    {
+      "claim_id": 742,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i03",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "operator",
+      "reason": "g31 with a longer extent, operator 'collapse -> g04'. Same collapse-semantics question as 715."
+    },
+    {
+      "claim_id": 743,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Identical to g32, operator reject."
+    },
+    {
+      "claim_id": 744,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Fragment; the operator ended g27 as reject, not edit, and g4 has no edit verdict."
+    },
+    {
+      "claim_id": 746,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Identical to g34, operator reject."
+    },
+    {
+      "claim_id": 747,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i09",
+      "status": "agree",
+      "reason": "Named optimization; missed-11 (convert reordering, also logical) sits in i09."
+    },
+    {
+      "claim_id": 748,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i09",
+      "status": "agree",
+      "reason": "Mechanism of 747."
+    },
+    {
+      "claim_id": 751,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "g35 class."
+    },
+    {
+      "claim_id": 752,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i09",
+      "status": "agree",
+      "reason": "Model selection mechanism; menu item per the operator's one-menu-idea ruling."
+    },
+    {
+      "claim_id": 753,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "Hedged rationale ('It might be fine to ...'), g13 class intuition sentence; the mechanism is already in 752."
+    },
+    {
+      "claim_id": 754,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i09",
+      "status": "agree",
+      "reason": "Code synthesis definition; missed-12 is in i09."
+    },
+    {
+      "claim_id": 756,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i09",
+      "status": "agree",
+      "reason": "Code synthesis mechanism."
+    },
+    {
+      "claim_id": 757,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i09",
+      "status": "agree",
+      "reason": "Prompt marshaling definition; missed-13 is in i09."
+    },
+    {
+      "claim_id": 759,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "'based on these considerations' has no referent in the extent (g27 'what is this' ruling) and the rest is a g32-class purpose sentence."
+    },
+    {
+      "claim_id": 760,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i09",
+      "status": "agree",
+      "reason": "Input token reduction definition; g39 (the measured trim) stays in i10."
+    },
+    {
+      "claim_id": 761,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i09",
+      "status": "agree",
+      "reason": "Mechanism example for 760; 'significantly' is unmeasured but the mechanism is the content."
+    },
+    {
+      "claim_id": 762,
+      "draft_verdict": "null",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "operator",
+      "reason": "Verbatim g40, operator 'collapse -> g41'. Same collapse-semantics question as 715; if collapses convert, the draft's null is the right target."
+    },
+    {
+      "claim_id": 764,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i10",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "g46 precedent: the 'second experimental claim' sentence was excluded as a collapse into its finding; 764 is the sibling 'first experimental claim', its finding is g38. Follows the collapse question (715) if the operator converts collapses to ideas."
+    },
+    {
+      "claim_id": 765,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "null",
+      "review_idea": null,
+      "status": "disagree",
+      "reason": "Prototype implementation fact conditioning the results, missed-15 class (models tested, accepted null); it names the menu but states no optimization content, and says four where 764 says three."
+    },
+    {
+      "claim_id": 767,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i10",
+      "review_verdict": "idea",
+      "review_idea": "palimpzest-i10",
+      "status": "agree",
+      "reason": "Consequence of g42 in the PLAN 1 explanation; g42 and g39 are in i10."
+    },
+    {
+      "claim_id": 770,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Identical to missed-14, operator reject."
+    },
+    {
+      "claim_id": 775,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Identical to g43, operator exclude."
+    },
+    {
+      "claim_id": 776,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Transition sentence."
+    },
+    {
+      "claim_id": 778,
+      "draft_verdict": "reject",
+      "draft_idea": null,
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Fragment, g50 class."
+    },
+    {
+      "claim_id": 779,
+      "draft_verdict": "null",
+      "draft_idea": null,
+      "review_verdict": "null",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Policy definition that Table 2 measures; missed-17/19 setup precedent."
+    },
+    {
+      "claim_id": 780,
+      "draft_verdict": "null",
+      "draft_idea": null,
+      "review_verdict": "null",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Same as 779."
+    },
+    {
+      "claim_id": 781,
+      "draft_verdict": "null",
+      "draft_idea": null,
+      "review_verdict": "null",
+      "review_idea": null,
+      "status": "agree",
+      "reason": "Same as 779."
+    },
+    {
+      "claim_id": 782,
+      "draft_verdict": "idea",
+      "draft_idea": "palimpzest-i09",
+      "review_verdict": "reject",
+      "review_idea": null,
+      "status": "operator",
+      "reason": "Verbatim g47, operator 'collapse -> missed-16' (the g1 agent draft had rejected it as unquantified). Same collapse-semantics question as 715."
+    }
+  ]
+}

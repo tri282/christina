@@ -4,6 +4,8 @@ no_idea, unjudgeable, over the D65 `idea` gold shape. One hand-built case per co
 
 from __future__ import annotations
 
+from typing import Any
+
 from eval.cluster_score import score_digest
 from eval.score_recall import Anchor, GoldClaim
 
@@ -46,7 +48,7 @@ CLAIM_TEXTS = [
 ]
 # Sentence F (g5, idea i3) is never extracted: i3 stays unreachable.
 
-COMMON = {
+COMMON: dict[str, Any] = {
     "paper_id": 1, "run_id": "r1", "claim_texts": CLAIM_TEXTS, "doc_text": DOC_TEXT,
     "source_format": SOURCE_FORMAT, "paper_sha256": SHA, "gold_version": "g2",
 }
@@ -105,3 +107,19 @@ def test_reject_counts_pass_through_when_given() -> None:
     result = score_digest([[0]], GOLD, **COMMON, reject_counts={"overlap_dropped": 2})
     assert result.overlap_dropped == 2
     assert result.verbatim_mismatch is None
+
+
+def test_g4_member_makes_an_unjudgeable_finding_judgeable() -> None:
+    """D144: a `v7-reanchor` member added over the unmatched hub claim gives its finding an idea."""
+    finding = [[4]]
+    before = score_digest(finding, GOLD, **COMMON)
+    doc = DOC_TEXT + " Unrelated nonsense."
+    start = doc.index("Unrelated nonsense.")
+    added = GoldClaim(
+        gold_id="g6", text="Unrelated nonsense.", merge_group=None,
+        anchors=[Anchor(source_format=SOURCE_FORMAT, paper_sha256=SHA, char_start=start, char_end=start + 19)],
+        idea="i2",
+    )
+    after = score_digest(finding, [*GOLD, added], **{**COMMON, "doc_text": doc, "gold_version": "g4"})
+    assert before.unjudgeable == 1
+    assert after.unjudgeable == 0

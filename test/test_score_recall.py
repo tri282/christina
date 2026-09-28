@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -14,6 +17,7 @@ from eval.score_recall import (
     build_clusters,
     coverage_status,
     fidelity_status,
+    load_gold,
 )
 
 
@@ -118,3 +122,20 @@ def test_merge_group_and_dedupe_candidate_union() -> None:
     clusters = build_clusters(blind, dedupe)
     assert len(clusters) == 1
     assert set(clusters[0]) == {"b04", "b25c", "b30", "b32"}
+
+
+def _gold_file(tmp_path: Path, **header: str) -> Path:
+    path = tmp_path / "gold.json"
+    path.write_text(json.dumps({"gold_version": "g4", **header, "claims": []}), encoding="utf-8")
+    return path
+
+
+def test_load_gold_refuses_cluster_only_gold_by_default(tmp_path: Path) -> None:
+    path = _gold_file(tmp_path, consumer="cluster_score only; never a score_recall / D76 term (D144)")
+    with pytest.raises(ValueError, match="cluster_score-only"):
+        load_gold(path)
+    assert load_gold(path, cluster_only_ok=True) == ([], [])
+
+
+def test_load_gold_accepts_gold_without_a_consumer_restriction(tmp_path: Path) -> None:
+    assert load_gold(_gold_file(tmp_path)) == ([], [])

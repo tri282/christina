@@ -1,0 +1,673 @@
+{
+ "slug": "test-time-compute",
+ "reviewer": "agent (fable, blind to findings, D144)",
+ "date": "2026-09-27",
+ "items": [
+  {
+   "claim_id": 596,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 597,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i04",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i04",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 600,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i03",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i03",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 601,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 602,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i05 if captions are admitted; reject otherwise."
+  },
+  {
+   "claim_id": 603,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i05 if captions are admitted."
+  },
+  {
+   "claim_id": 604,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i06 if captions are admitted."
+  },
+  {
+   "claim_id": 605,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i06 if captions are admitted."
+  },
+  {
+   "claim_id": 606,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i06 if captions are admitted."
+  },
+  {
+   "claim_id": 607,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 608,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i09",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i09",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 609,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i07",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i07",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 610,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i04",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i04",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 615,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i06",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i06",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 616,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "disagree",
+   "reason": "R6: prepositional-phrase extent (\"by augmenting the given prompt with...\") has no subject or verb, so no proposition; 615/691 are intact clauses, this is not. Content is b07 framing, nothing lost."
+  },
+  {
+   "claim_id": 617,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "disagree",
+   "reason": "R6: same as 616, \"by sampling multiple candidates ... and performing surgery\" is a phrase, not a proposition."
+  },
+  {
+   "claim_id": 618,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 623,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 628,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 629,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i07",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i07",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 631,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i11",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i11",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 632,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i11",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i11",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 633,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 634,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 636,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 637,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 640,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i03",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i03",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 641,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i03",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i03",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 642,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 643,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 644,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 645,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i03",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i03",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 646,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i03",
+   "status": "disagree",
+   "reason": "Consistency with 645: 645 is the lead-in with no content of its own, 646 is the one-line definition of lookahead (rollouts sharpen the PRM step value); b09c precedent puts the search definition in i03. Either both in i03 or 645 null too."
+  },
+  {
+   "claim_id": 647,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 648,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 652,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 653,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 654,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 655,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 656,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 657,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 658,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i07",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i07",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 659,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i07",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i07",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 661,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i05 if captions are admitted (restates b24a)."
+  },
+  {
+   "claim_id": 664,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i02",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i02",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 665,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i02",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i02",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 666,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i02",
+   "status": "disagree",
+   "reason": "b08b (the intro sentence on the finetuning data recipe) sits in i02 by the operator-confirmed g1 merge m08; 666 is that recipe as actually done (64 parallel samples, post-hoc multi-turn rollouts). Counter-precedent: b16/b18a null (method choices)."
+  },
+  {
+   "claim_id": 667,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i02",
+   "status": "disagree",
+   "reason": "Same as 666: pairing correct answers with incorrect-answer context is the revision finetuning recipe that b08b states at intro level."
+  },
+  {
+   "claim_id": 668,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 669,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 670,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 671,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 672,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i02",
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy, and the drafter's admission ground does not hold: the body sentence after 671 (\"as we sample longer chains ... pass@1 at each step gradually improves\", with 671 saying chains run past the four trained-on steps) states the same result. Under R5 as written this is a reject like the other 11; if captions are admitted it goes to i02 (or a new unit for the revision model's measured behaviour, as the drafter notes). The body sentence itself is neither a candidate nor in gold, so admission decides whether this result is in gold at all."
+  },
+  {
+   "claim_id": 673,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i09 if captions are admitted (restates s07)."
+  },
+  {
+   "claim_id": 674,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 675,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 677,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 678,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i05 if captions are admitted (restates b30)."
+  },
+  {
+   "claim_id": 679,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 680,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i09",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i09",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 682,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i05",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i05",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 683,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 684,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i06",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i06",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 685,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 686,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 687,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 688,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i06 if captions are admitted."
+  },
+  {
+   "claim_id": 689,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "operator",
+   "reason": "Caption policy (R5). Would take i06 if captions are admitted (restates s10)."
+  },
+  {
+   "claim_id": 691,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i06",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i06",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 693,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i04",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i04",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 695,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i06",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i06",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 696,
+   "draft_verdict": "reject",
+   "draft_idea": null,
+   "review_verdict": "reject",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 701,
+   "draft_verdict": "null",
+   "draft_idea": null,
+   "review_verdict": "null",
+   "review_idea": null,
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  },
+  {
+   "claim_id": 702,
+   "draft_verdict": "idea",
+   "draft_idea": "test-time-compute-i07",
+   "review_verdict": "idea",
+   "review_idea": "test-time-compute-i07",
+   "status": "agree",
+   "reason": "same verdict reached independently"
+  }
+ ]
+}

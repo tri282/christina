@@ -84,7 +84,7 @@ def _norm(text: str) -> str:
 
 
 def load_gold(
-    path: Path, adjudications: frozenset[str] | None = None
+    path: Path, adjudications: frozenset[str] | None = None, *, cluster_only_ok: bool = False
 ) -> tuple[list[GoldClaim], list[DedupeCandidate]]:
     """Gold claims in the requested adjudication classes, plus the `dedupe_candidates` clusters.
 
@@ -93,6 +93,9 @@ def load_gold(
     paper, 48 `accept` plus 1 `edit` - so scoring it needs the class named explicitly.
     """
     data = json.loads(path.read_text(encoding="utf-8"))
+    # D144: `g4` credits v7 extraction by construction, so it may never feed a recall/D76 term.
+    if data.get("consumer", "").startswith("cluster_score only") and not cluster_only_ok:
+        raise ValueError(f"{path}: gold {data.get('gold_version')} is cluster_score-only (D144)")
     wanted = adjudications if adjudications is not None else frozenset({"blind"})
     blind = [
         GoldClaim(
