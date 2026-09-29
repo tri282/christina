@@ -441,16 +441,44 @@ def serve(args: argparse.Namespace) -> int:
         status = "running"
         terminated: list[int] = []
 
-        def on_sigterm(signum: int, frame: object) -> None:
+        def close_session(final_status: str) -> None:
+            if conn is not None:
+                finish_run(conn, run_id, status=final_status, totals=totals_from_steps(executor.steps), partial=False)
+                set_issued_ids(conn, run_id, dump_issued_ids(executor.issued_ids))
+
+        def exit_on_signal(signum: int) -> None:
+            # Runs as a loop callback, between task steps, so no hub statement is in flight. The
+            # SDK's stdin reader thread cannot be cancelled while the client holds the pipe open,
+            # so the run is closed here and the process exits hard (P2-F4, P8 serve spin).
+            terminated.append(signum)
+            try:
+                close_session("completed")
+                if conn is not None:
+                    conn.close()
+            except Exception:
+                logger.exception("serve: closing the session run on signal failed")
+            finally:
+                logging.shutdown()
+                os._exit(0)
+
+        def on_signal_before_loop(signum: int, frame: object) -> None:
             terminated.append(signum)
             raise SystemExit(0)
 
-        # Claude Code ends a stdio server with SIGTERM, not always a clean EOF; without this the
-        # finally below never runs and the session run stays `running` with no totals (P2-F4).
-        signal.signal(signal.SIGTERM, on_sigterm)
-        signal.signal(signal.SIGINT, on_sigterm)
+        async def serve_until_signal() -> None:
+            loop = asyncio.get_running_loop()
+            for signum in (signal.SIGTERM, signal.SIGINT):
+                loop.add_signal_handler(signum, exit_on_signal, signum)
+            await mcp_serve(executor)
+
+        # Claude Code ends a stdio server with SIGTERM, not always a clean EOF (P2-F4). Before the
+        # loop runs, a plain handler raising SystemExit is safe; once it runs, the loop's handler
+        # replaces it, since SystemExit raised inside a task step is swallowed into the SDK task
+        # group's cancellation and waits forever on the stdin reader.
+        signal.signal(signal.SIGTERM, on_signal_before_loop)
+        signal.signal(signal.SIGINT, on_signal_before_loop)
         try:
-            asyncio.run(mcp_serve(executor))
+            asyncio.run(serve_until_signal())
             status = "completed"
         except Exception:
             logger.exception("serve failed")
@@ -458,13 +486,8 @@ def serve(args: argparse.Namespace) -> int:
         finally:
             if terminated and status == "running":
                 status = "completed"
-            if conn is not None:
-                finish_run(conn, run_id, status=status, totals=totals_from_steps(executor.steps), partial=False)
-                set_issued_ids(conn, run_id, dump_issued_ids(executor.issued_ids))
+            close_session(status)
             if terminated:
-                # The signal surfaces wrapped in the SDK's task group, and its stdin reader thread
-                # stays blocked on fd 0, holding the interpreter open at shutdown. The run is
-                # finished; exit hard.
                 if conn is not None:
                     conn.close()
                 logging.shutdown()

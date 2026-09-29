@@ -36,6 +36,25 @@ def test_eval_arm_label_is_fixed():
 _ROOT = Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(autouse=True)
+def _reap_children(monkeypatch: pytest.MonkeyPatch):
+    """A child left behind by a failed `wait` keeps running after the test; kill it at teardown."""
+    spawned: list[subprocess.Popen] = []
+    real_popen = subprocess.Popen
+
+    class _Tracked(real_popen):  # type: ignore[misc, valid-type]
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            spawned.append(self)
+
+    monkeypatch.setattr(subprocess, "Popen", _Tracked)
+    yield
+    for proc in spawned:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
 def _serve(hub: Path, *calls: tuple[str, dict], extra_env: dict[str, str] | None = None) -> tuple[subprocess.Popen[str], list[dict]]:
     """Start `serve`, initialize, make each tool call; return the process and the call responses."""
     env = dict(os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000", CHRISTINA_RETRIEVER_LIMIT="10")
