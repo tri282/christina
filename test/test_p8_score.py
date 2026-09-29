@@ -15,6 +15,7 @@ from eval.p8_score import (
     score_column,
     slice_c_ids,
     slice_membership,
+    upstreams_by_route,
     valid_citation_rate,
 )
 from src.hub.models import RunStep
@@ -186,3 +187,15 @@ def test_embed_unavailable_rate_over_search_hub_attempts(full_hub):  # noqa: F81
     _consult(conn, "r3", tool="model.complete:cheap", error=None)
     rate = embed_unavailable_rate(conn, ["r1", "r2", "r3"])
     assert rate == {"embed_unavailable": 1, "search_hub_attempts": 2, "rate": 0.5}
+
+
+def test_a_denied_or_failed_model_row_is_not_an_upstream():
+    """A budget-denied `synthesize` never reached a provider, so its NULL is not a second host
+    (the grid's first chunk halted on exactly this, `P8-F16` part 4)."""
+    steps = [
+        {"tool": "model.complete:cheap", "upstream": "Google", "decision": "allow", "error": None},
+        {"tool": "model.complete:deep", "upstream": None, "decision": "deny:budget:tokens", "error": None},
+        {"tool": "model.complete:deep", "upstream": None, "decision": "allow", "error": "transport"},
+        {"tool": "search_hub", "upstream": None, "decision": "allow", "error": None},
+    ]
+    assert upstreams_by_route(steps) == {"complete": {"Google"}}

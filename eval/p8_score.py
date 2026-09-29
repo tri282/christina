@@ -43,11 +43,12 @@ _ROUTES = {"model.complete": "complete", "model.embed": "embed"}
 
 def upstreams_by_route(steps: Iterable[Any]) -> dict[str, set[str | None]]:
     """Distinct `upstream` per route over `model.complete*` and `model.embed` rows only; tool rows
-    are never routed. NULL counts as one value (`D161` iv: an unrouted Baseten route stamps none)."""
+    are never routed. NULL counts as one value (`D161` iv: an unrouted Baseten route stamps none).
+    Only calls that reached a provider count: a denied or failed row never had an upstream."""
     out: dict[str, set[str | None]] = {}
     for s in steps:
         route = _ROUTES.get(s["tool"].partition(":")[0])
-        if route is not None:
+        if route is not None and s["decision"].startswith("allow") and s["error"] is None:
             out.setdefault(route, set()).add(s["upstream"])
     return out
 

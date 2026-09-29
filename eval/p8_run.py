@@ -211,7 +211,7 @@ def _column_usd(conn: sqlite3.Connection, parent_run_id: str, labels: list[str])
 
 def _column_upstreams(conn: sqlite3.Connection, parent_run_id: str, label: str) -> dict[str, set[str | None]]:
     steps = conn.execute(
-        "SELECT s.tool, s.upstream FROM run_step s JOIN run r ON r.id = s.run_id "
+        "SELECT s.tool, s.upstream, s.decision, s.error FROM run_step s JOIN run r ON r.id = s.run_id "
         "WHERE r.kind = 'consult' AND r.parent_run_id = ? AND r.eval_arm = ?",
         (parent_run_id, label),
     ).fetchall()
