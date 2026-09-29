@@ -43,11 +43,15 @@ def test_an_unknown_provider_is_refused_rather_than_defaulted():
         _binding("cohere", "openai/gpt-oss-120b", BASE_URL, "system")
 
 
-def test_openrouter_binding_carries_the_landed_embed_limits_and_is_metered():
-    """D161: only the embed row is landed in 8b; the Sonnet row is 8d's."""
+def test_openrouter_binding_carries_the_landed_limits_and_is_metered():
+    """D161, A5 Q11: embed and Sonnet rows."""
     bound = _binding("openrouter", "qwen/qwen3-embedding-8b", "https://openrouter.ai/api/v1", "system")
     assert (bound.rpm, bound.tpm, bound.rpd) == (60, 200_000, 200)
     assert bound.metered is True
+    sonnet = _binding("openrouter", "anthropic/claude-sonnet-5", "https://openrouter.ai/api/v1", "system")
+    assert (sonnet.rpm, sonnet.tpm, sonnet.rpd) == (30, 400_000, 200)
+    assert (sonnet.caps.structured_output, sonnet.caps.tool_calling) == ("native", "native")
+    assert bound.caps.structured_output == "none"
 
 
 def test_an_openrouter_model_without_published_limits_is_refused():

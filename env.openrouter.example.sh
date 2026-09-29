@@ -3,15 +3,13 @@
 export CHRISTINA_PROVIDER=openrouter
 export CHRISTINA_PROVIDER_BASE_URL=https://openrouter.ai/api/v1
 export CHRISTINA_API_KEY="$OPENROUTER_API_KEY"
-# PLACEHOLDER until 8d reads OpenRouter's catalogue (D161): both tiers route to Sonnet, model id
-# unverified. Do not bind this file's provider until 8d lands the id, caps and rate-card row.
-export CHRISTINA_TIER_DEEP_MODEL=anthropic/claude-sonnet-PLACEHOLDER
-export CHRISTINA_TIER_CHEAP_MODEL=anthropic/claude-sonnet-PLACEHOLDER
-# Sonnet's wire role is unmeasured on this route pending 8d's probe; `system` is the OpenAI-shape
-# default until then. Restate on any model swap (P4pre-F5).
+# D161: both tiers route to Sonnet, id read from OpenRouter's catalogue (P8-F5).
+export CHRISTINA_TIER_DEEP_MODEL=anthropic/claude-sonnet-5
+export CHRISTINA_TIER_CHEAP_MODEL=anthropic/claude-sonnet-5
+# `system` followed on this route (P8-F5). Restate on any model swap (P4pre-F5).
 export CHRISTINA_TIER_DEEP_AUTHORITY_ROLE=system
 export CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE=system
-export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-20.json
+export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-28.json
 export CHRISTINA_TEMPERATURE=0
 export CHRISTINA_MAX_OUTPUT_TOKENS=8000
 export CHRISTINA_SECTION_CHAR_FLOOR=500
@@ -22,12 +20,11 @@ export CHRISTINA_CHECKPOINT_PATH=data/hub/checkpoints.db
 export CHRISTINA_FANOUT_LIMIT=4
 export CHRISTINA_CONSOLIDATION_RULES_VERSION=cr5
 export CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS=16000
-# D161 iii: reasoning-effort behaviour on this route is unmeasured pending 8d's probe; '' sends no
-# field (byte-identical request).
-export CHRISTINA_REASONING_EFFORT=
-# D161: `{"order": ["anthropic"], "allow_fallbacks": false}` pins the route to Anthropic's own
-# infrastructure, no fallback host.
-export CHRISTINA_PROVIDER_ROUTING='{"order": ["anthropic"], "allow_fallbacks": false}'
+# D161 iii: reasoning tokens reported and differ between '' and medium on this route (P8-F5).
+export CHRISTINA_REASONING_EFFORT=medium
+# D161 (amended 2026-09-29, P8-F5): pinned to Google Vertex global, a ZDR endpoint with native
+# structured output; no fallback host.
+export CHRISTINA_PROVIDER_ROUTING='{"order": ["google-vertex/global"], "allow_fallbacks": false, "zdr": true}'
 export CHRISTINA_BUSY_TIMEOUT_MS=5000
 export CHRISTINA_USER_AGENT="christina/0.1 (+https://github.com/tri282)"
 export CHRISTINA_LOG_LEVEL=INFO

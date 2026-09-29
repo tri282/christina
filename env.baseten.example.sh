@@ -12,7 +12,7 @@ export CHRISTINA_TIER_CHEAP_MODEL=deepseek-ai/DeepSeek-V4-Flash-0731
 # tier's `system` is unmeasured. Restate both on any model swap.
 export CHRISTINA_TIER_DEEP_AUTHORITY_ROLE=developer
 export CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE=system
-export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-20.json
+export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-28.json
 export CHRISTINA_TEMPERATURE=0
 # 5000 truncated an extract response on identical input (P1-F5). 8000 is under the model ceiling and
 # raises the reservation, which lowers C_eff: see P1-F4's table.

@@ -24,7 +24,7 @@ from src.providers.pricing import RateCard
 from src.providers.registry import (
     BASETEN_CAPS,
     GROQ_CAPS,
-    OPENROUTER_EMBED_CAPS,
+    OPENROUTER_CAPS,
     Binding,
     baseten_limits,
     build_provider,
@@ -80,15 +80,12 @@ def _binding(
             bills_reservation=False,
         )
     if provider == "openrouter":
-        # D161: only the embed model's row is landed in 8b (OPENROUTER_LIMITS), so only an embed
-        # binding can build here; the Sonnet row and its own caps land at 8d step 1.
         rpm, tpm, rpd = openrouter_limits(model)
         return Binding(
-            provider=provider, model=model, base_url=base_url, caps=OPENROUTER_EMBED_CAPS,
+            provider=provider, model=model, base_url=base_url, caps=OPENROUTER_CAPS[model],
             authority_role=authority_role,
             rpm=rpm, tpm=tpm, rpd=rpd, metered=True,
-            # PENDING (D161 residual): billing shape unmeasured until the S4 probe; metered like
-            # Baseten (actual usage, not the reservation) pending that read.
+            # P8-F5: OpenRouter's `usage.cost` equals the card priced at actual tokens, 9/9 calls.
             bills_reservation=False,
             routing=routing,
         )

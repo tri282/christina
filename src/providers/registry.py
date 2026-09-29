@@ -53,9 +53,8 @@ BASETEN_LIMITS: dict[str, tuple[int, int]] = {
 }
 
 
-#: OpenRouter caps for the embed binding only (D155/D161): `complete()` is never called on it, so
-#: the chat-shaped fields are placeholders. The Sonnet row and its own caps land at 8d step 1, read
-#: from the catalogue, not copied from here.
+#: OpenRouter caps for the embed binding (D155/D161): `complete()` is never called on it, so the
+#: chat-shaped fields are placeholders.
 OPENROUTER_EMBED_CAPS = Capabilities(
     structured_output="none",
     tool_calling="none",
@@ -65,11 +64,27 @@ OPENROUTER_EMBED_CAPS = Capabilities(
     rate_limit_signal="reset_header",
 )
 
+#: Sonnet on the pinned Vertex route: structured output and tool calls measured native by the 8d
+#: probe, context and output limits from the catalogue (P8-F5).
+OPENROUTER_SONNET_CAPS = Capabilities(
+    structured_output="native",
+    tool_calling="native",
+    streaming=False,
+    max_context_tokens=1_000_000,
+    max_output_tokens=128_000,
+    rate_limit_signal="reset_header",
+)
+
+OPENROUTER_CAPS: dict[str, Capabilities] = {
+    "qwen/qwen3-embedding-8b": OPENROUTER_EMBED_CAPS,
+    "anthropic/claude-sonnet-5": OPENROUTER_SONNET_CAPS,
+}
+
 #: Per-model (rpm, tpm, rpd), OpenRouter's own published/accepted ceilings (D161, D37) - a model
-#: absent here cannot be bound. Only the embed row is landed in 8b; the Sonnet row is 8d's (its
-#: model id is unverified until the catalogue read at P8-S4).
+#: absent here cannot be bound.
 OPENROUTER_LIMITS: dict[str, tuple[int, int, int]] = {
     "qwen/qwen3-embedding-8b": (60, 200_000, 200),  # A5 Q11, operator-accepted 2026-09-28
+    "anthropic/claude-sonnet-5": (30, 400_000, 200),  # A5 Q11; id read from the catalogue (P8-F5)
 }
 
 
