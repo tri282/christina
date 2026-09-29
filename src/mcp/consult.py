@@ -30,6 +30,7 @@ from src.mcp.models import GRANULAR_SCHEMAS
 from src.mediation.budget import TrajectoryBudget
 from src.mediation.executor import CallFailed
 from src.mediation.trace import totals_from_steps
+from src.mediation.wiring import bind_retriever
 from src.mediation.wiring import build as build_wiring
 from src.prompts.registry import prompt_set_version
 from src.settings import Settings
@@ -62,6 +63,7 @@ def graph_knobs(settings: Settings) -> dict[str, Any]:
         "fanout_limit": settings.consult_fanout_limit,
         "propose_max_output_tokens": settings.consolidate_max_output_tokens,
         "max_proposals": settings.consult_max_proposals,
+        "plan_query_cap": settings.consult_plan_query_cap,
     }
 
 
@@ -111,13 +113,15 @@ def _output_json(result: Any, *, partial: bool, out_of_scope_attempts: int) -> d
 
 
 async def ask_hub(
-    args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool = False, eval_arm: str | None = None,
+    args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool = False, plan_driven: bool = False,
+    eval_arm: str | None = None,
 ) -> dict[str, Any]:
     """Raises `CallFailed` for a keyless (D107) or hub-unreadable session, so the one row this call
     writes on the caller's own run carries the reason - no consult run is opened for either.
 
-    `single_pass` is the eval-only arm (O5): a keyword no MCP argument can reach, set only by an
-    in-process eval driver, and stamped on `run.eval_arm` and `config_version`.
+    `single_pass` and `plan_driven` are the eval-only arms (O5, P8-D2): keywords no MCP argument can
+    reach, set only by an in-process eval driver, and stamped on `run.eval_arm` and `config_version`.
+    A caller passes at most one.
 
     `eval_arm` (D132) is stamped verbatim onto `run.eval_arm` when given (the arm A driver passes
     `"A"`); it never reaches `config_version`, which stays the plain `consult` id - the label is not
@@ -142,6 +146,7 @@ async def ask_hub(
         tier_deep_authority_role=settings.tier_deep_authority_role,
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, budget=budget, dry_run=False,
+        provider_routing=settings.provider_routing,
     )
     executor = wiring.executor
     executor.schemas |= GRANULAR_SCHEMAS
@@ -150,6 +155,17 @@ async def ask_hub(
     #: D112: only a consult executor binds a loop threshold; an ingest executor's stays None and
     #: decide() step 4 does not apply to it.
     executor.loop_n = settings.consult_loop_n
+
+    # D155: the arm this consult answers over. `serve` never reaches here (it stays FTS5, D101/
+    # D107 unaffected); only ask_hub's own executor binds a dense retriever and its embed provider.
+    bind_retriever(
+        executor, conn=deps.conn, retriever=settings.retriever,
+        embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,
+        embed_api_key=settings.embed_api_key.get_secret_value() if settings.embed_api_key else None,
+        embed_routing=settings.embed_routing,
+        rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
+    )
+    assert executor.retriever is not None  # bind_retriever always sets it
 
     # Settings.from_env already required provider, both tier models and the key, and deps.conn is
     # not None past the guard above, so every readiness axis but budget is already established.
@@ -162,12 +178,15 @@ async def ask_hub(
             target="question:" + hashlib.sha256(question.encode("utf-8")).hexdigest()[:16],
             config_version=(
                 settings.config_version("consult", single_pass=True) if single_pass
+                else settings.config_version("consult", plan_driven=True) if plan_driven
                 else settings.config_version("consult")
             ),
             prompt_set_version=prompt_set_version("consult"),
-            code_rev=deps.code_rev, rate_card=wiring.rate_card, retriever="fts5",
+            code_rev=deps.code_rev, rate_card=wiring.rate_card, retriever=executor.retriever.name,
             parent_run_id=deps.session_run_id,
-            eval_arm=eval_arm if eval_arm is not None else ("single_pass" if single_pass else None),
+            eval_arm=eval_arm if eval_arm is not None else (
+                "single_pass" if single_pass else "plan_driven" if plan_driven else None
+            ),
         )
 
         def persist_step(row: RunStep) -> None:
@@ -181,6 +200,7 @@ async def ask_hub(
             async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_path) as saver:
                 result = await run_consult(
                     question, executor, readiness=snapshot, checkpointer=saver, single_pass=single_pass,
+                    plan_driven=plan_driven,
                     **graph_knobs(settings),
                 )
         except ConsultAborted as exc:

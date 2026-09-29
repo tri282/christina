@@ -1,0 +1,62 @@
+# OpenRouter binding (P8-D3, D161). Source it, do not commit a key. The real key stays in the
+# shell/.env: OPENROUTER_API_KEY is mapped into the names Settings expects.
+export CHRISTINA_PROVIDER=openrouter
+export CHRISTINA_PROVIDER_BASE_URL=https://openrouter.ai/api/v1
+export CHRISTINA_API_KEY="$OPENROUTER_API_KEY"
+# PLACEHOLDER until 8d reads OpenRouter's catalogue (D161): both tiers route to Sonnet, model id
+# unverified. Do not bind this file's provider until 8d lands the id, caps and rate-card row.
+export CHRISTINA_TIER_DEEP_MODEL=anthropic/claude-sonnet-PLACEHOLDER
+export CHRISTINA_TIER_CHEAP_MODEL=anthropic/claude-sonnet-PLACEHOLDER
+# Sonnet's wire role is unmeasured on this route pending 8d's probe; `system` is the OpenAI-shape
+# default until then. Restate on any model swap (P4pre-F5).
+export CHRISTINA_TIER_DEEP_AUTHORITY_ROLE=system
+export CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE=system
+export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-20.json
+export CHRISTINA_TEMPERATURE=0
+export CHRISTINA_MAX_OUTPUT_TOKENS=8000
+export CHRISTINA_SECTION_CHAR_FLOOR=500
+export CHRISTINA_SECTION_CHAR_CEILING=6000
+export CHRISTINA_RETRIEVER_LIMIT=10
+export CHRISTINA_HUB_PATH=data/hub/hub.db
+export CHRISTINA_CHECKPOINT_PATH=data/hub/checkpoints.db
+export CHRISTINA_FANOUT_LIMIT=4
+export CHRISTINA_CONSOLIDATION_RULES_VERSION=cr5
+export CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS=16000
+# D161 iii: reasoning-effort behaviour on this route is unmeasured pending 8d's probe; '' sends no
+# field (byte-identical request).
+export CHRISTINA_REASONING_EFFORT=
+# D161: `{"order": ["anthropic"], "allow_fallbacks": false}` pins the route to Anthropic's own
+# infrastructure, no fallback host.
+export CHRISTINA_PROVIDER_ROUTING='{"order": ["anthropic"], "allow_fallbacks": false}'
+export CHRISTINA_BUSY_TIMEOUT_MS=5000
+export CHRISTINA_USER_AGENT="christina/0.1 (+https://github.com/tri282)"
+export CHRISTINA_LOG_LEVEL=INFO
+
+# Consult knobs (D111), unchanged from the Baseten column.
+export CHRISTINA_CONSULT_SUBQUESTION_CAP=3
+# P8-D2 [reasoned]: the plan-driven arm's per-sub-question query cap.
+export CHRISTINA_CONSULT_PLAN_QUERY_CAP=3
+export CHRISTINA_CONSULT_LOOP_N=3
+export CHRISTINA_CONSULT_WORKER_MAX_TURNS=6
+export CHRISTINA_CONSULT_MAX_PROPOSALS=3
+export CHRISTINA_CONSULT_FANOUT_LIMIT=4
+export CHRISTINA_CONSULT_MAX_STEPS=72
+export CHRISTINA_CONSULT_MAX_WALL_S=180
+export CHRISTINA_CONSULT_MAX_TOKENS=120000
+# D162 (overturned on the value, kept on the shape): 0.50 on every column, so the token ceiling
+# trips first here too.
+export CHRISTINA_CONSULT_MAX_USD=0.50
+export CHRISTINA_INGEST_MAX_STEPS=65
+export CHRISTINA_INGEST_MAX_WALL_S=1000
+export CHRISTINA_INGEST_MAX_TOKENS=225000
+export CHRISTINA_INGEST_MAX_USD=0.06
+
+# Dense retrieval (P8-D4, D155, D169). Set CHRISTINA_RETRIEVER=fts5 to keep this column on FTS5;
+# embed_* are required only when it is 'dense' (index Gap 2).
+export CHRISTINA_RETRIEVER=dense
+export CHRISTINA_EMBED_MODEL=qwen/qwen3-embedding-8b
+export CHRISTINA_EMBED_BASE_URL=https://openrouter.ai/api/v1
+# D169: the pinned OpenRouter -> DeepInfra route (the P6-F13 pin), ZDR, no fallback - the only
+# route the live embedding path is scoped to run over.
+export CHRISTINA_EMBED_ROUTING='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}'
+export CHRISTINA_EMBED_API_KEY="$OPENROUTER_API_KEY"

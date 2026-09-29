@@ -187,6 +187,9 @@ class Response:
     parsed: dict[str, Any] | None = None
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     degraded_capabilities: list[str] = field(default_factory=list)
+    #: The host a router actually served the call from (D161), `None` off a router or when the
+    #: routed provider omitted it. Set the same way `Embeddings.upstream` already is.
+    upstream: str | None = None
 
 
 @runtime_checkable
@@ -206,4 +209,11 @@ class ModelProvider(Protocol):
         The budget lease needs this BEFORE the call, and only the adapter holds the rate card. None
         means no rate-card row, which under a `max_usd` ceiling is a deny, never a pass (D12).
         """
+        ...
+
+    async def embed(self, texts: list[str], *, routing: dict[str, Any] | None = None) -> Embeddings: ...
+
+    def estimate_notional_embed(self, texts: list[str]) -> float | None:
+        """Notional USD for an embed batch that has not happened yet, or None when unpriced. The
+        same pre-call pricing `estimate_notional` gives `model.complete*` (D156)."""
         ...

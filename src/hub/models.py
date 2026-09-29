@@ -179,6 +179,12 @@ class RunStep:
     degraded_capability: str | None = None
     latency_ms: float | None = None
     error: str | None = None
+    #: Canonical `json.dumps` bytes of the tool args, granular READ tools' allow rows only (D160).
+    args_json: str | None = None
+    #: `["kind:ref_id", ...]` in returned rank order, `search_hub` allow rows only.
+    result_refs: str | None = None
+    #: Router-reported upstream host, router calls only.
+    upstream: str | None = None
 
 
 @dataclass(frozen=True)

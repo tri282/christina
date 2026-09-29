@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from src.mediation.wiring import BASETEN_RPD, GROQ_RPD, _binding
+from src.hub.db import open_hub
+from src.hub.write import persist
+from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.executor import Executor
+from src.mediation.wiring import BASETEN_RPD, GROQ_RPD, _binding, bind_retriever
 from src.providers.registry import CapabilityMismatch
+from test.test_write import record
 
 BASE_URL = "https://inference.baseten.co/v1"
 
@@ -35,4 +40,81 @@ def test_a_baseten_model_without_published_limits_is_refused():
 
 def test_an_unknown_provider_is_refused_rather_than_defaulted():
     with pytest.raises(ValueError, match="no binding for provider"):
-        _binding("openrouter", "openai/gpt-oss-120b", BASE_URL, "system")
+        _binding("cohere", "openai/gpt-oss-120b", BASE_URL, "system")
+
+
+def test_openrouter_binding_carries_the_landed_embed_limits_and_is_metered():
+    """D161: only the embed row is landed in 8b; the Sonnet row is 8d's."""
+    bound = _binding("openrouter", "qwen/qwen3-embedding-8b", "https://openrouter.ai/api/v1", "system")
+    assert (bound.rpm, bound.tpm, bound.rpd) == (60, 200_000, 200)
+    assert bound.metered is True
+
+
+def test_an_openrouter_model_without_published_limits_is_refused():
+    with pytest.raises(CapabilityMismatch, match="no published rpm/tpm/rpd"):
+        _binding("openrouter", "anthropic/claude-sonnet-PLACEHOLDER", "https://openrouter.ai/api/v1", "system")
+
+
+def test_openrouter_binding_carries_its_routing_object():
+    routing = {"order": ["deepinfra"], "allow_fallbacks": False, "zdr": True}
+    bound = _binding(
+        "openrouter", "qwen/qwen3-embedding-8b", "https://openrouter.ai/api/v1", "system", routing=routing,
+    )
+    assert bound.routing == routing
+
+
+def test_a_non_openrouter_binding_never_carries_routing():
+    """Groq and Baseten are not routed: `routing` is accepted for call-shape uniformity and dropped."""
+    bound = _binding("groq", "openai/gpt-oss-20b", "https://api.groq.com/openai/v1", "system", routing={"order": ["x"]})
+    assert bound.routing is None
+
+
+# --- bind_retriever (D155): what a consult executor's `run.retriever` stamps --------------------
+
+def _executor(conn) -> Executor:
+    budget = TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None)
+    return Executor(run_id="r1", providers={}, ledger=BudgetLedger(budget), hub_conn=conn)
+
+
+def test_bind_retriever_fts5_never_touches_the_embed_slot(tmp_path):
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    persist(conn, record())
+    ex = _executor(conn)
+    bind_retriever(
+        ex, conn=conn, retriever="fts5", embed_model=None, embed_base_url=None,
+        embed_api_key=None, embed_routing=None, rate_card_path="pricing/2026-09-15.json",
+        user_agent="christina/0.1",
+    )
+    assert ex.retriever.name == "fts5"
+    assert "embed" not in ex.providers
+    assert ex.embed_routing is None
+    conn.close()
+
+
+def test_bind_retriever_dense_binds_the_embed_slot_and_stamps_the_vec_name(tmp_path):
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    persist(conn, record())
+    ex = _executor(conn)
+    bind_retriever(
+        ex, conn=conn, retriever="dense", embed_model="qwen/qwen3-embedding-8b",
+        embed_base_url="https://openrouter.ai/api/v1", embed_api_key="k",
+        embed_routing='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}',
+        rate_card_path="pricing/2026-09-15.json", user_agent="christina/0.1",
+    )
+    assert ex.retriever.name == "vec:qwen/qwen3-embedding-8b:claim+method+prose"
+    assert "embed" in ex.providers
+    assert ex.embed_routing == {"order": ["deepinfra"], "allow_fallbacks": False, "zdr": True}
+    conn.close()
+
+
+def test_serve_always_binds_fts5_never_bind_retriever():
+    """D155: `serve` stays untouched - `Fts5Retriever`, no embed key needed (D101/D107). A static
+    check rather than driving the whole stdio server: `bind_retriever` must not even appear in
+    `serve`'s own function body."""
+    import inspect
+
+    from src import cli
+
+    source = inspect.getsource(cli.serve)
+    assert "bind_retriever" not in source
+    assert "Fts5Retriever" in source

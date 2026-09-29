@@ -27,6 +27,8 @@ ENV = {
     "CHRISTINA_CONSOLIDATION_RULES_VERSION": "cr5",
     "CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS": "4096",
     "CHRISTINA_REASONING_EFFORT": "",
+    "CHRISTINA_PROVIDER_ROUTING": "",
+    "CHRISTINA_RETRIEVER": "fts5",
     "CHRISTINA_HUB_PATH": "hub.db",
     "CHRISTINA_CHECKPOINT_PATH": "checkpoints.db",
     "CHRISTINA_BUSY_TIMEOUT_MS": "5000",
@@ -36,6 +38,7 @@ ENV = {
     "CHRISTINA_RATE_CARD_PATH": "pricing/2026-09-15.json",
     "CHRISTINA_FANOUT_LIMIT": "4",
     "CHRISTINA_CONSULT_SUBQUESTION_CAP": "1",
+    "CHRISTINA_CONSULT_PLAN_QUERY_CAP": "3",
     "CHRISTINA_CONSULT_LOOP_N": "3",
     "CHRISTINA_CONSULT_WORKER_MAX_TURNS": "6",
     "CHRISTINA_CONSULT_MAX_PROPOSALS": "3",
@@ -204,3 +207,68 @@ def test_max_usd_a_number_parses():
 def test_max_usd_garbage_is_refused():
     with pytest.raises(ValueError):
         settings(CHRISTINA_CONSULT_MAX_USD="not-a-number")
+
+
+# --- P8-D4/D155/D161: provider_routing, retriever, embed_* -----------------------------------
+
+def test_provider_routing_is_shared_answer_affecting():
+    assert "provider_routing" in ANSWER_AFFECTING_INGEST
+    assert "provider_routing" in ANSWER_AFFECTING_CONSULT
+
+
+def test_config_version_moves_when_provider_routing_changes():
+    routed = settings(CHRISTINA_PROVIDER_ROUTING='{"order": ["anthropic"], "allow_fallbacks": false}')
+    assert settings().config_version("ingest") != routed.config_version("ingest")
+    assert settings().config_version("consult") != routed.config_version("consult")
+
+
+def test_a_keyless_fts5_settings_boots_with_no_embed_fields():
+    """Index Gap 2: embed_* are required only when retriever=dense."""
+    s = settings()
+    assert s.retriever == "fts5"
+    assert s.embed_model is None
+    assert s.embed_api_key is None
+
+
+def test_retriever_is_consult_only_answer_affecting():
+    for name in ("retriever", "embed_model", "embed_base_url", "embed_routing"):
+        assert name in ANSWER_AFFECTING_CONSULT
+        assert name not in ANSWER_AFFECTING_INGEST
+
+
+def test_config_version_moves_when_retriever_changes():
+    dense_env = ENV | {
+        "CHRISTINA_RETRIEVER": "dense",
+        "CHRISTINA_EMBED_MODEL": "qwen/qwen3-embedding-8b",
+        "CHRISTINA_EMBED_BASE_URL": "https://openrouter.ai/api/v1",
+        "CHRISTINA_EMBED_ROUTING": '{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}',
+        "CHRISTINA_EMBED_API_KEY": "embed-secret",
+    }
+    dense = Settings.from_env(dense_env)
+    assert settings().config_version("consult") != dense.config_version("consult")
+    # ingest never reads the retriever, so its config_version is untouched by the switch.
+    assert settings().config_version("ingest") == dense.config_version("ingest")
+
+
+def test_dense_retriever_requires_every_embed_field():
+    dense_env = ENV | {"CHRISTINA_RETRIEVER": "dense"}
+    with pytest.raises(ValueError, match="CHRISTINA_EMBED_MODEL"):
+        Settings.from_env(dense_env)
+
+
+def test_dense_retriever_with_every_embed_field_boots():
+    dense_env = ENV | {
+        "CHRISTINA_RETRIEVER": "dense",
+        "CHRISTINA_EMBED_MODEL": "qwen/qwen3-embedding-8b",
+        "CHRISTINA_EMBED_BASE_URL": "https://openrouter.ai/api/v1",
+        "CHRISTINA_EMBED_ROUTING": '{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}',
+        "CHRISTINA_EMBED_API_KEY": "embed-secret",
+    }
+    s = Settings.from_env(dense_env)
+    assert s.retriever == "dense"
+    assert s.embed_api_key.get_secret_value() == "embed-secret"
+
+
+def test_an_unknown_retriever_is_refused():
+    with pytest.raises(ValueError, match="retriever"):
+        settings(CHRISTINA_RETRIEVER="vec")

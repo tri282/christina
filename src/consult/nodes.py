@@ -51,6 +51,33 @@ PLAN_SCHEMA = {
     "required": ["sub_questions"],
 }
 
+#: The plan-driven arm's tool set (P8-D2): exactly `search_hub`'s `kind` enum, so a query's
+#: `expected_evidence` is passed through only when it names a real filter value.
+KINDS = frozenset({"claim", "method", "prose"})
+
+PLAN_QUERIES_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "sub_questions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "text": {"type": "string"},
+                    "expected_evidence": {
+                        "type": "string", "enum": list(_EVIDENCE_KINDS),
+                    },
+                    "queries": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["text", "expected_evidence", "queries"],
+            },
+        },
+    },
+    "required": ["sub_questions"],
+}
+
 JUDGE_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -213,6 +240,76 @@ async def plan(
     ]
 
 
+async def plan_queries(
+    question: str, executor: Executor, *, cap: int, query_cap: int, temperature: float,
+    max_output_tokens: int,
+) -> list[SubQuestion]:
+    """The plan-driven arm's planner (P8-D2, D129): emits search queries from the question alone -
+    it never sees any hub text, so it holds no tool and no hub-reading capability at all
+    (`D171`). `query_cap` is rendered into the instruction half only to shape the model's output; the
+    hard truncation still happens in code, here and in `retrieve` (design.md §V.2's rule for `plan`,
+    carried over)."""
+    prompt = get_prompt("plan_queries")
+    with scope(node="plan"):
+        try:
+            response = await executor.call(
+                "plan", "model.complete:cheap",
+                {
+                    "messages": prompt.messages({"cap": cap, "query_cap": query_cap}, {"question": question}),
+                    "output_schema": PLAN_QUERIES_SCHEMA,
+                    "max_output_tokens": max_output_tokens,
+                    "temperature": temperature,
+                    "prompt_id": prompt.prompt_id,
+                    "prompt_version": prompt.prompt_version,
+                },
+            )
+        except (Denied, CallFailed) as exc:
+            if isinstance(exc, CallFailed) and exc.fatal:
+                raise
+            logger.warning("plan_queries failed, falling back to the raw question: %s", exc)
+            return [SubQuestion(idx=0, text=question, expected_evidence="claim", queries=[question])]
+
+    parsed = response.parsed or {}
+    items = [
+        item for item in parsed.get("sub_questions") or []
+        if item.get("expected_evidence") in _EVIDENCE_KINDS
+        and [q for q in item.get("queries") or [] if isinstance(q, str) and q]
+    ]
+    if not items:
+        return [SubQuestion(idx=0, text=question, expected_evidence="claim", queries=[question])]
+    truncated = items[:cap]
+    return [
+        SubQuestion(
+            idx=i, text=item["text"], expected_evidence=item["expected_evidence"],
+            queries=[q for q in item["queries"] if isinstance(q, str) and q],
+        )
+        for i, item in enumerate(truncated)
+    ]
+
+
+async def retrieve(
+    sub_questions: list[SubQuestion], executor: Executor, *, query_cap: int,
+) -> list[WorkerResult]:
+    """The plan-driven arm's model-free retrieval node (P8-D2, `D171`): issues each sub-question's
+    deduped, capped queries through `search_hub` and nothing else - no model call, ever, and no
+    `get_claim`/`get_digest` follow-up, no loop memo (the executor's `retrieve` capability holds only
+    `search_hub`, and `retrieve` never joins `nodes_with_memo`)."""
+    results: list[WorkerResult] = []
+    for sq in sub_questions:
+        seen: set[str] = set()
+        calls: list[ToolCallRecord] = []
+        for q in sq.queries[:query_cap]:
+            if q in seen:
+                continue  # exact duplicates skipped before the call
+            seen.add(q)
+            args: dict[str, Any] = {"query": q}
+            if sq.expected_evidence in KINDS:
+                args["kind"] = sq.expected_evidence
+            calls.append(await _dispatch(executor, sq.idx, "search_hub", args, node="retrieve"))
+        results.append(WorkerResult(idx=sq.idx, sub_question=sq, calls=calls, note=""))
+    return results
+
+
 async def worker(
     sub_question: SubQuestion, executor: Executor, *, temperature: float, max_output_tokens: int,
     max_turns: int,
@@ -313,9 +410,11 @@ def _parse_tool_call(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return name, args
 
 
-async def _dispatch(executor: Executor, worker_idx: int, tool: str, args: dict[str, Any]) -> ToolCallRecord:
+async def _dispatch(
+    executor: Executor, worker_idx: int, tool: str, args: dict[str, Any], *, node: str = "worker",
+) -> ToolCallRecord:
     try:
-        result = await executor.call("worker", tool, args, worker_idx=worker_idx)
+        result = await executor.call(node, tool, args, worker_idx=worker_idx)
     except Denied as exc:
         if exc.decision.decision == "deny:loop":
             raise  # D112: a loop denial ends the worker, it is not a recoverable observation
@@ -323,7 +422,7 @@ async def _dispatch(executor: Executor, worker_idx: int, tool: str, args: dict[s
     except CallFailed as exc:
         if exc.fatal:
             raise
-        return ToolCallRecord(tool=tool, args=args, denied=str(exc))
+        return ToolCallRecord(tool=tool, args=args, denied=str(exc))  # e.g. embed_unavailable (D155)
     return ToolCallRecord(tool=tool, args=args, result=result)
 
 

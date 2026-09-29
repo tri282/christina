@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 from src.providers.contract import AuthorityRole, Capabilities, ModelProvider, Needs
 from src.providers.limits import RateLimiter
@@ -52,6 +53,26 @@ BASETEN_LIMITS: dict[str, tuple[int, int]] = {
 }
 
 
+#: OpenRouter caps for the embed binding only (D155/D161): `complete()` is never called on it, so
+#: the chat-shaped fields are placeholders. The Sonnet row and its own caps land at 8d step 1, read
+#: from the catalogue, not copied from here.
+OPENROUTER_EMBED_CAPS = Capabilities(
+    structured_output="none",
+    tool_calling="none",
+    streaming=False,
+    max_context_tokens=8_192,
+    max_output_tokens=0,
+    rate_limit_signal="reset_header",
+)
+
+#: Per-model (rpm, tpm, rpd), OpenRouter's own published/accepted ceilings (D161, D37) - a model
+#: absent here cannot be bound. Only the embed row is landed in 8b; the Sonnet row is 8d's (its
+#: model id is unverified until the catalogue read at P8-S4).
+OPENROUTER_LIMITS: dict[str, tuple[int, int, int]] = {
+    "qwen/qwen3-embedding-8b": (60, 200_000, 200),  # A5 Q11, operator-accepted 2026-09-28
+}
+
+
 class CapabilityMismatch(RuntimeError):
     """A node needs something the bound adapter cannot do. Raised at build time, never mid-run."""
 
@@ -64,6 +85,17 @@ def baseten_limits(model: str) -> tuple[int, int]:
         raise CapabilityMismatch(
             f"no published rpm/tpm for baseten model {model!r}; read the console table and add a row "
             "to BASETEN_LIMITS before binding it"
+        ) from None
+
+
+def openrouter_limits(model: str) -> tuple[int, int, int]:
+    """(rpm, tpm, rpd) for an OpenRouter model, or a refusal naming what has to be read first."""
+    try:
+        return OPENROUTER_LIMITS[model]
+    except KeyError:
+        raise CapabilityMismatch(
+            f"no published rpm/tpm/rpd for openrouter model {model!r}; read the OpenRouter catalogue "
+            "and add a row to OPENROUTER_LIMITS before binding it"
         ) from None
 
 
@@ -85,6 +117,9 @@ class Binding:
     #: Does the provider's token window charge `prompt + max_tokens` (Groq, D43) or the tokens the
     #: call really used (Baseten, P1-F8)? No default: it changes how much concurrency is reachable.
     bills_reservation: bool
+    #: The router's upstream-preference object (D161), `None` off a router. Only an `openrouter`
+    #: binding sets this; every other provider passes `None`, byte-identical to before D161.
+    routing: dict[str, Any] | None = None
 
 
 def build_provider(
@@ -111,6 +146,7 @@ def build_provider(
         user_agent=user_agent,
         timeout_s=timeout_s,
         metered=binding.metered,
+        routing=binding.routing,
         max_attempts=max_attempts,
     )
 

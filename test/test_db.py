@@ -50,9 +50,19 @@ def _run(conn: sqlite3.Connection, run_id: str = "r1") -> None:
     )
 
 
+# `schema.sql` now bakes in 010's shape too (run_step's three columns, `embedding`); every
+# downgrade-below-v10 fixture strips those first so the later migration steps that re-add them
+# (up through 010) do not collide with a column/table schema.sql already created.
+_STRIP_V10 = """
+DROP TABLE embedding;
+ALTER TABLE run_step DROP COLUMN args_json;
+ALTER TABLE run_step DROP COLUMN result_refs;
+ALTER TABLE run_step DROP COLUMN upstream;
+"""
+
 # `004` inverted: applied after `schema.sql` it yields the v3 shape, so the migration test needs
 # neither a copy of the old schema nor git history.
-_DOWNGRADE_TO_V3 = """
+_DOWNGRADE_TO_V3 = _STRIP_V10 + """
 DROP TABLE finding_claim;
 DROP TABLE finding;
 CREATE TABLE rejects_v3 (
@@ -73,7 +83,7 @@ PRAGMA user_version = 3;
 """
 
 # `005` inverted the same way: applied after `schema.sql` it yields the v4 (tier-based) shape.
-_DOWNGRADE_TO_V4 = """
+_DOWNGRADE_TO_V4 = _STRIP_V10 + """
 DROP INDEX finding_claim_claim_idx;
 DROP TABLE finding_claim;
 DROP TABLE finding;
@@ -270,7 +280,7 @@ def test_a_reader_sees_the_pre_commit_snapshot_while_a_write_is_open(tmp_path):
 # --- migration 004: finding, rejects.kind (P1b B0, C0) ---------------------
 
 def test_fresh_hub_is_at_expected_user_version(conn):
-    assert user_version(conn) == EXPECTED_USER_VERSION == 9
+    assert user_version(conn) == EXPECTED_USER_VERSION == 10
 
 
 def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
@@ -473,7 +483,7 @@ def test_migration_005_accepts_new_reject_kinds_and_refuses_unknown(conn):
 # --- migration 006: finding.title, rejects.kind gains oversize_support (D71, D72) ----------------
 
 # `006` inverted, the same trick as `004`/`005`: applied after `schema.sql` it yields the v5 shape.
-_DOWNGRADE_TO_V5 = """
+_DOWNGRADE_TO_V5 = _STRIP_V10 + """
 ALTER TABLE finding DROP COLUMN title;
 CREATE TABLE rejects_v5 (
     id           INTEGER PRIMARY KEY,
@@ -549,7 +559,7 @@ def test_finding_title_is_not_null(conn):
 
 # `007` inverted: `schema.sql`'s `run` table minus 'session' from the CHECK, at v6. Only `run`
 # differs between v6 and v7 (D99), so no other table needs a downgrade script.
-_DOWNGRADE_TO_V6 = """
+_DOWNGRADE_TO_V6 = _STRIP_V10 + """
 CREATE TABLE run_v6 (
     id                       TEXT    PRIMARY KEY,
     kind                     TEXT    NOT NULL CHECK (kind IN ('ingest', 'consult', 'eval')),
@@ -620,7 +630,7 @@ def test_migration_007_accepts_session_kind_and_preserves_run_and_run_step(tmp_p
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 9
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 10
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
     assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
     migrated.execute(
@@ -645,7 +655,7 @@ def test_migration_008_adds_parent_run_id_without_rebuild(tmp_path):
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 9
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 10
     assert migrated.execute("SELECT parent_run_id FROM run WHERE id = 'r1'").fetchone()[0] is None
     insert = (
         "INSERT INTO run (id, kind, target, started_at, status, config_version, prompt_set_version, "
@@ -673,6 +683,7 @@ def test_migration_009_adds_run_issued_ids_without_rebuild(tmp_path):
         "    parent_run_id            TEXT    REFERENCES run(id)\n);",
     )
     pre.executescript(v8_schema)
+    pre.executescript(_STRIP_V10)
     pre.executescript("PRAGMA user_version = 8;")
     _run(pre, run_id="r1")
     pre.commit()
@@ -680,10 +691,153 @@ def test_migration_009_adds_run_issued_ids_without_rebuild(tmp_path):
     pre.close()
 
     migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 9
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 10
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == row_count_before
     assert migrated.execute("SELECT issued_ids FROM run WHERE id = 'r1'").fetchone()[0] is None
     migrated.execute("UPDATE run SET issued_ids = '{\"paper\": [1]}' WHERE id = 'r1'")
     migrated.commit()
     assert migrated.execute("SELECT issued_ids FROM run WHERE id = 'r1'").fetchone()[0] == '{"paper": [1]}'
     migrated.close()
+
+
+# `010` inverted: v9 shape minus 'embed' from run.kind, minus run_step's three new columns, minus
+# the embedding table. `run_step` needs no rebuild (plain columns), so only `run` is downgraded.
+_DOWNGRADE_TO_V9 = """
+CREATE TABLE run_v9 (
+    id                       TEXT    PRIMARY KEY,
+    kind                     TEXT    NOT NULL CHECK (kind IN ('ingest', 'consult', 'eval', 'session')),
+    target                   TEXT    NOT NULL,
+    started_at               TEXT    NOT NULL,
+    ended_at                 TEXT,
+    status                   TEXT    NOT NULL,
+    steps                    INTEGER NOT NULL DEFAULT 0,
+    proposed_claims          INTEGER NOT NULL DEFAULT 0,
+    proposed_methods         INTEGER NOT NULL DEFAULT 0,
+    proposed_mentions        INTEGER NOT NULL DEFAULT 0,
+    cheap_prompt_tokens      INTEGER NOT NULL DEFAULT 0,
+    cheap_completion_tokens  INTEGER NOT NULL DEFAULT 0,
+    deep_prompt_tokens       INTEGER NOT NULL DEFAULT 0,
+    deep_completion_tokens   INTEGER NOT NULL DEFAULT 0,
+    usd_actual               REAL,
+    usd_notional             REAL,
+    usd_notional_unpriced    INTEGER NOT NULL DEFAULT 0 CHECK (usd_notional_unpriced IN (0, 1)),
+    rate_card                TEXT,
+    config_version           TEXT    NOT NULL,
+    prompt_set_version       TEXT    NOT NULL,
+    code_rev                 TEXT    NOT NULL,
+    retriever                TEXT,
+    degradation_rung         TEXT,
+    partial                  INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0, 1)),
+    resumed_from             TEXT    REFERENCES run(id),
+    eval_arm                 TEXT,
+    output_json              TEXT,
+    parent_run_id            TEXT    REFERENCES run(id),
+    issued_ids               TEXT
+);
+PRAGMA foreign_keys = OFF;
+INSERT INTO run_v9 SELECT
+    id, kind, target, started_at, ended_at, status, steps, proposed_claims, proposed_methods,
+    proposed_mentions, cheap_prompt_tokens, cheap_completion_tokens, deep_prompt_tokens,
+    deep_completion_tokens, usd_actual, usd_notional, usd_notional_unpriced, rate_card,
+    config_version, prompt_set_version, code_rev, retriever, degradation_rung, partial,
+    resumed_from, eval_arm, output_json, parent_run_id, issued_ids
+FROM run;
+DROP TABLE run;
+ALTER TABLE run_v9 RENAME TO run;
+DROP TABLE embedding;
+ALTER TABLE run_step DROP COLUMN args_json;
+ALTER TABLE run_step DROP COLUMN result_refs;
+ALTER TABLE run_step DROP COLUMN upstream;
+PRAGMA foreign_keys = ON;
+PRAGMA user_version = 9;
+"""
+
+
+def test_migration_010_accepts_embed_kind_and_preserves_run_and_run_step(tmp_path):
+    """Gap 1 ruling: run.kind gains 'embed', 007's rebuild shape. run/run_step counts and FK
+    children survive; embedding lands empty; run_step gains args_json/result_refs/upstream."""
+    path = tmp_path / "hub.db"
+    pre = sqlite3.connect(path)
+    pre.row_factory = sqlite3.Row
+    pre.execute("PRAGMA foreign_keys = ON")
+    pre.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    pre.executescript(_DOWNGRADE_TO_V9)
+    assert int(pre.execute("PRAGMA user_version").fetchone()[0]) == 9
+    with pytest.raises(sqlite3.IntegrityError):
+        pre.execute(
+            "INSERT INTO run (id, kind, target, started_at, status, config_version, "
+            "prompt_set_version, code_rev) VALUES ('e1', 'embed', 'qwen/qwen3-embedding-8b', "
+            "'2026-09-28T00:00:00Z', 'running', 'n/a', 'n/a', 'abc')"
+        )
+    pre.rollback()
+    _run(pre, run_id="r1")
+    pre.execute(
+        "INSERT INTO run_step (run_id, seq, node, tool, args_hash, decision, decide_version, "
+        "checks_applied, created_at) VALUES ('r1', 1, 'extract', 'model.complete:deep', 'h1', "
+        "'allow', 'p0.1', 'capability,budget', '2026-09-15T00:00:00Z')"
+    )
+    pre.commit()
+    pre.close()
+
+    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 10
+    assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
+    assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
+    assert migrated.execute("SELECT count(*) FROM embedding").fetchone()[0] == 0
+    assert migrated.execute("PRAGMA foreign_key_check").fetchall() == []
+    migrated.execute(
+        "INSERT INTO run (id, kind, target, started_at, status, config_version, "
+        "prompt_set_version, code_rev) VALUES ('e1', 'embed', 'qwen/qwen3-embedding-8b', "
+        "'2026-09-28T00:00:00Z', 'running', 'n/a', 'n/a', 'abc')"
+    )
+    migrated.commit()
+    assert migrated.execute("SELECT kind FROM run WHERE id = 'e1'").fetchone()[0] == "embed"
+    with pytest.raises(sqlite3.IntegrityError):
+        migrated.execute(
+            "INSERT INTO run (id, kind, target, started_at, status, config_version, "
+            "prompt_set_version, code_rev) VALUES ('e2', 'bogus', 'x', "
+            "'2026-09-28T00:00:00Z', 'running', 'n/a', 'n/a', 'abc')"
+        )
+    migrated.rollback()
+    migrated.execute(
+        "UPDATE run_step SET args_json = '{\"query\":\"x\"}', result_refs = '[\"claim:1\"]', "
+        "upstream = 'anthropic' WHERE run_id = 'r1' AND seq = 1"
+    )
+    migrated.commit()
+    row = migrated.execute("SELECT args_json, result_refs, upstream FROM run_step WHERE run_id = 'r1'").fetchone()
+    assert tuple(row) == ('{"query":"x"}', '["claim:1"]', "anthropic")
+    migrated.close()
+
+
+def test_schema_sql_matches_a_migrated_v9_fixture_ddl(tmp_path):
+    """P8a step 1 verify: `schema.sql` and a migrated v9 fixture agree on every table's columns.
+    Raw DDL text is not compared byte for byte - a rebuilt table's `CREATE TABLE` loses schema.sql's
+    inline comments and gains SQLite's `"run"` quoting, neither a real difference (007 precedent)."""
+    path = tmp_path / "hub.db"
+    pre = sqlite3.connect(path)
+    pre.row_factory = sqlite3.Row
+    pre.execute("PRAGMA foreign_keys = ON")
+    pre.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    pre.executescript(_DOWNGRADE_TO_V9)
+    pre.close()
+
+    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrated_cols = {
+        r["name"]: [c["name"] for c in migrated.execute(f'PRAGMA table_info("{r["name"]}")')]
+        for r in migrated.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+    migrated.close()
+
+    fresh = sqlite3.connect(":memory:")
+    fresh.row_factory = sqlite3.Row
+    fresh.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    fresh_cols = {
+        r["name"]: [c["name"] for c in fresh.execute(f'PRAGMA table_info("{r["name"]}")')]
+        for r in fresh.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+    fresh.close()
+    assert migrated_cols == fresh_cols

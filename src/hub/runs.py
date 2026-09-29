@@ -75,6 +75,7 @@ def append_steps(conn: sqlite3.Connection, steps: Iterable[RunStep]) -> int:
             s.tier, s.model, s.prompt_id, s.prompt_version, s.prompt_tokens, s.completion_tokens,
             int(s.usage_estimated), s.usd_actual, s.usd_notional, s.degraded_capability, s.latency_ms,
             s.error, datetime.now(UTC).isoformat(timespec="seconds"),
+            s.args_json, s.result_refs, s.upstream,
         )
         for s in steps
     ]
@@ -86,8 +87,9 @@ def append_steps(conn: sqlite3.Connection, steps: Iterable[RunStep]) -> int:
         conn.executemany(
             "INSERT INTO run_step (run_id, seq, node, tool, args_hash, worker_idx, decision, decide_version, "
             "checks_applied, tier, model, prompt_id, prompt_version, prompt_tokens, completion_tokens, "
-            "usage_estimated, usd_actual, usd_notional, degraded_capability, latency_ms, error, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "usage_estimated, usd_actual, usd_notional, degraded_capability, latency_ms, error, created_at, "
+            "args_json, result_refs, upstream) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             rows,
         )
         conn.commit()

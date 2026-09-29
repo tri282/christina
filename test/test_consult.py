@@ -14,7 +14,15 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from src.consult.graph import build_graph, pending_proposals, resume_consult
 from src.consult.ladder import Readiness, rung
-from src.consult.nodes import judge, plan, propose, synthesize, worker
+from src.consult.nodes import (
+    judge,
+    plan,
+    plan_queries,
+    propose,
+    retrieve,
+    synthesize,
+    worker,
+)
 from src.consult.scorer import score_citation
 from src.consult.state import SubQuestion
 from src.hub.db import open_hub
@@ -22,7 +30,13 @@ from src.hub.runs import start_run
 from src.hub.write import persist
 from src.mcp.models import GRANULAR_SCHEMAS
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
-from src.mediation.executor import CAPABILITIES, DEFAULT_SCHEMAS, Executor, SpawnConfig
+from src.mediation.executor import (
+    CAPABILITIES,
+    DEFAULT_SCHEMAS,
+    Denied,
+    Executor,
+    SpawnConfig,
+)
 from src.providers.contract import (
     FREE,
     Capabilities,
@@ -516,6 +530,129 @@ def test_single_pass_skips_plan_and_judge_and_always_synthesizes(hub):
     assert result.judge_verdict == "" and result.proposals == [] and not result.suspended
     assert provider.calls == 3
     assert not {s.node for s in ex.steps} & {"plan", "judge", "propose"}
+
+
+# --- plan-driven arm (P8-D2, D171) --------------------------------------------------------------
+
+def test_plan_queries_truncates_to_cap_and_drops_items_with_no_queries():
+    """Both caps are hard truncations in code, not a prompt request (design.md §V.2's `plan` rule,
+    carried over): a sub-question the model returned with no usable query is dropped before the
+    `cap` truncation, same as `plan`'s `expected_evidence` filter."""
+    parsed = {
+        "sub_questions": [
+            {"text": "q0", "expected_evidence": "claim", "queries": ["a", "b"]},
+            {"text": "q1", "expected_evidence": "method", "queries": []},
+            {"text": "q2", "expected_evidence": "prose", "queries": ["c"]},
+            {"text": "q3", "expected_evidence": "claim", "queries": ["d"]},
+        ]
+    }
+    provider = ScriptedProvider([_response(parsed=parsed)])
+    ex = _executor(provider)
+    result = asyncio.run(plan_queries("q", ex, cap=2, query_cap=3, temperature=0.0, max_output_tokens=200))
+    assert [sq.text for sq in result] == ["q0", "q2"]
+    assert [sq.idx for sq in result] == [0, 1]
+    assert result[0].queries == ["a", "b"]
+
+
+def test_plan_queries_falls_back_to_the_raw_question_on_failure():
+    provider = ScriptedProvider([ProviderError("boom")])
+    ex = _executor(provider)
+    result = asyncio.run(
+        plan_queries("original question", ex, cap=3, query_cap=3, temperature=0.0, max_output_tokens=200)
+    )
+    assert len(result) == 1
+    assert result[0].text == "original question"
+    assert result[0].queries == ["original question"]
+
+
+def test_retrieve_dedupes_caps_queries_and_passes_kind_only_for_a_schema_value(hub):
+    conn, *_ = hub
+    ex = _executor(ScriptedProvider([]))
+    ex.hub_conn = conn
+    ex.retriever_limit = 10
+    sub_qs = [
+        # the cap truncates first, then duplicates within that slice are dropped (P8-D2's own
+        # snippet order): "z" never even enters the slice, and the second "x" is dropped from it.
+        SubQuestion(idx=0, text="q0", expected_evidence="claim", queries=["x", "x", "y", "z"]),
+        # 'entity' is not one of search_hub's kind values (D160's schema): no kind arg at all.
+        SubQuestion(idx=1, text="q1", expected_evidence="entity", queries=["w"]),
+    ]
+    results = asyncio.run(retrieve(sub_qs, ex, query_cap=3))
+    assert [c.args["query"] for c in results[0].calls] == ["x", "y"]
+    assert results[0].calls[0].args.get("kind") == "claim"
+    assert "kind" not in results[1].calls[0].args
+    assert {s.tool for s in ex.steps} == {"search_hub"}
+    assert {s.node for s in ex.steps} == {"retrieve"}
+
+
+def test_retrieve_holds_no_capability_but_search_hub():
+    ex = _executor(ScriptedProvider([]))
+    with pytest.raises(Denied) as exc:
+        asyncio.run(ex.call("retrieve", "get_claim", {"id": 1}))
+    assert exc.value.decision.decision == "deny:capability"
+
+    with pytest.raises(Denied) as exc2:
+        asyncio.run(ex.call("retrieve", "model.embed", {"texts": ["x"]}))
+    assert exc2.value.decision.decision == "deny:capability"
+
+
+def test_plan_driven_consult_is_model_free_between_plan_and_judge_and_carries_no_tools(hub):
+    """D171 (A2, the structural test): every plan-driven model call carries no `tools`; the only
+    node that reads hub text is `retrieve`, and it never calls a model at all; zero `worker` rows."""
+    conn, _paper_id, _claim_id, span_id = hub
+    plan_parsed = {
+        "sub_questions": [{"text": "what does it propose?", "expected_evidence": "claim", "queries": ["attention"]}],
+    }
+    synth_parsed = {
+        "assertions": [{"text": "Attention is all you need.", "grounding": "hub-grounded", "citation_indices": [0]}],
+        "citations": [{"span_id": span_id, "claim_id": None, "quote": "Attention is all you need"}],
+    }
+    provider = RecordingProvider(
+        [
+            _response(parsed=plan_parsed),
+            _response(parsed={"verdict": "sufficient", "gaps": []}),
+            _response(parsed=synth_parsed),
+        ]
+    )
+    from src.consult.graph import run_consult
+
+    ex = _executor(provider)
+    ex.hub_conn = conn
+    ex.retriever_limit = 10
+    readiness = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+    result = asyncio.run(
+        run_consult(
+            "what does the paper propose?", ex, subquestion_cap=3, temperature=0.0,
+            plan_max_output_tokens=200, worker_max_output_tokens=200, judge_max_output_tokens=200,
+            synthesize_max_output_tokens=200, worker_max_turns=6, readiness=readiness, fanout_limit=4,
+            propose_max_output_tokens=200, max_proposals=3, checkpointer=InMemorySaver(),
+            plan_driven=True, plan_query_cap=3,
+        )
+    )
+
+    assert result.rung == "FULL"
+    assert provider.calls == 3
+    for req in provider.requests:
+        assert req.tools is None
+    assert not any(s.node == "worker" for s in ex.steps)
+    assert {s.node for s in ex.steps if s.tool == "search_hub"} == {"retrieve"}
+    assert {s.node for s in ex.steps if s.tool.startswith("model.complete")} <= {"plan", "judge", "synthesize"}
+
+
+def test_capabilities_table_is_not_parameterized_by_retriever():
+    """D166 (M3 term): `CAPABILITIES`/`DECIDE_VERSION` do not read `Settings.retriever` at all, so
+    the executor's capability table and decide() are identical under both retrievers by
+    construction - not by a runtime check that could disagree between arms."""
+    import inspect
+
+    from src.mediation import decide as decide_mod
+    from src.mediation.decide import DECIDE_VERSION
+
+    assert CAPABILITIES["worker"] == frozenset(
+        {"model.complete:cheap", "search_hub", "get_span", "get_claim", "get_digest"}
+    )
+    assert DECIDE_VERSION
+    assert "retriever" not in inspect.getsource(decide_mod)
 
 
 def test_run_consult_gaps_on_an_insufficient_judge_with_no_proposals(hub):

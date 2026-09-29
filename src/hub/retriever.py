@@ -6,9 +6,13 @@ run, so arms are never pooled. See docs/02-provider-seam.md.
 
 from __future__ import annotations
 
+import array
+import hashlib
 import json
+import math
 import re
 import sqlite3
+import sys
 from typing import Protocol, runtime_checkable
 
 from src.hub.models import Hit
@@ -142,3 +146,114 @@ class VecRetriever:
             )
             for r in rows
         ]
+
+
+class HubUnavailable(RuntimeError):
+    """Raised by `DenseRetriever` when its snapshot is missing or stale coverage over the live
+    hub (D157: fail closed, never a silent fallback to a narrower result)."""
+
+
+_DENSE_ROWS = """
+SELECT e.kind, e.ref_id, e.paper_id, e.content_sha256, e.vector, e.dims,
+       f.text AS text,
+       s.id AS span_id, s.locator, s.locator_kind
+FROM embedding e
+JOIN spine_fts f ON f.kind = e.kind AND f.paper_id = e.paper_id AND CAST(f.ref_id AS TEXT) = e.ref_id
+LEFT JOIN claim  c ON e.kind = 'claim'  AND c.id = CAST(e.ref_id AS INTEGER)
+LEFT JOIN method m ON e.kind = 'method' AND m.id = CAST(e.ref_id AS INTEGER)
+LEFT JOIN span   s ON s.id = COALESCE(c.span_id, m.span_id)
+WHERE e.model = :model AND e.doc_template = :doc_template
+"""
+
+
+class _DenseRow:
+    __slots__ = ("kind", "locator", "locator_kind", "paper_id", "ref_id", "sha", "span_id", "text", "vec")
+
+    def __init__(self, r: sqlite3.Row, vec: array.array) -> None:
+        self.kind = r["kind"]
+        self.ref_id = str(r["ref_id"])
+        self.paper_id = r["paper_id"]
+        self.sha = r["content_sha256"]
+        self.vec = vec
+        self.text = r["text"]
+        self.span_id = r["span_id"]
+        self.locator = r["locator"]
+        self.locator_kind = r["locator_kind"]
+
+
+class DenseRetriever:
+    """Stdlib cosine search over the hub's `embedding` table (D157). No sqlite extension loaded;
+    the query vector is produced elsewhere (`retrieve.embed`, executor-issued, D155) and handed to
+    `search_vector`. Fails closed - `HubUnavailable` - on any coverage gap between the loaded
+    snapshot and the live spine, checked on every call so a row changed after construction is
+    caught, not served stale.
+    """
+
+    def __init__(self, conn: sqlite3.Connection, model: str, doc_template: str) -> None:
+        if sys.byteorder != "little":
+            raise RuntimeError("DenseRetriever assumes little-endian float32 storage")
+        self._conn = conn
+        self._model = model
+        self._doc_template = doc_template
+        self._rows = self._load()
+        self.name = f"vec:{model}:claim+method+prose"
+
+    def _load(self) -> list[_DenseRow]:
+        rows = self._conn.execute(
+            _DENSE_ROWS, {"model": self._model, "doc_template": self._doc_template}
+        ).fetchall()
+        out = []
+        for r in rows:
+            vec = array.array("f")
+            vec.frombytes(r["vector"])
+            if len(vec) != r["dims"]:
+                raise HubUnavailable(f"embedding dims mismatch for {r['kind']}:{r['ref_id']}")
+            out.append(_DenseRow(r, _normalise(vec)))
+        return out
+
+    def _check_coverage(self) -> None:
+        """Fail closed if the live spine has drifted from the loaded snapshot: a spine row with no
+        matching snapshot entry, or a snapshot row whose sha no longer matches the live text."""
+        live = self._conn.execute(
+            "SELECT kind, paper_id, ref_id, text FROM spine_fts"
+        ).fetchall()
+        snapshot = {(r.kind, r.paper_id, r.ref_id): r.sha for r in self._rows}
+        missing = 0
+        for r in live:
+            sha = hashlib.sha256(r["text"].encode("utf-8")).hexdigest()
+            if snapshot.get((r["kind"], r["paper_id"], str(r["ref_id"]))) != sha:
+                missing += 1
+        if missing:
+            raise HubUnavailable(f"hub_unavailable: embedding coverage {len(live) - missing}/{len(live)}")
+
+    def search_vector(
+        self, vec: array.array, kind: str | None, limit: int, paper_id: int | None,
+    ) -> list[Hit]:
+        self._check_coverage()
+        q = _normalise(vec)
+        scored = sorted(
+            (
+                (1.0 - _dot(q, r.vec), r)
+                for r in self._rows
+                if (kind is None or r.kind == kind) and (paper_id is None or r.paper_id == paper_id)
+            ),
+            key=lambda pair: pair[0],
+        )
+        return [
+            Hit(
+                kind=r.kind, ref_id=r.ref_id, paper_id=r.paper_id, span_id=r.span_id, text=r.text,
+                locator=r.locator, locator_kind=r.locator_kind, score=score,
+            )
+            for score, r in scored[:limit]
+        ]
+
+
+def _normalise(vec: array.array) -> array.array:
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm == 0.0:
+        return array.array("f", vec)
+    return array.array("f", (x / norm for x in vec))
+
+
+def _dot(a: array.array, b: array.array) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True))

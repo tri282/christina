@@ -9,8 +9,12 @@ Every binding states its own rpm/tpm/rpd, on a free key and a paid one alike (D3
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from typing import Any
 
+from src.hub.embed import doc_template_for
+from src.hub.retriever import DenseRetriever, Fts5Retriever
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import Executor
 from src.providers.arxiv import ArxivFetcher, is_arxiv_target, parse_target
@@ -20,9 +24,11 @@ from src.providers.pricing import RateCard
 from src.providers.registry import (
     BASETEN_CAPS,
     GROQ_CAPS,
+    OPENROUTER_EMBED_CAPS,
     Binding,
     baseten_limits,
     build_provider,
+    openrouter_limits,
 )
 
 #: P0's bindings. Groq won C2 on all three criteria (D35); the limits are Groq's measured free-tier
@@ -36,7 +42,7 @@ BASETEN_RPD = 500
 
 #: Re-exported: nothing outside this package may import `src/providers/` (invariant 1), and the CLI
 #: has to tell an arXiv target from a local path.
-__all__ = ["Wiring", "build", "is_arxiv_target", "parse_target"]
+__all__ = ["Wiring", "bind_retriever", "build", "build_embed_provider", "is_arxiv_target", "parse_target"]
 
 #: Attempts per call, including the first.
 MAX_ATTEMPTS = 3
@@ -49,8 +55,15 @@ class Wiring:
     provider_name: str
 
 
-def _binding(provider: str, model: str, base_url: str, authority_role: AuthorityRole) -> Binding:
-    """One tier's binding. Unknown provider is a build-time refusal, never a default."""
+def _binding(
+    provider: str, model: str, base_url: str, authority_role: AuthorityRole, *,
+    routing: dict[str, Any] | None = None,
+) -> Binding:
+    """One tier's binding. Unknown provider is a build-time refusal, never a default.
+
+    `routing` only ever reaches an `openrouter` binding: Groq and Baseten are not routed, so it is
+    accepted here (uniform call shape for `build()`) but dropped on those two branches.
+    """
     if provider == "groq":
         return Binding(
             provider=provider, model=model, base_url=base_url, caps=GROQ_CAPS,
@@ -65,6 +78,19 @@ def _binding(provider: str, model: str, base_url: str, authority_role: Authority
             authority_role=authority_role,
             rpm=rpm, tpm=tpm, rpd=BASETEN_RPD, metered=True,
             bills_reservation=False,
+        )
+    if provider == "openrouter":
+        # D161: only the embed model's row is landed in 8b (OPENROUTER_LIMITS), so only an embed
+        # binding can build here; the Sonnet row and its own caps land at 8d step 1.
+        rpm, tpm, rpd = openrouter_limits(model)
+        return Binding(
+            provider=provider, model=model, base_url=base_url, caps=OPENROUTER_EMBED_CAPS,
+            authority_role=authority_role,
+            rpm=rpm, tpm=tpm, rpd=rpd, metered=True,
+            # PENDING (D161 residual): billing shape unmeasured until the S4 probe; metered like
+            # Baseten (actual usage, not the reservation) pending that read.
+            bills_reservation=False,
+            routing=routing,
         )
     raise ValueError(f"no binding for provider {provider!r}: state its caps and limits first (D37)")
 
@@ -83,11 +109,14 @@ def build(
     rate_card_path: str,
     budget: TrajectoryBudget,
     dry_run: bool,
+    #: D161: '' = send nothing, byte-identical to a non-routed request (`Settings.provider_routing`).
+    provider_routing: str = "",
     timeout_s: float = 120.0,
     warn_after_days: int = 90,
 ) -> Wiring:
     card = RateCard.load(rate_card_path, warn_after_days=warn_after_days)
     ledger = BudgetLedger(budget)
+    routing = json.loads(provider_routing) if provider_routing else None
 
     if dry_run:
         fakes: dict[str, ModelProvider] = {
@@ -103,7 +132,7 @@ def build(
 
     providers = {
         tier: build_provider(
-            _binding(provider, model, base_url, role),
+            _binding(provider, model, base_url, role, routing=routing),
             api_key=api_key,
             rate_card=card,
             user_agent=user_agent,
@@ -124,4 +153,59 @@ def build(
         ),
         rate_card=card.rate_card,
         provider_name=provider,
+    )
+
+
+def bind_retriever(
+    executor: Executor,
+    *,
+    conn: Any,
+    retriever: str,
+    embed_model: str | None,
+    embed_base_url: str | None,
+    embed_api_key: str | None,
+    embed_routing: str | None,
+    rate_card_path: str,
+    user_agent: str,
+) -> None:
+    """D155: binds `executor.retriever` (and, when dense, `providers["embed"]`/`embed_routing`)
+    from `Settings`. Lives here, not in `src/mcp/consult.py`: that package may only reach the spine
+    through the executor (`test_mcp_granular.py`'s import-boundary test), so the retriever and embed
+    provider construction has to happen on this side of the call."""
+    if retriever == "dense":
+        assert embed_model is not None and embed_base_url is not None
+        assert embed_api_key is not None and embed_routing is not None
+        executor.retriever = DenseRetriever(conn, embed_model, doc_template_for(embed_model))
+        executor.providers["embed"] = build_embed_provider(
+            embed_model=embed_model, embed_base_url=embed_base_url, embed_api_key=embed_api_key,
+            rate_card_path=rate_card_path, user_agent=user_agent,
+        )
+        executor.embed_routing = json.loads(embed_routing)
+    else:
+        executor.retriever = Fts5Retriever(conn)
+
+
+def build_embed_provider(
+    *,
+    embed_model: str,
+    embed_base_url: str,
+    embed_api_key: str,
+    rate_card_path: str,
+    user_agent: str,
+    timeout_s: float = 120.0,
+    warn_after_days: int = 90,
+) -> ModelProvider:
+    """D155: the consult-only `embed` binding, built beside `build()`'s cheap/deep tiers when
+    `Settings.retriever == 'dense'` (never for ingest, never for a `serve` session). `authority_role`
+    is a placeholder: this binding's `complete()` is never called, only `embed()`. `embed_routing` is
+    not baked in here - the executor passes it per call (`Executor.embed_routing`, D155), the same
+    shape `provider.embed()` already takes."""
+    card = RateCard.load(rate_card_path, warn_after_days=warn_after_days)
+    return build_provider(
+        _binding("openrouter", embed_model, embed_base_url, "system"),
+        api_key=embed_api_key,
+        rate_card=card,
+        user_agent=user_agent,
+        timeout_s=timeout_s,
+        max_attempts=MAX_ATTEMPTS,
     )

@@ -14,6 +14,7 @@ from src.providers.contract import (
     FREE,
     AuthorityRole,
     Capabilities,
+    Embeddings,
     ProviderError,
     Request,
     Response,
@@ -56,6 +57,15 @@ class FakeProvider:
     def estimate_notional(self, req: Request) -> float | None:
         """A fake call is priced at a real zero, not unpriced: a dry run must reach the ceiling."""
         return 0.0
+
+    async def embed(self, texts: list[str], *, routing: dict[str, object] | None = None) -> Embeddings:
+        """D155: dense retrieval is consult-only; `--dry-run` is ingest-only, so this is never
+        called. Present only so `isinstance(FakeProvider(), ModelProvider)` still holds structurally.
+        """
+        raise NotImplementedError("FakeProvider never embeds: dense retrieval has no dry-run arm")
+
+    def estimate_notional_embed(self, texts: list[str]) -> float | None:
+        raise NotImplementedError("FakeProvider never embeds: dense retrieval has no dry-run arm")
 
     async def complete(self, req: Request) -> Response:
         self.calls += 1

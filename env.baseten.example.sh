@@ -33,6 +33,12 @@ export CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS=16000
 # D75 fallback lever, unbuilt as an arm: empty means the request payload is byte-identical to today.
 # Set low|medium|high only as a measured arm if D77 fails on gpt-oss-120b at unset.
 export CHRISTINA_REASONING_EFFORT=
+# D161: '' sends no `provider` routing object, byte-identical to the pre-D161 request. Baseten is
+# not routed.
+export CHRISTINA_PROVIDER_ROUTING=
+# D155: this column stays FTS5; `serve` never reads this field, and the embed_* fields below are
+# not required at fts5 (index Gap 2).
+export CHRISTINA_RETRIEVER=fts5
 export CHRISTINA_BUSY_TIMEOUT_MS=5000
 export CHRISTINA_USER_AGENT="christina/0.1 (+https://github.com/tri282)"
 export CHRISTINA_LOG_LEVEL=INFO
@@ -40,6 +46,8 @@ export CHRISTINA_LOG_LEVEL=INFO
 # Consult knobs (D111). loop_n and max_proposals (propose's hard cap per consult, D6) are the
 # operator's provisional values.
 export CHRISTINA_CONSULT_SUBQUESTION_CAP=3
+# P8-D2 [reasoned]: the plan-driven arm's per-sub-question query cap.
+export CHRISTINA_CONSULT_PLAN_QUERY_CAP=3
 export CHRISTINA_CONSULT_LOOP_N=3
 # D114 (operator 2026-09-24): both measured workers used all 6 of 6 turns and never returned a
 # final note (P3-F3), so the bound stays at the measured value pending the tool-message protocol fix.

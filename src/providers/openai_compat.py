@@ -72,6 +72,7 @@ class OpenAICompatProvider:
         timeout_s: float,
         metered: bool,
         max_attempts: int,
+        routing: dict[str, Any] | None = None,
     ) -> None:
         self.name = name
         self.model = model
@@ -87,6 +88,9 @@ class OpenAICompatProvider:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
         self._max_attempts = max_attempts
+        #: The router's upstream-preference object (OpenRouter `provider`), bound per binding
+        #: (D161). `None`/empty sends no `provider` field: byte-identical to a non-routed request.
+        self._routing = routing or None
 
     async def complete(self, req: Request) -> Response:
         messages, degraded = self._shape_messages(req.messages)
@@ -108,6 +112,8 @@ class OpenAICompatProvider:
                 raise TransportError(f"{self.name}/{self.model} cannot produce structured output")
         if req.tools is not None:
             payload["tools"] = req.tools
+        if self._routing is not None:
+            payload["provider"] = self._routing
         if req.reasoning_effort is not None:
             # D75/D79: the OpenAI Chat Completions `reasoning_effort` field, which is the shape
             # every OpenAI-compatible server (vLLM, Baseten) that forwards gpt-oss's harmony
@@ -138,6 +144,7 @@ class OpenAICompatProvider:
             parsed=parsed,
             tool_calls=choice["message"].get("tool_calls") or [],
             degraded_capabilities=degraded,
+            upstream=body.get("provider"),
         )
 
     async def embed(self, texts: list[str], *, routing: dict[str, Any] | None = None) -> Embeddings:
@@ -213,6 +220,15 @@ class OpenAICompatProvider:
             model=self.model,
             prompt_tokens=prompt_tokens,
             completion_tokens=req.max_output_tokens,
+            metered=self._metered,
+        ).usd_notional
+
+    def estimate_notional_embed(self, texts: list[str]) -> float | None:
+        """Notional USD for an embed batch, priced the same way `estimate_notional` prices a
+        completion: no completion tokens, since an embed call has none (D156)."""
+        prompt_tokens = sum(len(t) for t in texts) // _CHARS_PER_TOKEN
+        return self._rate_card.cost(
+            provider=self.name, model=self.model, prompt_tokens=prompt_tokens, completion_tokens=0,
             metered=self._metered,
         ).usd_notional
 

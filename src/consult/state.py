@@ -18,6 +18,10 @@ class SubQuestion:
     idx: int
     text: str
     expected_evidence: str
+    #: The plan-driven arm's queries (P8-D2, empty for the loop/single-pass arms' sub-questions,
+    #: which a worker answers by tool loop instead). A list, not a tuple: the graph state crosses
+    #: the checkpoint boundary as plain dicts and lists only (D112).
+    queries: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

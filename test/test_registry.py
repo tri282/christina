@@ -14,19 +14,26 @@ from src.prompts.registry import SEPARATOR, _parse, get, load_all, prompt_set_ve
 def test_every_prompt_loads():
     prompts = load_all()
     assert set(prompts) == {
-        "extract", "summarize", "digest", "merge", "plan", "worker", "judge", "synthesize", "propose",
-        "instruction",
+        "extract", "summarize", "digest", "merge", "plan", "plan_queries", "worker", "judge",
+        "synthesize", "propose", "instruction", "suspect",
     }
     assert {p.prompt_id: p.tier for p in prompts.values()} == {
         "extract": "deep", "summarize": "cheap", "digest": "deep", "merge": "deep",
-        "plan": "cheap", "worker": "cheap", "judge": "cheap", "synthesize": "deep", "propose": "deep",
-        "instruction": "external",
+        "plan": "cheap", "plan_queries": "cheap", "worker": "cheap", "judge": "cheap",
+        "synthesize": "deep", "propose": "deep", "instruction": "external", "suspect": "cheap",
     }
 
 
 def test_load_all_scopes_to_one_graph():
     assert set(load_all("ingest")) == {"extract", "summarize", "digest", "merge"}
-    assert set(load_all("consult")) == {"plan", "worker", "judge", "synthesize", "propose"}
+    assert set(load_all("consult")) == {"plan", "plan_queries", "worker", "judge", "synthesize", "propose"}
+    assert set(load_all("audit")) == {"suspect"}
+
+
+def test_adding_the_audit_graph_does_not_move_consults_prompt_set_version():
+    """P8-G13: `audit` is its own graph directory - `suspect.md` never enters `prompt_set_version
+    ("consult")`."""
+    assert prompt_set_version("audit") != prompt_set_version("consult")
 
 
 def test_armb_prompt_loads_and_has_one_fenced_question():
@@ -152,7 +159,10 @@ def test_parse_refuses_a_data_half_that_is_not_only_fences(tmp_path, data_half):
 
 
 def test_every_shipped_prompt_keeps_data_placeholders_below_the_separator():
-    data_like = {"section_text", "spans", "claim_menu", "title", "question", "evidence", "gaps", "sub_question"}
+    data_like = {
+        "section_text", "spans", "claim_menu", "title", "question", "evidence", "gaps", "sub_question",
+        "text",
+    }
     for prompt in load_all().values():
         assert not prompt.param_names & data_like, prompt.prompt_id
         assert prompt.data_names <= data_like, prompt.prompt_id

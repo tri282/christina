@@ -6,13 +6,14 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class SearchHubArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str
+    #: D160: bounded so a query cannot become an unbounded egress payload to the embed provider.
+    query: str = Field(max_length=1000)
     #: D103: no `limit`. `retriever_limit` (config, stamped on the run) governs the count.
     kind: Literal["claim", "method", "prose"] | None = None
     paper_id: int | None = None
@@ -21,7 +22,7 @@ class SearchHubArgs(BaseModel):
 class ListPapersArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str | None = None
+    query: str | None = Field(default=None, max_length=1000)
     #: Keyset cursor: the previous page's `next_after_id`. Page size is `retriever_limit` (D103).
     after_id: int | None = None
 

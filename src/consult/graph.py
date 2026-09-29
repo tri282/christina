@@ -170,12 +170,19 @@ def build_graph(
     max_proposals: int,
     checkpointer: BaseCheckpointSaver[Any],
     single_pass: bool = False,
+    plan_driven: bool = False,
+    plan_query_cap: int = 0,
 ) -> Any:
     """Compile the consult graph. `single_pass` is the eval-only arm (O5): no `plan` call (the raw
-    question is the one sub-question) and no `judge` (always synthesize, so never `propose`). `executor` is closed over, not state - one executor per consult
-    run, same as the earlier plain pipeline. `avail` is the deep/cheap outage snapshot `finalize` reads
-    (D113): it starts `configured` and only `synthesize_node` ever flips an entry, on a non-fatal
-    failure at call time - the ladder never probes readiness or calls a provider itself.
+    question is the one sub-question) and no `judge` (always synthesize, so never `propose`).
+    `plan_driven` is the third arm (P8-D2, `D171`): `plan_queries` emits queries from the question
+    alone (no tool, `D129`) and the model-free `retrieve` node runs them through `search_hub` in
+    place of the worker fan-out; `judge -> synthesize | propose -> finalize` run unchanged. The two
+    eval-only arms are mutually exclusive - a caller passes at most one. `executor` is closed over,
+    not state - one executor per consult run, same as the earlier plain pipeline. `avail` is the
+    deep/cheap outage snapshot `finalize` reads (D113): it starts `configured` and only
+    `synthesize_node` ever flips an entry, on a non-fatal failure at call time - the ladder never
+    probes readiness or calls a provider itself.
     """
     fanout = asyncio.Semaphore(fanout_limit)
 
@@ -194,13 +201,21 @@ def build_graph(
         if single_pass:
             only = SubQuestion(idx=0, text=state["question"], expected_evidence="claim")
             return {"sub_questions": [dataclasses.asdict(only)]}
+        if plan_driven:
+            sub_qs = await nodes.plan_queries(
+                state["question"], executor, cap=subquestion_cap, query_cap=plan_query_cap,
+                temperature=temperature, max_output_tokens=plan_max_output_tokens,
+            )
+            return {"sub_questions": [dataclasses.asdict(sq) for sq in sub_qs]}
         sub_qs = await nodes.plan(
             state["question"], executor, cap=subquestion_cap,
             temperature=temperature, max_output_tokens=plan_max_output_tokens,
         )
         return {"sub_questions": [dataclasses.asdict(sq) for sq in sub_qs]}
 
-    def dispatch_workers(state: ConsultState) -> list[Send]:
+    def dispatch_workers(state: ConsultState) -> list[Send] | str:
+        if plan_driven:
+            return "retrieve"  # one call, not fanned out - retrieve is model-free (P8-D2)
         return [Send("worker", sq) for sq in state["sub_questions"]]
 
     async def worker_node(job: dict[str, Any]) -> dict[str, Any]:
@@ -212,6 +227,12 @@ def build_graph(
                     max_output_tokens=worker_max_output_tokens, max_turns=worker_max_turns,
                 )
         return {"worker_results": [_worker_result_to_dict(wr)]}
+
+    async def retrieve_node(state: ConsultState) -> dict[str, Any]:
+        sub_qs = [SubQuestion(**d) for d in state["sub_questions"]]
+        with scope(node="retrieve"):
+            results = await nodes.retrieve(sub_qs, executor, query_cap=plan_query_cap)
+        return {"worker_results": [_worker_result_to_dict(wr) for wr in results]}
 
     async def reduce_node(state: ConsultState) -> dict[str, Any]:
         return {}  # the merge reducer above already sorted by idx; nothing left to do here
@@ -325,6 +346,7 @@ def build_graph(
     graph = StateGraph(ConsultState)
     graph.add_node("plan", plan_node)
     graph.add_node("worker", worker_node)  # type: ignore[arg-type]  # Send payload, not ConsultState
+    graph.add_node("retrieve", retrieve_node)
     graph.add_node("reduce", reduce_node)
     graph.add_node("judge", judge_node)
     graph.add_node("synthesize", synthesize_node)
@@ -334,8 +356,9 @@ def build_graph(
     graph.add_node("spawn", spawn_node)
 
     graph.add_edge(START, "plan")
-    graph.add_conditional_edges("plan", dispatch_workers, {"worker": "worker"})
+    graph.add_conditional_edges("plan", dispatch_workers, {"worker": "worker", "retrieve": "retrieve"})
     graph.add_edge("worker", "reduce")
+    graph.add_edge("retrieve", "reduce")
     graph.add_conditional_edges(
         "reduce", route_after_reduce, {"judge": "judge", "synthesize": "synthesize", "finalize": "finalize"},
     )
@@ -389,6 +412,8 @@ async def run_consult(
     max_proposals: int,
     checkpointer: BaseCheckpointSaver[Any],
     single_pass: bool = False,
+    plan_driven: bool = False,
+    plan_query_cap: int = 0,
 ) -> ConsultResult:
     if not readiness.hub_readable:
         return ConsultResult(rung="UNAVAILABLE", question=question)
@@ -400,7 +425,8 @@ async def run_consult(
         synthesize_max_output_tokens=synthesize_max_output_tokens,
         worker_max_turns=worker_max_turns, fanout_limit=fanout_limit,
         propose_max_output_tokens=propose_max_output_tokens, max_proposals=max_proposals,
-        checkpointer=checkpointer, single_pass=single_pass,
+        checkpointer=checkpointer, single_pass=single_pass, plan_driven=plan_driven,
+        plan_query_cap=plan_query_cap,
     )
     try:
         final = await app.ainvoke({"question": question}, _thread(executor.run_id))

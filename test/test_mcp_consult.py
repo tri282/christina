@@ -33,10 +33,12 @@ ENV = {
     "provider_base_url": "https://api.groq.com/openai/v1", "temperature": 0.0,
     "max_output_tokens": 512, "consolidate_max_output_tokens": 512,
     "user_agent": "christina/0.1", "rate_card_path": "pricing/2026-09-15.json",
-    "consult_subquestion_cap": 1, "consult_max_steps": 40, "consult_max_wall_s": 600.0,
+    "consult_subquestion_cap": 1, "consult_plan_query_cap": 3, "consult_max_steps": 40, "consult_max_wall_s": 600.0,
     "consult_max_tokens": 150_000, "consult_max_usd": "0.05", "retriever_limit": 10,
     "consult_loop_n": 3, "consult_worker_max_turns": 6, "consult_fanout_limit": 4,
     "consult_max_proposals": 3, "checkpoint_path": ":memory:",
+    "provider_routing": "", "retriever": "fts5",
+    "embed_model": None, "embed_base_url": None, "embed_routing": None, "embed_api_key": None,
 }
 
 
@@ -392,6 +394,28 @@ def test_single_pass_is_stamped_on_eval_arm_and_config_version(monkeypatch, full
     assert result["trace"]["degradation_rung"] == "FULL"
     row = conn.execute("SELECT eval_arm, config_version FROM run WHERE kind = 'consult'").fetchone()
     assert (row["eval_arm"], row["config_version"]) == ("single_pass", "cv-consult-single_pass")
+
+
+def test_plan_driven_is_stamped_on_eval_arm_and_config_version(monkeypatch, full_hub):
+    """P8-D2: `plan_driven`'s own config id, distinct from both `loop`'s plain id and
+    `single_pass`'s (step 5's verify)."""
+    conn, _paper_id, _claim_id, _span_id = full_hub
+    plan_parsed = {"sub_questions": [{"text": "q", "expected_evidence": "claim", "queries": ["q"]}]}
+    synth = {"assertions": [{"text": "nothing found", "grounding": "model-knowledge", "citation_indices": []}], "citations": []}
+    _install_fake_wiring(
+        monkeypatch,
+        cheap=ScriptedProvider([_response(parsed=plan_parsed), _response(parsed={"verdict": "sufficient", "gaps": []})]),
+        deep=ScriptedProvider([_response(parsed=synth)]),
+    )
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    result = asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps, plan_driven=True))
+
+    assert result["trace"]["degradation_rung"] == "FULL"
+    row = conn.execute("SELECT eval_arm, config_version FROM run WHERE kind = 'consult'").fetchone()
+    assert (row["eval_arm"], row["config_version"]) == ("plan_driven", "cv-consult-plan_driven")
+    assert row["config_version"] not in ("cv-consult", "cv-consult-single_pass")
+    assert not conn.execute("SELECT 1 FROM run_step WHERE node = 'worker'").fetchall()
 
 
 def test_eval_arm_label_is_stamped(monkeypatch, full_hub):

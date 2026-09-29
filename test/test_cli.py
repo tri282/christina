@@ -571,3 +571,42 @@ def test_ask_prints_the_consult_as_json_and_stamps_the_eval_arm(approval, capsys
     assert run["status"] == "suspended"
     assert out["approval"]["command"] == f"christina approve {run['id']}"
     assert launched == []
+
+
+def test_ask_graph_flag_lists_all_three_arms_and_defaults_to_loop(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["ask", "--help"])
+    out = capsys.readouterr().out
+    assert "--graph" in out
+    assert "{loop,single_pass,plan_driven}" in out
+
+
+def test_ask_graph_flag_rejects_an_unknown_arm():
+    with pytest.raises(SystemExit):
+        cli.main(["ask", "q", "--graph", "walking_skeleton"])
+
+
+def test_ask_graph_flag_threads_single_pass_and_plan_driven_to_ask_hub(monkeypatch, tmp_path):
+    """D171 step 6: `--graph` selects the eval-only arm kwarg `ask_hub` reads; default `loop` passes
+    neither."""
+    for name, value in SETTINGS_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("CHRISTINA_HUB_PATH", str(tmp_path / "hub.db"))
+    monkeypatch.setenv("CHRISTINA_CHECKPOINT_PATH", str(tmp_path / "checkpoints.db"))
+    open_hub(tmp_path / "hub.db", busy_timeout_ms=5000).close()
+
+    calls = []
+
+    async def fake_ask_hub(args, deps, **kwargs):
+        calls.append(kwargs)
+        return {"answer": "", "trace": {}}
+
+    monkeypatch.setattr(cli, "run_ask_hub", fake_ask_hub)
+
+    assert cli.main(["ask", "q"]) == 0
+    assert cli.main(["ask", "q", "--graph", "single_pass"]) == 0
+    assert cli.main(["ask", "q", "--graph", "plan_driven"]) == 0
+
+    assert [(c["single_pass"], c["plan_driven"]) for c in calls] == [
+        (False, False), (True, False), (False, True),
+    ]

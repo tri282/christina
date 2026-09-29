@@ -17,12 +17,13 @@ _HERE = Path(__file__).parent
 SCHEMA_PATH = _HERE / "schema.sql"
 MIGRATIONS_DIR = _HERE / "migrations"
 
-EXPECTED_USER_VERSION = 9
+EXPECTED_USER_VERSION = 10
 
 #: Migrations that rebuild a table FK children point at. `foreign_keys` must be OFF for these (a
 #: DROP TABLE with it ON cascades every child instead of failing) and ON for every other script, so
-#: a bug in a future non-parent migration still fails loudly on an orphaned row (D99).
-PARENT_REBUILD_MIGRATIONS = frozenset({7})
+#: a bug in a future non-parent migration still fails loudly on an orphaned row (D99). 010 rebuilds
+#: `run` a second time to add `'embed'` to the `kind` CHECK (P8 index Gap 1).
+PARENT_REBUILD_MIGRATIONS = frozenset({7, 10})
 
 
 def connect(path: Path | str, *, busy_timeout_ms: int, read_only: bool = False) -> sqlite3.Connection:

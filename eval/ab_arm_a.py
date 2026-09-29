@@ -60,13 +60,20 @@ async def run_question(
     parent_run_id: str,
     code_rev: str,
     single_pass: bool = False,
+    plan_driven: bool = False,
+    eval_arm: str | None = None,
 ) -> str:
-    """One `ask_hub` call, `eval_arm='A'` unless `single_pass` (which keeps its own existing label,
-    D130 ruling 7). Returns the consult run's own id (`result["trace"]["run_id"]`, `consult.py`)."""
+    """One `ask_hub` call, `eval_arm='A'` unless `single_pass`/`plan_driven` (each keeps its own
+    existing label, D130 ruling 7) or `eval_arm` names one explicitly (P8-F16's `p8-*` columns,
+    added for 8f; P5's own call sites pass neither `plan_driven` nor `eval_arm`, so their labels are
+    unchanged). Returns the consult run's own id (`result["trace"]["run_id"]`, `consult.py`)."""
     deps = ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=parent_run_id,
                         code_rev=code_rev)
+    label = eval_arm if eval_arm is not None else (
+        None if single_pass or plan_driven else "A"
+    )
     result: dict[str, Any] = await ask_hub(
-        {"question": question}, deps, single_pass=single_pass, eval_arm=None if single_pass else "A",
+        {"question": question}, deps, single_pass=single_pass, plan_driven=plan_driven, eval_arm=label,
     )
     return result["trace"]["run_id"]
 

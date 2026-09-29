@@ -1,7 +1,7 @@
 -- hub.db schema, version 8. See docs/04-data-model.md.
 -- citation, author and embedding tables are out of scope by decision, not omission.
 
-PRAGMA user_version = 9;
+PRAGMA user_version = 10;
 
 -- ---------------------------------------------------------------- spine
 
@@ -215,7 +215,7 @@ CREATE TABLE suspect_span (
 -- usd_notional from "not yet written".
 CREATE TABLE run (
     id                       TEXT    PRIMARY KEY,
-    kind                     TEXT    NOT NULL CHECK (kind IN ('ingest', 'consult', 'eval', 'session')),
+    kind                     TEXT    NOT NULL CHECK (kind IN ('ingest', 'consult', 'eval', 'session', 'embed')),
     target                   TEXT    NOT NULL,
     started_at               TEXT    NOT NULL,
     ended_at                 TEXT,
@@ -278,7 +278,24 @@ CREATE TABLE run_step (
     latency_ms          INTEGER,  -- holds fractional ms as REAL (INTEGER affinity keeps non-integral values)
     error               TEXT,
     created_at          TEXT    NOT NULL,
+    args_json           TEXT,  -- granular READ tools, allow rows only (D160)
+    result_refs         TEXT,  -- search_hub allow rows, rank order
+    upstream            TEXT,  -- router-reported host
     PRIMARY KEY (run_id, seq)
+);
+
+-- D157: cosine similarity over rows checked at hub-connect time; no sqlite extension loaded.
+CREATE TABLE embedding (
+    model          TEXT    NOT NULL,
+    kind           TEXT    NOT NULL CHECK (kind IN ('claim', 'method', 'prose')),
+    ref_id         TEXT    NOT NULL,
+    paper_id       INTEGER NOT NULL REFERENCES paper(id) ON DELETE CASCADE,
+    content_sha256 TEXT    NOT NULL,
+    doc_template   TEXT    NOT NULL,
+    dims           INTEGER NOT NULL,
+    vector         BLOB    NOT NULL,
+    created_at     TEXT    NOT NULL,
+    PRIMARY KEY (model, kind, paper_id, ref_id)
 );
 
 -- Derived state: rebuilt from the run's own results, never consulted for correctness. The queryable

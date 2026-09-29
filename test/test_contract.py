@@ -108,6 +108,12 @@ class FakeProvider:
             finish_reason="stop",
         )
 
+    async def embed(self, texts, *, routing=None):
+        raise NotImplementedError
+
+    def estimate_notional_embed(self, texts):
+        return FREE.usd_notional
+
 
 def test_a_fake_adapter_satisfies_the_protocol_with_no_base_class():
     assert isinstance(FakeProvider(), ModelProvider)

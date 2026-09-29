@@ -1,0 +1,140 @@
+"""D155/D156: `model.embed` is `retrieve.embed`'s only tool, held by no model-driven node; a dense
+`search_hub` issues its query embedding through it, with its own leased, priced row."""
+
+from __future__ import annotations
+
+import array
+import asyncio
+
+import pytest
+
+from src.hub.db import open_hub
+from src.hub.embed import doc_template_for, missing_or_stale, upsert_embeddings
+from src.hub.retriever import DenseRetriever
+from src.hub.write import persist
+from src.mcp.models import GRANULAR_SCHEMAS
+from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.executor import (
+    CAPABILITIES,
+    DEFAULT_SCHEMAS,
+    CallFailed,
+    Denied,
+    Executor,
+)
+from src.providers.contract import Cost, Embeddings, ProviderError, Usage
+from test.test_write import record
+
+BUSY_TIMEOUT_MS = 5_000
+MODEL = "qwen/qwen3-embedding-8b"
+PRICED = Cost(usd_actual=0.0001, usd_notional=0.0001, metered=True, rate_card="test")
+
+
+class FakeEmbedProvider:
+    name = "openrouter"
+    model = MODEL
+
+    def __init__(self, *, vector=(1.0, 0.0, 0.0), fail: Exception | None = None, cost: Cost = PRICED) -> None:
+        self.calls = 0
+        self._vector = list(vector)
+        self._fail = fail
+        self._cost = cost
+
+    def estimate_notional_embed(self, texts: list[str]) -> float | None:
+        return self._cost.usd_notional
+
+    async def embed(self, texts: list[str], *, routing=None) -> Embeddings:
+        self.calls += 1
+        if self._fail:
+            raise self._fail
+        return Embeddings(
+            vectors=[self._vector for _ in texts],
+            usage=Usage(prompt_tokens=5, completion_tokens=0, model=self.model, cost=self._cost),
+            upstream="deepinfra",
+        )
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    persist(c, record())
+    template = doc_template_for(MODEL)
+    stale = missing_or_stale(c, MODEL, template)
+    upsert_embeddings(c, MODEL, template, stale, [array.array("f", [1.0, 0.0, 0.0]) for _ in stale])
+    yield c
+    c.close()
+
+
+def dense_executor(conn, embed_provider: FakeEmbedProvider | None = None, **budget_overrides) -> tuple[Executor, FakeEmbedProvider]:
+    provider = embed_provider or FakeEmbedProvider()
+    budget = TrajectoryBudget(
+        **({"max_steps": 10, "max_wall_s": 60.0, "max_tokens": 10_000, "max_usd": None} | budget_overrides)
+    )
+    ex = Executor(
+        run_id="run-1", providers={"embed": provider}, ledger=BudgetLedger(budget),
+        schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=conn,
+        retriever=DenseRetriever(conn, MODEL, doc_template_for(MODEL)),
+    )
+    return ex, provider
+
+
+def test_worker_retrieve_and_granular_are_denied_model_embed():
+    ex = Executor(run_id="r", providers={"embed": FakeEmbedProvider()}, ledger=BudgetLedger(
+        TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None)
+    ))
+    for node in ("worker", "retrieve", "mcp.granular"):
+        with pytest.raises(Denied) as excinfo:
+            asyncio.run(ex.call(node, "model.embed", {"texts": ["q"]}))
+        assert excinfo.value.decision.decision == "deny:capability"
+
+
+def test_capabilities_declares_retrieve_embed_only():
+    assert CAPABILITIES["retrieve.embed"] == frozenset({"model.embed"})
+    for node in ("worker", "retrieve", "mcp.granular", "plan", "judge", "synthesize", "propose"):
+        assert "model.embed" not in CAPABILITIES.get(node, frozenset())
+
+
+def test_a_dense_search_hub_writes_an_embed_row_then_a_search_row(conn):
+    ex, provider = dense_executor(conn)
+    result = asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}, worker_idx=2))
+    assert provider.calls == 1
+    assert len(result["hits"]) >= 1
+    tools = [(s.node, s.tool, s.worker_idx) for s in ex.steps]
+    assert tools == [("retrieve.embed", "model.embed", 2), ("mcp.granular", "search_hub", 2)]
+    assert ex.steps[0].decision == "allow"
+    assert ex.steps[0].tier == "embed"
+    assert ex.steps[0].usd_notional == PRICED.usd_notional  # priced, never unpriced (D160)
+    assert ex.steps[0].upstream == "deepinfra"
+
+
+def test_embed_failure_is_embed_unavailable_and_makes_no_fts5_call(conn):
+    ex, provider = dense_executor(conn, FakeEmbedProvider(fail=ProviderError("boom")))
+    with pytest.raises(CallFailed, match="embed_unavailable"):
+        asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}))
+    assert provider.calls == 1
+    # Two rows: the failed embed call, and the search_hub row that failed because of it - neither
+    # is an FTS5 hit (no third row, no fallback).
+    assert [s.tool for s in ex.steps] == ["model.embed", "search_hub"]
+    assert ex.steps[0].error.startswith("embed_unavailable")
+    assert ex.steps[1].error.startswith("embed_unavailable")
+
+
+def test_a_memo_hit_skips_the_embed_call_too(conn):
+    ex, provider = dense_executor(conn)
+    ex.nodes_with_memo = frozenset({"worker"})
+    ex.loop_n = 3
+    args = {"query": "attention"}
+    asyncio.run(ex.call("worker", "search_hub", args, worker_idx=0))
+    asyncio.run(ex.call("worker", "search_hub", args, worker_idx=0))
+    assert provider.calls == 1  # the repeat is served from memo, no second embed call
+    decisions = [s.decision for s in ex.steps]
+    assert decisions.count("allow:memo") == 1
+
+
+def test_no_embed_provider_bound_is_embed_unavailable(conn):
+    ex = Executor(
+        run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None)),
+        schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=conn,
+        retriever=DenseRetriever(conn, MODEL, doc_template_for(MODEL)),
+    )
+    with pytest.raises(CallFailed, match="embed_unavailable"):
+        asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}))

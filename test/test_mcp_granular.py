@@ -7,6 +7,7 @@ import ast
 import asyncio
 import dataclasses
 import inspect
+import json
 from pathlib import Path
 
 import pytest
@@ -286,3 +287,54 @@ def test_hub_status_writes_no_row_allowed_or_denied(hub):
     with pytest.raises(Denied):
         call(ex, "hub_status", extra=1)
     assert ex.steps == []
+
+
+# --- D160: args_json / result_refs on granular rows --------------------------
+
+def test_search_hub_allow_row_carries_args_json_and_result_refs(hub):
+    conn, *_ = hub
+    ex = executor(conn)
+    call(ex, "search_hub", query="attention")
+    row = ex.steps[-1]
+    assert row.decision == "allow"
+    assert row.args_json == '{"query":"attention"}'
+    refs = json.loads(row.result_refs)
+    assert refs and all(":" in r for r in refs)
+
+
+def test_get_span_deny_row_has_no_args_json(hub):
+    conn, *_ = hub
+    ex = executor(conn)
+    with pytest.raises(Denied):
+        call(ex, "get_span", id="not an int")
+    row = ex.steps[-1]
+    assert row.decision.startswith("deny:schema")
+    assert row.args_json is None
+    assert row.result_refs is None
+
+
+def test_get_span_allow_row_has_args_json_but_no_result_refs(hub):
+    conn, _, _, span_id = hub
+    ex = executor(conn)
+    call(ex, "search_hub", query="attention")  # issues the span id
+    call(ex, "get_span", id=span_id)
+    row = ex.steps[-1]
+    assert row.tool == "get_span"
+    assert row.args_json == f'{{"id":{span_id}}}'
+    assert row.result_refs is None
+
+
+def test_search_hub_query_over_1000_chars_is_deny_schema(hub):
+    conn, *_ = hub
+    ex = executor(conn)
+    with pytest.raises(Denied) as excinfo:
+        call(ex, "search_hub", query="x" * 1001)
+    assert excinfo.value.decision.decision.startswith("deny:schema")
+    assert ex.steps[-1].args_json is None
+
+
+def test_search_hub_query_at_1000_chars_is_allowed(hub):
+    conn, *_ = hub
+    ex = executor(conn)
+    call(ex, "search_hub", query="x" * 1000)
+    assert ex.steps[-1].decision == "allow"

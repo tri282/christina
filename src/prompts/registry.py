@@ -22,7 +22,9 @@ _HERE = Path(__file__).parent
 
 #: The only prompt homes. A file outside one of these is not loaded - "one prompt, one graph" is
 #: enforced by refusal, not by convention (D111 residual risk).
-GRAPHS = ("ingest", "consult", "armb")
+#: `"audit"` is the report-only auditor's own directory (P8-G13, P8-D9): only an offline eval
+#: driver reads it, so adding it never moves `consult`'s `prompt_set_version`.
+GRAPHS = ("ingest", "consult", "armb", "audit")
 
 
 #: The line that splits a prompt body into its instruction half and its data half.

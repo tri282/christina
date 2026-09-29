@@ -27,6 +27,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from src.consult.graph import build_graph, pending_proposals, resume_consult
 from src.hub.audit import audit_paper
 from src.hub.db import connect, open_hub, user_version
+from src.hub.embed import embed_missing
 from src.hub.models import RunStep
 from src.hub.retriever import Fts5Retriever
 from src.hub.runs import (
@@ -56,7 +57,7 @@ from src.mediation.executor import (
 )
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import build as build_wiring
-from src.mediation.wiring import is_arxiv_target
+from src.mediation.wiring import build_embed_provider, is_arxiv_target
 from src.prompts.registry import prompt_set_version
 from src.readiness import readiness
 from src.settings import Settings
@@ -286,6 +287,74 @@ def _eval_output_json(state: RunState) -> str:
             "polarity_drift": {str(i): sorted(m) for i, m in state.polarity_drift.items()},
         }
     )
+
+
+def embed(args: argparse.Namespace) -> int:
+    """`christina embed` (D158): fill every `embedding` row missing or stale for
+    `Settings.embed_model`. Idempotent - a second invocation with nothing changed makes zero embed
+    calls. Spends and reaches the network: [RUN - needs approval], not operator-only."""
+    configure_logging(logging.INFO)
+    settings = Settings.from_env()
+    if settings.retriever != "dense":
+        logger.error("CHRISTINA_RETRIEVER=dense is required to run christina embed")
+        return 2
+    # Settings._dense_requires_embed_settings already refused a dense Settings missing any of these.
+    assert settings.embed_model is not None and settings.embed_base_url is not None
+    assert settings.embed_routing is not None and settings.embed_api_key is not None
+
+    budget = TrajectoryBudget(
+        max_steps=args.max_steps, max_wall_s=args.max_wall_s,
+        max_tokens=args.max_tokens, max_usd=args.max_usd,
+    )
+    run_id = new_run_id()
+    wiring = build_wiring(
+        run_id=run_id, provider=settings.provider, tier_cheap_model=settings.tier_cheap_model,
+        tier_deep_model=settings.tier_deep_model, base_url=settings.provider_base_url,
+        tier_cheap_authority_role=settings.tier_cheap_authority_role,
+        tier_deep_authority_role=settings.tier_deep_authority_role,
+        api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
+        rate_card_path=settings.rate_card_path, budget=budget, dry_run=False,
+        provider_routing=settings.provider_routing,
+    )
+    executor = wiring.executor
+    # The only provider this run ever calls; cheap/deep are wired but never dispatched (D155: no
+    # node this run touches holds model.complete*).
+    executor.providers["embed"] = build_embed_provider(
+        embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,
+        embed_api_key=settings.embed_api_key.get_secret_value(),
+        rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
+    )
+    executor.embed_routing = json.loads(settings.embed_routing)
+
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    status = "failed"
+    filled = 0
+    with scope(run_id=run_id):
+        start_run(
+            conn, run_id=run_id, kind="embed", target=f"model:{settings.embed_model}",
+            config_version=settings.config_version("consult"), prompt_set_version="n/a",
+            code_rev=code_rev(), rate_card=wiring.rate_card,
+            retriever=f"vec:{settings.embed_model}:claim+method+prose",
+        )
+
+        def persist_step(row: RunStep) -> None:
+            append_steps(conn, [row])
+
+        executor.on_step = persist_step
+        try:
+            filled = asyncio.run(embed_missing(conn, executor, settings.embed_model))
+            status = "completed"
+        except Exception:
+            logger.exception("embed failed")
+            status = "failed"
+        finally:
+            finish_run(
+                conn, run_id, status=status, totals=totals_from_steps(executor.steps),
+                partial=executor.ledger.tripped is not None,
+            )
+    print(f"\nrun {run_id}  status={status}  filled={filled} row(s)")
+    conn.close()
+    return 0 if status != "failed" else 1
 
 
 def _report(
@@ -641,13 +710,19 @@ def _yes(prompt: str) -> bool:
 def ask(args: argparse.Namespace) -> int:
     """`christina ask "<question>"`: one consult through `ask_hub`'s own handler, response printed as
     JSON (control characters in model text arrive escaped). No session run; `--eval-arm` is stamped
-    on `run.eval_arm` only (D132). A suspended consult prints its `approval.command`, never runs it."""
+    on `run.eval_arm` only (D132). `--graph` selects the eval-only arm (D171); default `loop` is the
+    production graph. A suspended consult prints its `approval.command`, never runs it."""
     configure_logging(logging.INFO)
     settings = Settings.from_env()
     conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
     deps = ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev=code_rev())
     try:
-        response = asyncio.run(run_ask_hub({"question": args.question}, deps, eval_arm=args.eval_arm))
+        response = asyncio.run(
+            run_ask_hub(
+                {"question": args.question}, deps, eval_arm=args.eval_arm,
+                single_pass=args.graph == "single_pass", plan_driven=args.graph == "plan_driven",
+            )
+        )
     except CallFailed as exc:
         logger.error("consult failed: %s", exc)
         return 1
@@ -750,6 +825,13 @@ def main(argv: list[str] | None = None) -> int:
     cons.add_argument("--max-usd", type=float, default=None)
     cons.set_defaults(func=consolidate)
 
+    emb = sub.add_parser("embed", help="fill every embedding row missing or stale for Settings.embed_model (D158)")
+    emb.add_argument("--max-steps", type=int, required=True)
+    emb.add_argument("--max-wall-s", type=float, required=True)
+    emb.add_argument("--max-tokens", type=int, required=True)
+    emb.add_argument("--max-usd", type=float, default=None)
+    emb.set_defaults(func=embed)
+
     apr = sub.add_parser("approve", help="on a terminal: review a suspended consult's proposals, y/n each")
     apr.add_argument("run_id")
     apr.set_defaults(func=approve)
@@ -757,6 +839,10 @@ def main(argv: list[str] | None = None) -> int:
     ask_p = sub.add_parser("ask", help="one consult over the hub, printed as JSON (spends model tokens)")
     ask_p.add_argument("question")
     ask_p.add_argument("--eval-arm", default=None, help="label stamped on run.eval_arm")
+    ask_p.add_argument(
+        "--graph", choices=("loop", "single_pass", "plan_driven"), default="loop",
+        help="which consult arm to run (D171); default is the production loop graph",
+    )
     ask_p.set_defaults(func=ask)
 
     srv = sub.add_parser("serve",help="MCP server over stdio: granular read tools (D101)")

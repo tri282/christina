@@ -9,8 +9,10 @@ Only this package imports `src/providers/` - asserted by a grep test, not by con
 
 from __future__ import annotations
 
+import array
 import asyncio
 import dataclasses
+import json
 import logging
 import sqlite3
 import subprocess
@@ -33,9 +35,15 @@ from src.hub.read import (
     is_suspect,
     list_papers,
 )
-from src.hub.retriever import Fts5Retriever
+from src.hub.retriever import DenseRetriever, Fts5Retriever, HubUnavailable
 from src.mediation.budget import BudgetExceeded, BudgetLedger
-from src.mediation.decide import CallContext, Decision, args_hash, decide
+from src.mediation.decide import (
+    CallContext,
+    Decision,
+    args_hash,
+    canonical_args,
+    decide,
+)
 from src.providers.arxiv import ArxivFetcher, Fetched
 from src.providers.contract import (
     Message,
@@ -75,6 +83,14 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     # subset of mcp.granular's tools (§V.2's worker description). synthesize is deep tier (node 4a).
     "plan": frozenset({"model.complete:cheap"}),
     "worker": frozenset({"model.complete:cheap", "search_hub", "get_span", "get_claim", "get_digest"}),
+    # The report-only auditor (P8-D9, D167): cheap tier only, no tool, no hub access - it detects,
+    # it never defends, and nothing under `src/` ever reads its output (P8-X5's grep check).
+    "audit.llm": frozenset({"model.complete:cheap"}),
+    # The plan-driven arm's model-free retrieval node (P8-D2, `D171`): READ only, `search_hub`
+    # alone - no `get_claim`/`get_digest`, and no model call at all (`plan_queries` holds the model
+    # call and no tool, so no node that reads hub text ever holds a capability outside
+    # `model.complete*`).
+    "retrieve": frozenset({"search_hub"}),
     "judge": frozenset({"model.complete:cheap"}),
     # The citation-validity scorer (§V.2 step 8, D109): re-reads a model-cited id through the run's
     # own proxy, so an unissued id is a deny:identity row rather than a second, parallel check.
@@ -84,6 +100,10 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "propose": frozenset({"model.complete:deep"}),
     "approve": frozenset({"approve"}),
     "spawn": frozenset({"ingest.spawn"}),
+    # D155/D156: the only holder of model.embed. Code-chosen, never a model-driven node (worker,
+    # retrieve, mcp.granular, plan, judge, synthesize, propose never hold it) - decide() step 1
+    # denies any of them by capability alone if one ever asked.
+    "retrieve.embed": frozenset({"model.embed"}),
 }
 
 #: The granular READ tools' dispatch, shared by any node that holds them (mcp.granular, and P3's
@@ -134,6 +154,13 @@ class SpawnArgs(BaseModel):
     target: str
 
 
+class ModelEmbedArgs(BaseModel):
+    """D155/D156: one embed batch. The destination (host, routing) comes from the bound provider
+    and `Executor.embed_routing`, never from this argument (D169)."""
+
+    texts: list[str]
+
+
 #: Every tool the executor can dispatch has a pydantic argument model (D95); a tool with none here
 #: is `deny:schema` at decide() step 2, closing the `unknown_tool` no-row path structurally. Granular
 #: tool models are registered by `src/mcp/` at wiring - this package never imports `src/mcp/`.
@@ -143,6 +170,7 @@ DEFAULT_SCHEMAS: dict[str, type[BaseModel]] = {
     "fetch": FetchArgs,
     "approve": ApproveArgs,
     "ingest.spawn": SpawnArgs,
+    "model.embed": ModelEmbedArgs,
 }
 
 
@@ -211,15 +239,18 @@ class Executor:
     schemas: dict[str, type[BaseModel]] = field(default_factory=lambda: dict(DEFAULT_SCHEMAS))
     #: `mcp.granular`'s hub, opened read-write by `serve` (D101). None for every non-session run.
     hub_conn: sqlite3.Connection | None = None
-    retriever: Fts5Retriever | None = None
+    retriever: Fts5Retriever | DenseRetriever | None = None
     #: Rows per `search_hub`/`list_papers` result (D103). `serve` binds it from
     #: `CHRISTINA_RETRIEVER_LIMIT`; None falls back to `_DEFAULT_PAGE_SIZE`.
     retriever_limit: int | None = None
+    #: The pinned OpenRouter -> DeepInfra route for a query embedding (D169), parsed once by
+    #: whoever binds `providers["embed"]`. `None` off every executor but a dense consult's.
+    embed_routing: dict[str, Any] | None = None
     #: Nodes whose calls carry a `RunState`-shaped identity, so decide() step 3 applies to them
     #: (D96 ruling 3, D105). An ingest node passes state_ids=None and is exempt by construction.
     #: `worker`/`score` are included: a consult run's issued set is scoped to its own executor
     #: instance, one executor per consult run, so no separate per-run bookkeeping is needed.
-    nodes_with_state: frozenset[str] = frozenset({"mcp.granular", "worker", "score"})
+    nodes_with_state: frozenset[str] = frozenset({"mcp.granular", "worker", "score", "retrieve"})
     #: The session's issued-id set (D105), keyed by kind: paper, claim, span, finding. Mutated as
     #: tool results come back; never persisted, a new session starts empty.
     issued_ids: dict[str, set[int]] = field(default_factory=dict)
@@ -309,6 +340,11 @@ class Executor:
     async def _dispatch(
         self, node: str, tool: str, args: dict[str, Any], verdict: Decision, *, worker_idx: int | None
     ) -> Any:
+        # D155/D156: checked before model.complete's tier lookup - `model.embed` never resolves
+        # through `_model_call`'s `tool.partition(":")[2] or "cheap"` (d154 F3).
+        if tool == "model.embed":
+            return await self._embed_call(node, tool, args, verdict, worker_idx=worker_idx)
+
         if tool.startswith("model.complete"):
             return await self._model_call(node, tool, args, verdict, worker_idx=worker_idx)
 
@@ -381,31 +417,74 @@ class Executor:
         wrote its row above. `worker_idx` threads through so a consult worker's `search_hub`/
         `get_span`/... rows say which worker made the call (F9), not only its model calls."""
         started = time.monotonic()
+        # D160: args_json is written only on an allow row for a granular READ tool - the exact
+        # canonical bytes args_hash already hashes, never a second serialiser.
+        allow_args_json = canonical_args(args) if verdict.decision in ("allow", "allow:memo") else None
         try:
-            result, ids = self._read_granular(tool, args)
+            if tool == "search_hub" and isinstance(self.retriever, DenseRetriever):
+                # D155/D157: no FTS5 call, no fallback - an embed failure raises straight through
+                # (embed_unavailable), caught below like any other granular CallFailed.
+                result, ids = await self._dense_search(args, worker_idx=worker_idx)
+            else:
+                result, ids = self._read_granular(tool, args)
         except LookupError as exc:
             self._row(
                 node, tool, args, verdict,
                 latency_ms=_elapsed_ms(started), error="not_found", worker_idx=worker_idx,
+                args_json=allow_args_json,
             )
             raise CallFailed(f"not_found: {exc}") from exc
-        except CallFailed:
+        except CallFailed as exc:
             self._row(
-                node, tool, args, verdict, latency_ms=_elapsed_ms(started), error="hub_unavailable",
-                worker_idx=worker_idx,
+                node, tool, args, verdict, latency_ms=_elapsed_ms(started), error=str(exc),
+                worker_idx=worker_idx, args_json=allow_args_json,
             )
             raise
         except sqlite3.Error as exc:
             self._row(
                 node, tool, args, verdict, latency_ms=_elapsed_ms(started), error="hub_unavailable",
-                worker_idx=worker_idx,
+                worker_idx=worker_idx, args_json=allow_args_json,
             )
             raise CallFailed(f"hub_unavailable: {exc}") from exc
 
-        self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started), worker_idx=worker_idx)
+        result_refs = (
+            json.dumps([f"{h['kind']}:{h['ref_id']}" for h in result["hits"]])
+            if tool == "search_hub" else None
+        )
+        self._row(
+            node, tool, args, verdict, latency_ms=_elapsed_ms(started), worker_idx=worker_idx,
+            args_json=allow_args_json, result_refs=result_refs,
+        )
         for kind, value in ids:
             self.issued_ids.setdefault(kind, set()).add(value)
         return result
+
+    async def _dense_search(
+        self, args: dict[str, Any], *, worker_idx: int | None,
+    ) -> tuple[dict[str, Any], list[tuple[str, int]]]:
+        """`search_hub` under a `DenseRetriever` (D155, D157): the query embedding is issued
+        through `retrieve.embed` - its own leased, priced `run_step` row - never taken from this
+        tool's own argument (D169)."""
+        if self.hub_conn is None:
+            raise CallFailed("hub_unavailable: no hub connection bound to this session")
+        assert isinstance(self.retriever, DenseRetriever)
+        vectors = await self.call(
+            "retrieve.embed", "model.embed", {"texts": [args["query"]]}, worker_idx=worker_idx,
+        )
+        try:
+            hits = self.retriever.search_vector(
+                array.array("f", vectors[0]), args.get("kind"), self._page_size(), args.get("paper_id"),
+            )
+        except HubUnavailable as exc:
+            raise CallFailed(str(exc)) from exc
+        details = [
+            HitDetail(**dataclasses.asdict(h), suspect=h.span_id is not None and is_suspect(self.hub_conn, h.span_id))
+            for h in hits
+        ]
+        ids: list[tuple[str, int]] = [("paper", h.paper_id) for h in details]
+        ids += [("span", h.span_id) for h in details if h.span_id is not None]
+        ids += [("claim", int(h.ref_id)) for h in details if h.kind == "claim"]
+        return {"hits": [dataclasses.asdict(h) for h in details]}, ids
 
     def _read_granular(self, tool: str, args: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, int]]]:
         """The one call each granular tool body makes into `src/hub/`. Returns the JSON-ready result
@@ -415,7 +494,10 @@ class Executor:
         conn = self.hub_conn
 
         if tool == "search_hub":
-            hits = (self.retriever or Fts5Retriever(conn)).search(
+            # The caller (`_granular`) already routed a DenseRetriever through `_dense_search`, so
+            # `self.retriever` here is never one; narrowed explicitly rather than asserted.
+            fts5 = self.retriever if isinstance(self.retriever, Fts5Retriever) else Fts5Retriever(conn)
+            hits = fts5.search(
                 args["query"], args.get("kind"), self._page_size(), args.get("paper_id"),
             )
             details = [
@@ -578,6 +660,55 @@ class Executor:
             worker_idx=worker_idx,
         )
         return response
+
+    async def _embed_call(
+        self, node: str, tool: str, args: dict[str, Any], verdict: Decision, *, worker_idx: int | None = None
+    ) -> list[list[float]]:
+        """`retrieve.embed`'s only tool (D155, D156): leases a step like any paid call. `provider`
+        is the executor's own `embed` slot, never resolved through `_model_call`'s tier lookup - an
+        embed row is `tier='embed'`, priced from the rate card like any other, never unpriced."""
+        if "embed" not in self.providers:
+            raise CallFailed("embed_unavailable: no embed provider bound to this executor")
+        provider = self.providers["embed"]
+        texts = args["texts"]
+
+        estimated_tokens = sum(len(t) for t in texts) // 4
+        estimated_usd = provider.estimate_notional_embed(texts)
+        try:
+            lease = await self.ledger.reserve(tokens=estimated_tokens, usd_notional=estimated_usd)
+        except BudgetExceeded as exc:
+            self.cancel.set()
+            self._row(
+                node, tool, args, _budget_denial(verdict, exc), tier="embed", model=provider.model,
+                worker_idx=worker_idx,
+            )
+            raise Denied(_budget_denial(verdict, exc)) from exc
+
+        started = time.monotonic()
+        try:
+            result = await provider.embed(texts, routing=self.embed_routing)
+        except (ProviderError, LimitError) as exc:
+            self.ledger.settle_at_reservation(lease)
+            self._row(
+                node, tool, args, verdict, tier="embed", model=provider.model,
+                latency_ms=_elapsed_ms(started), error=f"embed_unavailable: {exc}",
+                usage_estimated=True, worker_idx=worker_idx,
+            )
+            failure = CallFailed(f"embed_unavailable: {exc}", status=getattr(exc, "status", None))
+            failure.unschedulable = isinstance(exc, LimitError | QuotaExhausted)
+            raise failure from exc
+
+        self.ledger.settle(
+            lease, actual_tokens=result.usage.total_tokens, actual_usd_notional=result.usage.cost.usd_notional,
+        )
+        self._row(
+            node, tool, args, verdict, tier="embed", model=provider.model,
+            prompt_tokens=result.usage.prompt_tokens, completion_tokens=result.usage.completion_tokens,
+            usage_estimated=result.usage.estimated, usd_actual=result.usage.cost.usd_actual,
+            usd_notional=result.usage.cost.usd_notional, upstream=result.upstream,
+            latency_ms=_elapsed_ms(started), worker_idx=worker_idx,
+        )
+        return result.vectors
 
     async def _complete_or_cancel(self, provider: ModelProvider, req: Request) -> Response:
         """Await the call, or give it up the moment the run is cancelled (D13).

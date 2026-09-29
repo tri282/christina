@@ -69,12 +69,17 @@ def unbuilt(check: str, *, phase: str) -> None:
     """
 
 
+def canonical_args(args: Mapping[str, Any]) -> str:
+    """Canonical-JSON bytes of a tool call's arguments: the one serialiser `args_hash` and
+    `run_step.args_json` (D160) both use, never a second one that could drift apart."""
+    return json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
+
+
 def args_hash(args: Mapping[str, Any]) -> str:
     """Canonical-JSON hash of a tool call's arguments (D104), the same value stamped on the
     `run_step` row and compared against a worker's own repeat memo (D112 step 4) - one hash, not
     two that could drift apart."""
-    payload = json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(canonical_args(args).encode("utf-8")).hexdigest()[:16]
 
 
 def deny(reason: str) -> Decision:
