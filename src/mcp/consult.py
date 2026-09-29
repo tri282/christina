@@ -121,12 +121,14 @@ async def ask_hub(
 
     `single_pass` and `plan_driven` are the eval-only arms (O5, P8-D2): keywords no MCP argument can
     reach, set only by an in-process eval driver, and stamped on `run.eval_arm` and `config_version`.
-    A caller passes at most one.
+    Both at once is refused before any run opens.
 
     `eval_arm` (D132) is stamped verbatim onto `run.eval_arm` when given (the arm A driver passes
     `"A"`); it never reaches `config_version`, which stays the plain `consult` id - the label is not
     a graph change. `single_pass=True` still wins the `"single_pass"` label when both are absent of
     each other's use; a caller does not pass both."""
+    if single_pass and plan_driven:
+        raise ValueError("single_pass and plan_driven are mutually exclusive eval arms")
     if deps.settings is None:
         raise CallFailed(f"model_unavailable: {', '.join(deps.missing)}")
     if deps.conn is None:

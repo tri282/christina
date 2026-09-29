@@ -610,3 +610,96 @@ def test_ask_graph_flag_threads_single_pass_and_plan_driven_to_ask_hub(monkeypat
     assert [(c["single_pass"], c["plan_driven"]) for c in calls] == [
         (False, False), (True, False), (False, True),
     ]
+
+
+# --- christina embed (8b step 7, D158) ------------------------------------------------------------
+
+_EMBED_ARGS = ["embed", "--max-steps", "10", "--max-wall-s", "60", "--max-tokens", "10000", "--max-usd", "0.05"]
+
+
+def _embed_env(monkeypatch, tmp_path, **overrides: str) -> Path:
+    for name, value in (SETTINGS_ENV | overrides).items():
+        monkeypatch.setenv(name, value)
+    hub = tmp_path / "hub.db"
+    monkeypatch.setenv("CHRISTINA_HUB_PATH", str(hub))
+    monkeypatch.setenv("CHRISTINA_CHECKPOINT_PATH", str(tmp_path / "checkpoints.db"))
+    return hub
+
+
+def test_embed_refuses_unless_the_retriever_is_dense(monkeypatch, tmp_path):
+    hub = _embed_env(monkeypatch, tmp_path)
+    open_hub(hub, busy_timeout_ms=5000).close()
+    assert cli.main(_EMBED_ARGS) == 2
+    conn = sqlite3.connect(hub)
+    assert conn.execute("SELECT count(*) FROM run").fetchone()[0] == 0
+    conn.close()
+
+
+def test_embed_requires_every_ceiling_but_usd():
+    with pytest.raises(SystemExit):
+        cli.main(["embed", "--max-steps", "10", "--max-wall-s", "60"])
+
+
+def test_embed_fills_as_a_stamped_embed_run_and_reports_tokens_and_usd(monkeypatch, tmp_path, capsys):
+    """U3 + R9: a `kind='embed'` run with its stamps, every spine row filled, and a token and USD
+    line printed (embed tokens live in run_step only, D160)."""
+    from test.test_executor_embed import MODEL, FakeEmbedProvider
+    from test.test_write import record
+
+    hub = _embed_env(
+        monkeypatch, tmp_path, CHRISTINA_RETRIEVER="dense", CHRISTINA_EMBED_MODEL=MODEL,
+        CHRISTINA_EMBED_BASE_URL="https://example.invalid/v1", CHRISTINA_EMBED_API_KEY="fake",
+        CHRISTINA_EMBED_ROUTING='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}',
+    )
+    conn = open_hub(hub, busy_timeout_ms=5000)
+    from src.hub.write import persist
+
+    persist(conn, record())
+    spine = conn.execute("SELECT count(*) FROM spine_fts").fetchone()[0]
+    provider = FakeEmbedProvider()
+    monkeypatch.setattr(cli, "build_embed_provider", lambda **_kw: provider)
+    capsys.readouterr()
+
+    assert cli.main(_EMBED_ARGS) == 0
+
+    out = capsys.readouterr().out
+    run = conn.execute("SELECT * FROM run WHERE kind = 'embed'").fetchone()
+    assert (run["status"], run["retriever"], run["prompt_set_version"]) == (
+        "completed", f"vec:{MODEL}:claim+method+prose", "n/a",
+    )
+    assert run["rate_card"] and run["code_rev"] and run["config_version"]
+    assert conn.execute("SELECT count(*) FROM embedding").fetchone()[0] == spine
+    steps = get_steps(conn, run["id"])
+    assert {(s["node"], s["tool"], s["tier"]) for s in steps} == {("retrieve.embed", "model.embed", "embed")}
+    assert f"tokens     : embed {5 * provider.calls} over {provider.calls} call(s)" in out
+    assert "usd_actual : " in out and f"rate_card: {run['rate_card']}" in out
+    conn.close()
+
+
+def test_serve_closes_its_run_even_when_sigterm_lands_during_the_eof_close(tmp_path: Path) -> None:
+    """R12: after a clean EOF the loop is closed and SIGTERM is back to its default; a signal that
+    lands inside `close_session`'s `finish_run` must not kill the process mid-write."""
+    hub = tmp_path / "hub.db"
+    open_hub(hub, busy_timeout_ms=5000).close()
+    script = (
+        "import os, signal, sys\n"
+        "import src.cli as c\n"
+        "async def eof(executor):\n"
+        "    return None\n"
+        "c.mcp_serve = eof\n"
+        "real = c.finish_run\n"
+        "def signalled(*a, **k):\n"
+        "    os.kill(os.getpid(), signal.SIGTERM)\n"
+        "    return real(*a, **k)\n"
+        "c.finish_run = signalled\n"
+        "sys.exit(c.main(['serve']))\n"
+    )
+    env = dict(os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000", CHRISTINA_RETRIEVER_LIMIT="10")
+    proc = subprocess.run(
+        [sys.executable, "-c", script], cwd=_ROOT, env=env, capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    conn = sqlite3.connect(hub)
+    status, ended = conn.execute("SELECT status, ended_at IS NOT NULL FROM run WHERE kind = 'session'").fetchone()
+    conn.close()
+    assert (status, ended) == ("completed", 1)

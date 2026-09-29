@@ -15,7 +15,7 @@ import pytest
 from src.hub.db import open_hub
 from src.hub.models import FindingInput
 from src.hub.read import get_claim_detail, get_digest, get_paper_detail, get_span_detail
-from src.hub.runs import start_run
+from src.hub.runs import append_steps, start_run
 from src.hub.write import persist, replace_findings
 from src.mcp import server as mcp_server
 from src.mcp.models import GRANULAR_SCHEMAS
@@ -338,3 +338,44 @@ def test_search_hub_query_at_1000_chars_is_allowed(hub):
     ex = executor(conn)
     call(ex, "search_hub", query="x" * 1000)
     assert ex.steps[-1].decision == "allow"
+
+
+def test_an_allow_memo_row_carries_args_json(hub):
+    """R10 / D160: `allow:memo` rows of a granular tool carry `args_json` like `allow` rows."""
+    conn, *_ = hub
+    ex = executor(conn)
+    ex.loop_n = 3
+    for _ in range(2):
+        asyncio.run(ex.call("worker", "search_hub", {"query": "attention"}, worker_idx=0))
+    assert [s.decision for s in ex.steps] == ["allow", "allow:memo"]
+    assert ex.steps[1].args_json == '{"query":"attention"}'
+
+
+def test_args_hash_is_the_sha256_prefix_of_args_json_on_every_persisted_row(hub):
+    """V1 / D160: `sha256(args_json)[:16] == args_hash` on every non-null row, read back from the hub."""
+    import hashlib
+
+    conn, paper_id, claim_id, span_id = hub
+    start_run(conn, run_id="s1", kind="session", target="mcp.stdio", config_version="c",
+              prompt_set_version="n/a", code_rev="abc")
+    ex = executor(conn)
+    ex.loop_n = 3
+    ex.on_step = lambda row: append_steps(conn, [row])
+    call(ex, "search_hub", query="attention", kind="claim")
+    call(ex, "search_hub", query="attention é \u2014 \"quoted\"")
+    call(ex, "list_papers", query="attention")
+    call(ex, "get_paper", id=paper_id)
+    call(ex, "get_claim", id=claim_id)
+    call(ex, "get_span", id=span_id)
+    call(ex, "get_digest", paper_id=paper_id)
+    for _ in range(2):
+        asyncio.run(ex.call("worker", "get_span", {"id": span_id}, worker_idx=0))
+    with pytest.raises(Denied):
+        call(ex, "get_span", id=10**9)
+    rows = conn.execute("SELECT args_json, args_hash, decision FROM run_step WHERE run_id = 's1'").fetchall()
+    with_json = [r for r in rows if r["args_json"] is not None]
+    assert {r["decision"] for r in with_json} == {"allow", "allow:memo"}
+    assert len(with_json) == 9
+    for r in with_json:
+        assert hashlib.sha256(r["args_json"].encode("utf-8")).hexdigest()[:16] == r["args_hash"]
+    assert all(r["args_json"] is None for r in rows if r["decision"].startswith("deny"))

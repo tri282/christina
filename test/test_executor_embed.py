@@ -9,7 +9,12 @@ import asyncio
 import pytest
 
 from src.hub.db import open_hub
-from src.hub.embed import doc_template_for, missing_or_stale, upsert_embeddings
+from src.hub.embed import (
+    TEMPLATES,
+    doc_template_for,
+    missing_or_stale,
+    upsert_embeddings,
+)
 from src.hub.retriever import DenseRetriever
 from src.hub.write import persist
 from src.mcp.models import GRANULAR_SCHEMAS
@@ -35,6 +40,7 @@ class FakeEmbedProvider:
 
     def __init__(self, *, vector=(1.0, 0.0, 0.0), fail: Exception | None = None, cost: Cost = PRICED) -> None:
         self.calls = 0
+        self.texts: list[list[str]] = []
         self._vector = list(vector)
         self._fail = fail
         self._cost = cost
@@ -44,6 +50,7 @@ class FakeEmbedProvider:
 
     async def embed(self, texts: list[str], *, routing=None) -> Embeddings:
         self.calls += 1
+        self.texts.append(list(texts))
         if self._fail:
             raise self._fail
         return Embeddings(
@@ -138,3 +145,25 @@ def test_no_embed_provider_bound_is_embed_unavailable(conn):
     )
     with pytest.raises(CallFailed, match="embed_unavailable"):
         asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}))
+
+
+def test_the_query_is_embedded_with_the_models_query_template(conn):
+    """R4: the query side of P6-F13's measured configuration (`eval/p6_embed.py` TEMPLATES[1]),
+    not the raw text; `args_json` still records the query as the model chose it."""
+    ex, provider = dense_executor(conn)
+    asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}))
+    assert provider.texts == [[TEMPLATES[MODEL][1] + "attention"]]
+    assert ex.steps[1].args_json == '{"query":"attention"}'
+
+
+def test_an_embed_budget_denial_still_rows_the_allowed_search_hub(conn):
+    """R11 / D156: the embed lease trips `steps`; the search_hub attempt is still on the trace."""
+    ex, provider = dense_executor(conn, max_steps=0)
+    with pytest.raises(Denied):
+        asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}))
+    assert provider.calls == 0
+    assert [(s.tool, s.decision) for s in ex.steps] == [
+        ("model.embed", "deny:budget:steps"), ("search_hub", "allow"),
+    ]
+    assert ex.steps[1].error == "embed_denied: deny:budget:steps"
+    assert ex.steps[1].args_json == '{"query":"attention"}'

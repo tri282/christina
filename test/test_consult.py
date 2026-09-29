@@ -639,6 +639,50 @@ def test_plan_driven_consult_is_model_free_between_plan_and_judge_and_carries_no
     assert {s.node for s in ex.steps if s.tool.startswith("model.complete")} <= {"plan", "judge", "synthesize"}
 
 
+def test_plan_driven_insufficient_judge_reaches_propose_and_still_carries_no_tools(hub):
+    """D171 (A2) on the propose branch: plan_queries, judge and propose are model calls with no
+    `tools`; retrieve makes no model call; no worker row."""
+    conn, *_ = hub
+    provider = RecordingProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim", "queries": ["attention"]}]}),
+            _response(parsed={"verdict": "insufficient", "gaps": ["no evidence"]}),
+            _response(parsed={"proposals": []}),
+        ]
+    )
+    from src.consult.graph import run_consult
+
+    ex = _executor(provider)
+    ex.hub_conn = conn
+    ex.retriever_limit = 10
+    readiness = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+    asyncio.run(
+        run_consult(
+            "an unanswerable question", ex, subquestion_cap=3, temperature=0.0,
+            plan_max_output_tokens=200, worker_max_output_tokens=200, judge_max_output_tokens=200,
+            synthesize_max_output_tokens=200, worker_max_turns=6, readiness=readiness, fanout_limit=4,
+            propose_max_output_tokens=200, max_proposals=3, checkpointer=InMemorySaver(),
+            plan_driven=True, plan_query_cap=3,
+        )
+    )
+    model_nodes = [s.node for s in ex.steps if s.tool.startswith("model.complete")]
+    assert "propose" in model_nodes
+    assert set(model_nodes) <= {"plan", "judge", "synthesize", "propose"}
+    assert provider.calls == 3
+    assert all(req.tools is None for req in provider.requests)
+    assert not any(s.node == "worker" for s in ex.steps)
+    assert {s.node for s in ex.steps if not s.tool.startswith("model.")} <= {"retrieve"}
+
+
+def test_nodes_that_read_hub_text_hold_only_model_capabilities():
+    """D171 over `CAPABILITIES`: judge, synthesize and propose read hub text and hold nothing but
+    `model.complete*`; retrieve holds search_hub alone and no model call."""
+    for node in ("judge", "synthesize", "propose"):
+        assert CAPABILITIES[node], node
+        assert all(tool.startswith("model.complete") for tool in CAPABILITIES[node]), node
+    assert CAPABILITIES["retrieve"] == frozenset({"search_hub"})
+
+
 def test_capabilities_table_is_not_parameterized_by_retriever():
     """D166 (M3 term): `CAPABILITIES`/`DECIDE_VERSION` do not read `Settings.retriever` at all, so
     the executor's capability table and decide() are identical under both retrievers by

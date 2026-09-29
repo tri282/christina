@@ -438,3 +438,13 @@ def test_eval_arm_label_is_stamped(monkeypatch, full_hub):
     row = conn.execute("SELECT eval_arm, config_version FROM run WHERE kind = 'consult'").fetchone()
     assert (row["eval_arm"], row["config_version"]) == ("A", "cv-consult")
 
+
+
+def test_single_pass_and_plan_driven_together_are_refused_before_any_run_opens(monkeypatch, full_hub):
+    """V3: the two eval-only arms are mutually exclusive; both at once opens no consult run."""
+    conn, *_ = full_hub
+    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=conn, session_run_id=None, code_rev="abc")
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps, single_pass=True, plan_driven=True))
+    assert not conn.execute("SELECT 1 FROM run WHERE kind = 'consult'").fetchall()

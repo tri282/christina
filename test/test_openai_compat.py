@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import email.message
 import io
+import json
 import urllib.error
 
 import pytest
@@ -258,3 +259,50 @@ def test_embed_sends_routing_only_when_given():
     asyncio.run(p.embed(["a"], routing={"order": ["deepinfra"], "allow_fallbacks": False, "zdr": True}))
     assert "provider" not in calls[0]
     assert calls[1]["provider"] == {"order": ["deepinfra"], "allow_fallbacks": False, "zdr": True}
+
+
+def _routed(routing, body) -> tuple[OpenAICompatProvider, list]:
+    calls: list[dict] = []
+    p = OpenAICompatProvider(
+        name="openrouter", model="openai/gpt-oss-120b", base_url="https://example.invalid/v1",
+        api_key="k", caps=CAPS, authority_role="system",
+        limiter=RateLimiter(rpm=30, tpm=8000, rpd=1000, bills_reservation=True),
+        rate_card=CARD, user_agent="christina/0.1", timeout_s=5.0, metered=False, max_attempts=1,
+        routing=routing,
+    )
+
+    def fake_post(path: str, payload: dict) -> dict:
+        calls.append(json.dumps(payload).encode("utf-8"))
+        return body
+
+    p._post = fake_post  # type: ignore[method-assign]
+    return p, calls
+
+
+def test_complete_at_empty_routing_sends_the_byte_identical_request():
+    """V2 / D161 i: `routing=''`/None sends no `provider` field, byte-identical to an unrouted
+    binding's request (8b step 1's exit gate)."""
+    bytes_by_routing = {}
+    for routing in (None, {}):
+        p, calls = _routed(routing, ok_body())
+        asyncio.run(p.complete(request()))
+        bytes_by_routing[repr(routing)] = calls[0]
+    unrouted, _ = provider([ok_body()])
+    sent: list[bytes] = []
+    unrouted._post = lambda path, payload: sent.append(json.dumps(payload).encode("utf-8")) or ok_body()  # type: ignore[method-assign]
+    asyncio.run(unrouted.complete(request()))
+    assert bytes_by_routing["None"] == bytes_by_routing["{}"] == sent[0]
+    assert b'"provider"' not in sent[0]
+
+
+def test_complete_sends_routing_when_set_and_reads_the_upstream():
+    routing = {"order": ["anthropic"], "allow_fallbacks": False}
+    p, calls = _routed(routing, ok_body() | {"provider": "Anthropic"})
+    response = asyncio.run(p.complete(request()))
+    assert json.loads(calls[0])["provider"] == routing
+    assert response.upstream == "Anthropic"
+
+
+def test_complete_with_no_router_upstream_reports_none():
+    p, _ = _routed(None, ok_body())
+    assert asyncio.run(p.complete(request())).upstream is None

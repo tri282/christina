@@ -39,6 +39,13 @@ export CHRISTINA_PROVIDER_ROUTING=
 # D155: this column stays FTS5; `serve` never reads this field, and the embed_* fields below are
 # not required at fts5 (index Gap 2).
 export CHRISTINA_RETRIEVER=fts5
+# Dense retrieval (P8-D4, D155, D169): read only when CHRISTINA_RETRIEVER=dense (the grid's dense
+# Baseten columns set it per column). The query embedding goes to OpenRouter, pinned to DeepInfra,
+# ZDR, no fallback; OPENROUTER_API_KEY stays in the shell/.env.
+export CHRISTINA_EMBED_MODEL=qwen/qwen3-embedding-8b
+export CHRISTINA_EMBED_BASE_URL=https://openrouter.ai/api/v1
+export CHRISTINA_EMBED_ROUTING='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}'
+export CHRISTINA_EMBED_API_KEY="$OPENROUTER_API_KEY"
 export CHRISTINA_BUSY_TIMEOUT_MS=5000
 export CHRISTINA_USER_AGENT="christina/0.1 (+https://github.com/tri282)"
 export CHRISTINA_LOG_LEVEL=INFO

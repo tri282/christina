@@ -15,6 +15,7 @@ import sqlite3
 import sys
 from typing import Protocol, runtime_checkable
 
+from src.hub.embed import query_template_for
 from src.hub.models import Hit
 
 _TOKEN = re.compile(r"[^\s]+")
@@ -197,6 +198,8 @@ class DenseRetriever:
         self._doc_template = doc_template
         self._rows = self._load()
         self.name = f"vec:{model}:claim+method+prose"
+        #: Prepended to every query before it is embedded, as P6 measured it (P6-F13).
+        self.query_template = query_template_for(model)
 
     def _load(self) -> list[_DenseRow]:
         rows = self._conn.execute(
@@ -213,7 +216,8 @@ class DenseRetriever:
 
     def _check_coverage(self) -> None:
         """Fail closed if the live spine has drifted from the loaded snapshot: a spine row with no
-        matching snapshot entry, or a snapshot row whose sha no longer matches the live text."""
+        matching snapshot entry, a snapshot row whose sha no longer matches the live text, or a
+        snapshot row whose spine row no longer exists."""
         live = self._conn.execute(
             "SELECT kind, paper_id, ref_id, text FROM spine_fts"
         ).fetchall()
@@ -223,8 +227,13 @@ class DenseRetriever:
             sha = hashlib.sha256(r["text"].encode("utf-8")).hexdigest()
             if snapshot.get((r["kind"], r["paper_id"], str(r["ref_id"]))) != sha:
                 missing += 1
-        if missing:
-            raise HubUnavailable(f"hub_unavailable: embedding coverage {len(live) - missing}/{len(live)}")
+        # A snapshot row whose spine row was deleted would still be served, text included (D157).
+        deleted = len(snapshot.keys() - {(r["kind"], r["paper_id"], str(r["ref_id"])) for r in live})
+        if missing or deleted:
+            raise HubUnavailable(
+                f"hub_unavailable: embedding coverage {len(live) - missing}/{len(live)}, "
+                f"{deleted} deleted since load"
+            )
 
     def search_vector(
         self, vec: array.array, kind: str | None, limit: int, paper_id: int | None,

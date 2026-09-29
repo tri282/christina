@@ -51,9 +51,9 @@ export CHRISTINA_INGEST_MAX_WALL_S=1000
 export CHRISTINA_INGEST_MAX_TOKENS=225000
 export CHRISTINA_INGEST_MAX_USD=0.06
 
-# Dense retrieval (P8-D4, D155, D169). Set CHRISTINA_RETRIEVER=fts5 to keep this column on FTS5;
-# embed_* are required only when it is 'dense' (index Gap 2).
-export CHRISTINA_RETRIEVER=dense
+# The Sonnet column stays on FTS5 (A1: Sonnet x dense is out of P8). The embed_* fields below are
+# read only when CHRISTINA_RETRIEVER=dense (index Gap 2).
+export CHRISTINA_RETRIEVER=fts5
 export CHRISTINA_EMBED_MODEL=qwen/qwen3-embedding-8b
 export CHRISTINA_EMBED_BASE_URL=https://openrouter.ai/api/v1
 # D169: the pinned OpenRouter -> DeepInfra route (the P6-F13 pin), ZDR, no fallback - the only

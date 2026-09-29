@@ -30,6 +30,12 @@ def doc_template_for(model: str) -> str:
     return TEMPLATES[model][0]
 
 
+def query_template_for(model: str) -> str:
+    if model not in TEMPLATES:
+        raise ValueError(f"no embedding template for model {model!r}")
+    return TEMPLATES[model][1]
+
+
 class StaleRow(NamedTuple):
     kind: str
     ref_id: str

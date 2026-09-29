@@ -319,7 +319,10 @@ class Executor:
         if verdict.verdict == "allow:memo":
             # Step 4 (D112): served from the memo, no dispatch, no second budget lease.
             self._memo_hits[memo_key] = self._memo_hits.get(memo_key, 0) + 1
-            self._row(node, tool, args, verdict, worker_idx=worker_idx)
+            self._row(
+                node, tool, args, verdict, worker_idx=worker_idx,
+                args_json=canonical_args(args) if tool in _GRANULAR_TOOLS else None,  # D160
+            )
             return self._memo[memo_key][call_key]
 
         if verdict.verdict == "needs_approval":
@@ -418,8 +421,9 @@ class Executor:
         `get_span`/... rows say which worker made the call (F9), not only its model calls."""
         started = time.monotonic()
         # D160: args_json is written only on an allow row for a granular READ tool - the exact
-        # canonical bytes args_hash already hashes, never a second serialiser.
-        allow_args_json = canonical_args(args) if verdict.decision in ("allow", "allow:memo") else None
+        # canonical bytes args_hash already hashes, never a second serialiser. The allow:memo row
+        # is written in `call`, before dispatch.
+        allow_args_json = canonical_args(args) if verdict.decision == "allow" else None
         try:
             if tool == "search_hub" and isinstance(self.retriever, DenseRetriever):
                 # D155/D157: no FTS5 call, no fallback - an embed failure raises straight through
@@ -427,6 +431,15 @@ class Executor:
                 result, ids = await self._dense_search(args, worker_idx=worker_idx)
             else:
                 result, ids = self._read_granular(tool, args)
+        except Denied as exc:
+            # The query embedding's own lease was denied (a budget trip, D156): the allowed
+            # search_hub still gets its row, so every attempt is counted.
+            self._row(
+                node, tool, args, verdict, latency_ms=_elapsed_ms(started),
+                error=f"embed_denied: {exc.decision.decision}", worker_idx=worker_idx,
+                args_json=allow_args_json,
+            )
+            raise
         except LookupError as exc:
             self._row(
                 node, tool, args, verdict,
@@ -469,7 +482,8 @@ class Executor:
             raise CallFailed("hub_unavailable: no hub connection bound to this session")
         assert isinstance(self.retriever, DenseRetriever)
         vectors = await self.call(
-            "retrieve.embed", "model.embed", {"texts": [args["query"]]}, worker_idx=worker_idx,
+            "retrieve.embed", "model.embed", {"texts": [self.retriever.query_template + args["query"]]},
+            worker_idx=worker_idx,
         )
         try:
             hits = self.retriever.search_vector(
@@ -656,6 +670,7 @@ class Executor:
             usd_actual=response.usage.cost.usd_actual,
             usd_notional=response.usage.cost.usd_notional,
             degraded_capability=",".join(response.degraded_capabilities) or None,
+            upstream=response.upstream,
             latency_ms=_elapsed_ms(started),
             worker_idx=worker_idx,
         )

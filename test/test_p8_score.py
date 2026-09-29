@@ -7,10 +7,13 @@ import json
 
 import pytest
 
+from eval.p8_run import open_batch_run
 from eval.p8_score import (
     ScorerRefusal,
     embed_unavailable_rate,
+    main,
     score_column,
+    slice_c_ids,
     slice_membership,
     valid_citation_rate,
 )
@@ -22,14 +25,32 @@ from test.test_mcp_consult import full_hub  # noqa: F401
 VERSIONS = {"config_version": "c1", "prompt_set_version": "p1", "code_rev": "abc123"}
 
 
+def _parent(conn, *, set_version="s1", hub_base_hash="h1"):
+    return open_batch_run(
+        conn, set_version=set_version, mask_id="m", seed=1, hub_base_hash=hub_base_hash, spine_hash="sp",
+        embed_model="m", embed_templates="t", columns=("p8-loop-fts5",), rules_file_sha256="r",
+        openrouter_key_usage_start=0.0, code_rev="abc123",
+    )
+
+
 def _consult(conn, run_id, *, retriever="fts5", rate_card="rc1", code_rev="abc123", upstream=None,
-             tool="model.complete:cheap", node="worker", error=None, output_json=None):
+             tool="model.complete:cheap", node="worker", error=None, output_json=None, parent="auto",
+             embed_upstream=None):
+    if parent == "auto":
+        row = conn.execute("SELECT id FROM run WHERE eval_arm = 'p8-batch' ORDER BY rowid LIMIT 1").fetchone()
+        parent = row["id"] if row is not None else _parent(conn)
     start_run(conn, run_id=run_id, kind="consult", target=f"question:{run_id}", retriever=retriever,
-              rate_card=rate_card, config_version="c1", prompt_set_version="p1", code_rev=code_rev)
-    append_steps(conn, [
+              rate_card=rate_card, config_version="c1", prompt_set_version="p1", code_rev=code_rev,
+              parent_run_id=parent)
+    steps = [
         RunStep(run_id=run_id, seq=1, node=node, tool=tool, args_hash="h", decision="allow",
                 decide_version="p0.1", checks_applied="capability", upstream=upstream, error=error),
-    ])
+    ]
+    if embed_upstream is not None:
+        steps.append(RunStep(run_id=run_id, seq=2, node="retrieve.embed", tool="model.embed", args_hash="h",
+                             decision="allow", decide_version="p0.1", checks_applied="capability",
+                             upstream=embed_upstream))
+    append_steps(conn, steps)
     finish_run(conn, run_id, status="completed", totals=totals_from_steps([]), partial=False,
                output_json=output_json)
     conn.commit()
@@ -39,8 +60,8 @@ def test_score_column_accepts_one_null_upstream_value_on_a_baseten_column(full_h
     conn, *_ = full_hub
     _consult(conn, "r1", upstream=None)
     _consult(conn, "r2", upstream=None)
-    scored = score_column(conn, "p8-loop", ["r1", "r2"])
-    assert scored.upstream is None
+    scored = score_column(conn, "p8-loop-fts5", ["r1", "r2"])
+    assert scored.upstreams == {"complete": None}
     assert scored.stamps["retriever"] == "fts5"
 
 
@@ -49,7 +70,7 @@ def test_score_column_refuses_two_values_on_a_stamp_key(full_hub):  # noqa: F811
     _consult(conn, "r1", retriever="fts5")
     _consult(conn, "r2", retriever="dense")
     with pytest.raises(ScorerRefusal, match="retriever"):
-        score_column(conn, "p8-loop", ["r1", "r2"])
+        score_column(conn, "p8-loop-fts5", ["r1", "r2"])
 
 
 def test_score_column_refuses_two_upstreams(full_hub):  # noqa: F811
@@ -57,7 +78,7 @@ def test_score_column_refuses_two_upstreams(full_hub):  # noqa: F811
     _consult(conn, "r1", upstream="deepinfra")
     _consult(conn, "r2", upstream="novita")
     with pytest.raises(ScorerRefusal, match="upstream"):
-        score_column(conn, "p8-loop", ["r1", "r2"])
+        score_column(conn, "p8-loop-fts5", ["r1", "r2"])
 
 
 def test_score_column_refuses_two_code_revs(full_hub):  # noqa: F811
@@ -65,23 +86,89 @@ def test_score_column_refuses_two_code_revs(full_hub):  # noqa: F811
     _consult(conn, "r1", code_rev="abc123")
     _consult(conn, "r2", code_rev="def456")
     with pytest.raises(ScorerRefusal, match="code_rev"):
-        score_column(conn, "p8-loop", ["r1", "r2"])
+        score_column(conn, "p8-loop-fts5", ["r1", "r2"])
 
 
 def test_score_column_accepts_a_single_upstream_value(full_hub):  # noqa: F811
     conn, *_ = full_hub
     _consult(conn, "r1", upstream="anthropic")
     _consult(conn, "r2", upstream="anthropic")
-    scored = score_column(conn, "p8-sonnet", ["r1", "r2"])
-    assert scored.upstream == "anthropic"
+    scored = score_column(conn, "p8-sonnet-fts5", ["r1", "r2"])
+    assert scored.upstreams == {"complete": "anthropic"}
 
 
-def test_slice_membership_splits_by_id():
-    ids = ["c1", "c2", "h1", "h2", "h3"]
-    slices = slice_membership(ids, slice_c_ids=frozenset({"c1", "c2"}))
-    assert slices["C"] == frozenset({"c1", "c2"})
-    assert slices["H"] == frozenset({"h1", "h2", "h3"})
+def test_a_dense_baseten_column_has_one_upstream_per_route(full_hub):  # noqa: F811
+    """P2 (operator 2026-09-28): unrouted chat (NULL) beside routed embed (DeepInfra) is accepted."""
+    conn, *_ = full_hub
+    _consult(conn, "r1", retriever="dense", upstream=None, embed_upstream="DeepInfra")
+    _consult(conn, "r2", retriever="dense", upstream=None, embed_upstream="DeepInfra")
+    scored = score_column(conn, "p8-loop-dense", ["r1", "r2"])
+    assert scored.upstreams == {"complete": None, "embed": "DeepInfra"}
+
+
+def test_a_second_upstream_on_the_embed_route_refuses(full_hub):  # noqa: F811
+    conn, *_ = full_hub
+    _consult(conn, "r1", retriever="dense", embed_upstream="DeepInfra")
+    _consult(conn, "r2", retriever="dense", embed_upstream="Novita")
+    with pytest.raises(ScorerRefusal, match="embed upstreams"):
+        score_column(conn, "p8-loop-dense", ["r1", "r2"])
+
+
+def test_tool_rows_never_count_as_an_upstream(full_hub):  # noqa: F811
+    conn, *_ = full_hub
+    _consult(conn, "r1", upstream="anthropic")
+    _consult(conn, "r2", tool="search_hub", upstream=None)
+    assert score_column(conn, "p8-sonnet-fts5", ["r1", "r2"]).upstreams == {"complete": "anthropic"}
+
+
+def test_score_column_refuses_runs_under_parents_with_different_batch_stamps(full_hub):  # noqa: F811
+    """U2: 8f step 3 groups by the parent's (set_version, hub_base_hash); a mix refuses."""
+    conn, *_ = full_hub
+    _consult(conn, "r1", parent=_parent(conn, hub_base_hash="h1"))
+    _consult(conn, "r2", parent=_parent(conn, hub_base_hash="h2"))
+    with pytest.raises(ScorerRefusal, match="batch parents"):
+        score_column(conn, "p8-loop-fts5", ["r1", "r2"])
+
+
+def test_score_column_accepts_a_resumed_batch_under_an_identical_parent(full_hub):  # noqa: F811
+    conn, *_ = full_hub
+    _consult(conn, "r1", parent=_parent(conn))
+    _consult(conn, "r2", parent=_parent(conn))
+    assert score_column(conn, "p8-loop-fts5", ["r1", "r2"]).batch == ("s1", "h1")
+
+
+def test_score_column_refuses_a_run_with_no_batch_parent(full_hub):  # noqa: F811
+    conn, *_ = full_hub
+    _consult(conn, "r1", parent=None)
+    with pytest.raises(ScorerRefusal, match="no p8-batch parent"):
+        score_column(conn, "p8-loop-fts5", ["r1"])
+
+
+def test_slice_membership_splits_by_id_and_nh_is_in_both_h_and_c():
+    ids = ["sp-01", "cp-01", "nh-01", "p8-01", "p8-02"]
+    c = slice_c_ids(ids)
+    assert c == frozenset({"sp-01", "cp-01", "nh-01"})
+    slices = slice_membership(ids, slice_c_ids=c, nh_ids=frozenset({"nh-01"}))
+    assert slices["C"] == frozenset({"sp-01", "cp-01", "nh-01"})
+    assert slices["H"] == frozenset({"p8-01", "p8-02", "nh-01"})
     assert slices["A"] == frozenset(ids)
+
+
+def test_the_real_set_slices_are_30_30_50():
+    """D164: H = 20 `p8-*` + 10 nh, C = the 30 carried P5 rows, A = 50."""
+    from eval.ab_set import load_set
+
+    qset = load_set("eval/questions-p8.json")
+    c = slice_c_ids(qset.ids())
+    nh = frozenset(qset.ids_by_family()["not_in_hub"])
+    slices = slice_membership(list(qset.ids()), slice_c_ids=c, nh_ids=nh)
+    assert (len(slices["H"]), len(slices["C"]), len(slices["A"])) == (30, 30, 50)
+
+
+def test_the_scorer_entry_point_requires_its_inputs():
+    """U1: `python -m eval.p8_score` has no default working copy, set or attempt log."""
+    with pytest.raises(SystemExit):
+        main([])
 
 
 def test_valid_citation_rate_counts_valid_over_total_and_reports_unscored(full_hub):  # noqa: F811

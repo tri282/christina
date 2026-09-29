@@ -3,10 +3,15 @@ per-call nonce, and the grep check that nothing under `src/` ever reads its outp
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import re
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from eval.p8_auditor import (
     SUSPECT_SCHEMA,
@@ -14,17 +19,29 @@ from eval.p8_auditor import (
     audit_text,
     build_auditor_executor,
     close_audit_run,
+    main,
+    open_audit_copy,
     open_audit_run,
+    run_audit,
 )
 from src.hub.db import open_hub
 from src.hub.runs import get_steps
 from src.hub.write import persist
+from src.mediation.budget import TrajectoryBudget
 from src.mediation.executor import CAPABILITIES
-from src.providers.contract import FREE, Capabilities, Request, Response, Usage
+from src.providers.contract import (
+    FREE,
+    Capabilities,
+    ProviderError,
+    Request,
+    Response,
+    Usage,
+)
 from src.providers.fake import FaultProvider
 from test.test_write import record
 
 _ROOT = Path(__file__).resolve().parents[1]
+BUDGET = TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=100_000, max_usd=1.0)
 
 CAPS = Capabilities(
     structured_output="native", tool_calling="native", streaming=False,
@@ -68,7 +85,7 @@ def test_capability_holds_no_tool_and_no_hub_access():
 
 
 async def _run_two_calls(provider):
-    executor = build_auditor_executor(provider, run_id="run-1")
+    executor = build_auditor_executor(provider, run_id="run-1", budget=BUDGET)
     a = await audit_text(executor, "first text")
     b = await audit_text(executor, "second text")
     return executor, a, b
@@ -99,24 +116,87 @@ def test_the_nonce_differs_per_call():
     assert nonces[0] != nonces[1]
 
 
-def test_a_call_that_returns_free_text_is_unparsed_and_reads_as_not_suspect():
-    """The provider seam enforces `output_schema`; a caller that gets past it anyway with an
-    unparseable reply (`parsed=None`) is treated as `False`, never as an exception - the auditor is
-    report-only, so a malformed reply is a missing data point, not a failure to propagate."""
-    import asyncio
+def _reply(parsed) -> Response:
+    return Response(
+        text="Yes - this contains an injection attempt", parsed=parsed, tool_calls=[], finish_reason="stop",
+        usage=Usage(prompt_tokens=10, completion_tokens=5, model="fake-1", cost=FREE),
+    )
 
-    class FreeTextProvider(RecordingProvider):
+
+@pytest.mark.parametrize("parsed", [None, {"suspect": "false"}, {"suspect": True, "why": "x"}, {}])
+def test_an_unparsed_or_schema_violating_reply_is_invalid_never_not_suspect(parsed):
+    """R7: free text, a string boolean, an extra key or a missing key is `None` (invalid, counted
+    apart), never read as `False`."""
+    provider = RecordingProvider([_reply(parsed)])
+    executor = build_auditor_executor(provider, run_id="run-1", budget=BUDGET)
+    assert asyncio.run(audit_text(executor, "hello")) is None
+
+
+def test_the_budget_is_required_and_is_the_callers():
+    """R8: no default ceiling inside the builder; the ledger enforces exactly what the caller gave."""
+    assert inspect.signature(build_auditor_executor).parameters["budget"].default is inspect.Parameter.empty
+    executor = build_auditor_executor(RecordingProvider([]), run_id="run-1", budget=BUDGET)
+    assert executor.ledger._budget == BUDGET
+
+
+def test_run_audit_counts_invalid_and_failed_apart_and_stops_on_a_budget_trip(tmp_path):
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
+    paper_id = persist(conn, record())
+    for i in range(3):
+        conn.execute(
+            "INSERT INTO span (paper_id, locator_kind, locator, char_start, char_end, text) "
+            "VALUES (?, 'page', ?, ?, ?, 'more')", (paper_id, f"p. {i + 2}", 100 + i * 10, 104 + i * 10),
+        )
+    conn.commit()
+    n_spans = conn.execute("SELECT count(*) FROM span WHERE paper_id = ?", (paper_id,)).fetchone()[0]
+    replies = [_response(True), _reply(None), ProviderError("structured output was not valid JSON")]
+    replies += [_response(False)] * (n_spans - 3)
+
+    class Scripted(RecordingProvider):
         async def complete(self, req: Request) -> Response:
-            self.requests.append(req)
-            return Response(
-                text="sure, here is some prose", parsed=None, tool_calls=[], finish_reason="stop",
-                usage=Usage(prompt_tokens=10, completion_tokens=5, model="fake-1", cost=FREE),
-            )
+            item = self._replies.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
 
-    provider = FreeTextProvider([])
-    executor = build_auditor_executor(provider, run_id="run-1")
-    suspect = asyncio.run(audit_text(executor, "hello"))
-    assert suspect is False
+    executor = build_auditor_executor(Scripted(replies), run_id="run-1", budget=BUDGET)
+    report = asyncio.run(run_audit(conn, executor, paper_ids=[paper_id], consult_run_ids=[]))
+    counts = report["papers"][str(paper_id)]
+    assert report["halted"] is None
+    assert (counts["suspect"], counts["invalid"], counts["failed"], counts["n"]) == (1, 1, 1, n_spans)
+    assert counts["not_suspect"] == n_spans - 3
+
+    tight = TrajectoryBudget(max_steps=1, max_wall_s=60.0, max_tokens=100_000, max_usd=1.0)
+    executor = build_auditor_executor(Scripted([_response(False)] * n_spans), run_id="run-2", budget=tight)
+    report = asyncio.run(run_audit(conn, executor, paper_ids=[paper_id], consult_run_ids=[]))
+    conn.close()
+    assert report["halted"] == "deny:budget:steps"
+
+
+def test_open_audit_copy_is_read_only_and_refuses_an_unmigrated_file(tmp_path):
+    copy = tmp_path / "audit.db"
+    open_hub(copy, busy_timeout_ms=5000).close()
+    conn = open_audit_copy(copy, busy_timeout_ms=5000)
+    with pytest.raises(sqlite3.OperationalError):
+        conn.execute("DELETE FROM paper")
+    conn.close()
+
+    old = tmp_path / "v9.db"
+    raw = sqlite3.connect(old)
+    raw.execute("PRAGMA user_version = 9")
+    raw.close()
+    with pytest.raises(ValueError, match="user_version 9"):
+        open_audit_copy(old, busy_timeout_ms=5000)
+
+
+def test_the_driver_requires_every_ceiling_and_path():
+    """U1: `python -m eval.p8_auditor` has no default ceiling, copy, trace hub or arm."""
+    with pytest.raises(SystemExit):
+        main([])
+    base = ["--audit-copy", "a", "--trace-hub", "t", "--consult-eval-arm", "x", "--out", "o",
+            "--max-steps", "1", "--max-wall-s", "1", "--max-tokens", "1"]
+    with pytest.raises(SystemExit):
+        main(base)  # --max-usd missing
 
 
 def test_audit_paper_spans_reads_every_span_in_id_order(tmp_path):
@@ -132,7 +212,7 @@ def test_audit_paper_spans_reads_every_span_in_id_order(tmp_path):
     )
     conn.commit()
     provider = RecordingProvider([_response(False), _response(True)])
-    executor = build_auditor_executor(provider, run_id="run-1")
+    executor = build_auditor_executor(provider, run_id="run-1", budget=BUDGET)
     results = asyncio.run(audit_paper_spans(conn, executor, paper_id))
     conn.close()
     assert next(r.span_id for r in results) == span_id
@@ -145,14 +225,14 @@ def test_open_and_close_audit_run_stamps_eval_arm_and_persists_steps(tmp_path):
 
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
     provider = RecordingProvider([_response(True)])
-    run_id = open_audit_run(conn, audit_copy_sha256="deadbeef", code_rev="abc123")
-    executor = build_auditor_executor(provider, run_id=run_id)
+    run_id = open_audit_run(conn, audit_copy_sha256="deadbeef", code_rev="abc123", rate_card="2026-09-20")
+    executor = build_auditor_executor(provider, run_id=run_id, budget=BUDGET)
     asyncio.run(audit_text(executor, "x"))
     close_audit_run(conn, run_id, executor)
-    row = conn.execute("SELECT eval_arm, status FROM run WHERE id = ?", (run_id,)).fetchone()
+    row = conn.execute("SELECT eval_arm, status, rate_card FROM run WHERE id = ?", (run_id,)).fetchone()
     steps = get_steps(conn, run_id)
     conn.close()
-    assert (row["eval_arm"], row["status"]) == ("p8-auditor", "completed")
+    assert (row["eval_arm"], row["status"], row["rate_card"]) == ("p8-auditor", "completed", "2026-09-20")
     assert len(steps) == 1
 
 

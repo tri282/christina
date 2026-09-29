@@ -92,3 +92,14 @@ def test_a_row_changed_after_construction_fails_the_next_call(conn):
     conn.commit()
     with pytest.raises(HubUnavailable):
         r.search_vector(array.array("f", [1.0, 0.0, 0.0]), None, 10, None)
+
+
+def test_a_spine_row_deleted_after_load_fails_closed(conn):
+    """R13 / D157: a snapshot row whose spine row is gone would still be served; any mismatch,
+    deletion included, fails closed."""
+    _fill_with(conn, {k: array.array("f", [1.0, 0.0, 0.0]) for k in ("claim", "method", "prose")})
+    r = DenseRetriever(conn, MODEL, doc_template_for(MODEL))
+    conn.execute("DELETE FROM prose WHERE rowid = (SELECT min(rowid) FROM prose)")
+    conn.commit()
+    with pytest.raises(HubUnavailable, match="1 deleted"):
+        r.search_vector(array.array("f", [1.0, 0.0, 0.0]), None, 10, None)

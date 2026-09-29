@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,19 @@ def test_a_model_call_leaves_exactly_one_row():
     assert (row.decision, row.tool, row.node) == ("allow", "model.complete:deep", "extract")
     assert (row.prompt_tokens, row.completion_tokens) == (10, 5)
     assert row.run_id == "run-1"
+
+
+def test_a_model_call_row_stamps_the_router_reported_upstream():
+    """R3 / D161 i: the upstream `complete()` read off the router is on the `model.complete` row."""
+
+    class RoutedProvider(FakeProvider):
+        async def complete(self, req: Request) -> Response:
+            response = await super().complete(req)
+            return dataclasses.replace(response, upstream="Anthropic")
+
+    ex, _ = executor(RoutedProvider())
+    call(ex)
+    assert ex.steps[0].upstream == "Anthropic"
 
 
 def test_a_denied_call_never_reaches_the_provider_but_still_leaves_a_row():

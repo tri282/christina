@@ -352,7 +352,15 @@ def embed(args: argparse.Namespace) -> int:
                 conn, run_id, status=status, totals=totals_from_steps(executor.steps),
                 partial=executor.ledger.tripped is not None,
             )
+    # D160: embed tokens live in run_step only (tier='embed'), never in run's cheap/deep columns.
+    totals = totals_from_steps(executor.steps)
+    embed_steps = [s for s in executor.steps if s.tier == "embed"]
+    notional = "None (poisoned)" if totals.usd_notional is None else f"{totals.usd_notional:.6f}"
     print(f"\nrun {run_id}  status={status}  filled={filled} row(s)")
+    if executor.ledger.tripped is not None:
+        print(f"  BUDGET     : tripped on {executor.ledger.tripped}; the run is partial")
+    print(f"  tokens     : embed {sum(s.prompt_tokens or 0 for s in embed_steps)} over {len(embed_steps)} call(s)")
+    print(f"  usd_actual : {totals.usd_actual}   usd_notional: {notional}   rate_card: {wiring.rate_card}")
     conn.close()
     return 0 if status != "failed" else 1
 
@@ -553,6 +561,10 @@ def serve(args: argparse.Namespace) -> int:
             logger.exception("serve failed")
             status = "failed"
         finally:
+            # `asyncio.run` closing the loop resets SIGTERM/SIGINT to their defaults, so a signal
+            # during `close_session` would kill the process mid-write; defer it to the exit below.
+            signal.signal(signal.SIGTERM, lambda signum, frame: terminated.append(signum))
+            signal.signal(signal.SIGINT, lambda signum, frame: terminated.append(signum))
             if terminated and status == "running":
                 status = "completed"
             close_session(status)
