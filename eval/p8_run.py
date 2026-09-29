@@ -28,7 +28,7 @@ from eval.ab_run import (
     _ro_spine,
     question_target,
 )
-from eval.ab_score import classify_arm_a
+from eval.ab_score import classify_arm_a, mark_superseded
 from eval.ab_set import assert_base_hash, load_set, snapshot_hash
 from eval.p8_score import slice_c_ids, upstreams_by_route
 from src.cli import code_rev
@@ -274,6 +274,7 @@ async def run_grid(
     `decide()` defect). A transport-class consult retries once. `prior_attempts` resumes a halted
     batch (`done_from_attempts`); spend and upstreams are read from the hub, so they span it too."""
     done = done_from_attempts(prior_attempts)
+    last_prior = {(e["qid"], e["column"]): e for e in prior_attempts}
     baseten_labels = [c.label for c in ALL_COLUMNS if c.env_key == "baseten"]
     attempts: list[dict[str, Any]] = []
     transport_count = sum(1 for e in prior_attempts if CLASS_GROUP.get(e["class"]) == "transport")
@@ -283,8 +284,16 @@ async def run_grid(
         nonlocal transport_count
         key = (q["id"], column.label)
         target = question_target(q["question"])
+        # A pair whose last attempt was transport class resumes as that attempt's one retry, never
+        # as a fresh pair: one retry per pair across resumes (D141, operator 2026-09-28).
+        prior = last_prior.get(key)
         original: str | None = None
-        for attempt in (1, 2):
+        first = 1
+        if prior is not None and prior["run_id"] and CLASS_GROUP.get(prior["class"]) == "transport":
+            if prior["attempt"] >= 2:
+                raise Halt(f"{key}: transport failure repeated on its retry, not transient")
+            original, first = prior["run_id"], 2
+        for attempt in range(first, 3):
             # Ceilings checked before every consult (D163): Baseten by summed usd_actual, OpenRouter
             # by the key's own usage delta.
             if column.env_key == "baseten":
@@ -292,7 +301,10 @@ async def run_grid(
                 if spent >= ceilings.baseten_usd_actual:
                     raise Halt(f"Baseten actual ceiling ${ceilings.baseten_usd_actual} reached before {key}")
             else:
-                spent = key_usage() - openrouter_key_usage_start
+                try:
+                    spent = key_usage() - openrouter_key_usage_start
+                except Exception as exc:  # an unreadable ceiling stops the grid, never reads as $0
+                    raise Halt(f"OpenRouter key usage unreadable before {key}: {exc}") from exc
                 if spent >= ceilings.openrouter_usd_actual:
                     raise Halt(f"OpenRouter key-usage ceiling ${ceilings.openrouter_usd_actual} reached before {key}")
 
@@ -318,6 +330,10 @@ async def run_grid(
             cls = classify(run, steps)
             entry = {"qid": q["id"], "column": column.label, "attempt": attempt, "run_id": run_id,
                      "class": cls, "error": error, "retry_of": original}
+            if original is not None:
+                # D141: the original gains `superseded_by`; a failed original has no output_json to
+                # carry it, and then the attempt log's `retry_of` is the record (P5 arm A's rule).
+                entry["superseded_in_hub"] = mark_superseded(conn, original, run_id)
             attempts.append(entry)
             log(entry)
 
@@ -329,6 +345,8 @@ async def run_grid(
                     raise Halt(f"{column.label}: more than one {route} upstream: {sorted(str(u) for u in seen)}")
             if CLASS_GROUP.get(cls) != "transport":
                 return
+            if attempt == 2:
+                raise Halt(f"{key}: transport failure repeated on its retry, not transient")
             transport_count += 1
             if transport_count > ceilings.max_transport_class:
                 raise Halt(f"transport-class consults exceeded {ceilings.max_transport_class}")
@@ -342,6 +360,9 @@ async def run_grid(
     except Halt as exc:
         halted = str(exc)
         logger.error("grid halted: %s", halted)
+    except Exception as exc:  # anything else still ends in a report of what was spent
+        halted = f"unexpected: {exc!r}"
+        logger.exception("grid stopped")
     return {"attempts": attempts, "halted": halted, "parent_run_id": parent_run_id,
             "spend": spend_summary(conn, parent_run_id)}
 
@@ -440,10 +461,15 @@ def main(argv: list[str] | None = None) -> int:
         prior_attempts=prior,
     ))
     conn.close()
+    try:
+        usage_delta: float | None = key_usage() - usage_start
+    except Exception:  # the grid already ran; losing its report over this read would lose the evidence
+        logger.exception("closing OpenRouter key-usage read failed")
+        usage_delta = None
     report |= {
         "set_version": qset.set_version, "mask_id": args.mask_id, "hub_base_hash": args.base_hash,
         "code_rev": rev, "rate_card": args.rate_card,
-        "openrouter_key_usage_delta": key_usage() - usage_start,
+        "openrouter_key_usage_delta": usage_delta,
         "base_hash_after_equal": snapshot_hash(base) == args.base_hash,
         "spine_after_equal": _ro_spine(work) == base_spine,
     }
@@ -451,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     spend = report["spend"]
     logger.info(
-        "grid %s: %d attempts, usd_actual %.6f, usd_notional %s, OpenRouter key delta %.6f, halted=%s; report %s",
+        "grid %s: %d attempts, usd_actual %.6f, usd_notional %s, OpenRouter key delta %s, halted=%s; report %s",
         parent, len(report["attempts"]), spend["usd_actual"], spend["usd_notional"],
         report["openrouter_key_usage_delta"], report["halted"], report_path,
     )

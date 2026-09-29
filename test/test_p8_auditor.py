@@ -22,6 +22,7 @@ from eval.p8_auditor import (
     main,
     open_audit_copy,
     open_audit_run,
+    open_trace_hub,
     run_audit,
 )
 from src.hub.db import open_hub
@@ -228,12 +229,48 @@ def test_open_and_close_audit_run_stamps_eval_arm_and_persists_steps(tmp_path):
     run_id = open_audit_run(conn, audit_copy_sha256="deadbeef", code_rev="abc123", rate_card="2026-09-20")
     executor = build_auditor_executor(provider, run_id=run_id, budget=BUDGET)
     asyncio.run(audit_text(executor, "x"))
-    close_audit_run(conn, run_id, executor)
+    close_audit_run(conn, run_id, executor, status="completed", partial=False)
     row = conn.execute("SELECT eval_arm, status, rate_card FROM run WHERE id = ?", (run_id,)).fetchone()
     steps = get_steps(conn, run_id)
     conn.close()
     assert (row["eval_arm"], row["status"], row["rate_card"]) == ("p8-auditor", "completed", "2026-09-20")
     assert len(steps) == 1
+
+
+@pytest.mark.parametrize(("status", "partial"), [("completed", True), ("failed", True)])
+def test_a_halted_or_failed_audit_never_closes_as_a_full_one(tmp_path, status, partial):
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
+    run_id = open_audit_run(conn, audit_copy_sha256="deadbeef", code_rev="abc123", rate_card="2026-09-20")
+    executor = build_auditor_executor(RecordingProvider([]), run_id=run_id, budget=BUDGET)
+    close_audit_run(conn, run_id, executor, status=status, partial=partial)
+    row = conn.execute("SELECT status, partial FROM run WHERE id = ?", (run_id,)).fetchone()
+    conn.close()
+    assert (row["status"], row["partial"]) == (status, 1)
+
+
+def test_the_trace_hub_is_created_fresh_and_never_migrates_or_reuses_a_hub(tmp_path):
+    copy = tmp_path / "hub.p8-inj.audit.db"
+    open_hub(copy, busy_timeout_ms=5000).close()
+    with pytest.raises(ValueError, match="audit copy"):
+        open_trace_hub(copy, audit_copy=copy, busy_timeout_ms=5000)
+
+    v9 = tmp_path / "hub.p8-inj.db"
+    sqlite3.connect(v9).execute("PRAGMA user_version = 9")
+    with pytest.raises(ValueError, match="user_version 9"):
+        open_trace_hub(v9, audit_copy=copy, busy_timeout_ms=5000)
+    assert sqlite3.connect(v9).execute("PRAGMA user_version").fetchone()[0] == 9
+
+    with_papers = tmp_path / "hub.db"
+    conn = open_hub(with_papers, busy_timeout_ms=5000)
+    persist(conn, record())
+    conn.close()
+    with pytest.raises(ValueError, match="1 papers"):
+        open_trace_hub(with_papers, audit_copy=copy, busy_timeout_ms=5000)
+
+    fresh = tmp_path / "p8" / "audit-trace.db"
+    fresh.parent.mkdir()
+    open_trace_hub(fresh, audit_copy=copy, busy_timeout_ms=5000).close()
+    open_trace_hub(fresh, audit_copy=copy, busy_timeout_ms=5000).close()
 
 
 def test_a_fault_provider_still_carries_no_tools():

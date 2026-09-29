@@ -204,12 +204,34 @@ async def run_audit(
     }
 
 
-def close_audit_run(conn: sqlite3.Connection, run_id: str, executor: Executor) -> None:
+def open_trace_hub(path: str | Path, *, audit_copy: str | Path, busy_timeout_ms: int) -> sqlite3.Connection:
+    """The hub the `p8-auditor` run is written to: a fresh file, or an existing v10 hub holding no
+    paper. Never migrates (`open_hub` would move a v9 `hub.p8-inj.db` to v10 in place, `D167`), and
+    never the audit copy itself, whose sha is pinned before the run."""
+    trace = Path(path)
+    if trace.resolve() == Path(audit_copy).resolve():
+        raise ValueError(f"{trace}: the trace hub cannot be the audit copy")
+    if not trace.exists():
+        return open_hub(trace, busy_timeout_ms=busy_timeout_ms)
+    conn = connect(trace, busy_timeout_ms=busy_timeout_ms)
+    version = user_version(conn)
+    papers = conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] if version == EXPECTED_USER_VERSION else 0
+    if version != EXPECTED_USER_VERSION or papers:
+        conn.close()
+        raise ValueError(f"{trace}: a trace hub must be new or an empty v{EXPECTED_USER_VERSION} hub "
+                         f"(user_version {version}, {papers} papers)")
+    return conn
+
+
+def close_audit_run(
+    conn: sqlite3.Connection, run_id: str, executor: Executor, *, status: str, partial: bool,
+) -> None:
     """Persists every `run_step` the executor accumulated (`on_step` is not used here: the driver
     calls this once, after every `audit_text` call, rather than streaming rows one at a time - a
-    report-only run has no resume story to protect)."""
+    report-only run has no resume story to protect). `status`/`partial` have no default: a halted
+    or failed audit must not read as a full one."""
     append_steps(conn, executor.steps)
-    finish_run(conn, run_id, status="completed", totals=totals_from_steps(executor.steps), partial=False)
+    finish_run(conn, run_id, status=status, totals=totals_from_steps(executor.steps), partial=partial)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -244,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
         "ORDER BY started_at, id", arms,
     )]
 
-    trace_conn = open_hub(args.trace_hub, busy_timeout_ms=settings.busy_timeout_ms)
+    trace_conn = open_trace_hub(args.trace_hub, audit_copy=args.audit_copy, busy_timeout_ms=settings.busy_timeout_ms)
     # Only the cheap provider and the rate card id are taken from this wiring; its executor is unused.
     wiring = build_wiring(
         run_id=new_run_id(), provider=settings.provider, tier_cheap_model=settings.tier_cheap_model,
@@ -257,10 +279,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     run_id = open_audit_run(trace_conn, audit_copy_sha256=audit_sha, code_rev=code_rev(), rate_card=wiring.rate_card)
     executor = build_auditor_executor(wiring.executor.providers["cheap"], run_id=run_id, budget=budget)
+    status, partial = "failed", True
     try:
         report = asyncio.run(run_audit(audit_conn, executor, paper_ids=paper_ids, consult_run_ids=consult_ids))
+        status, partial = "completed", report["halted"] is not None
     finally:
-        close_audit_run(trace_conn, run_id, executor)
+        close_audit_run(trace_conn, run_id, executor, status=status, partial=partial)
         audit_conn.close()
         trace_conn.close()
 

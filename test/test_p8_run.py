@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -312,13 +313,92 @@ def test_run_grid_halts_past_the_transport_ceiling(full_hub):  # noqa: F811
     conn, *_ = full_hub
     parent = _parent(conn)
 
+    seen: set[str] = set()
+
     async def arm_a(question, settings, column):
-        return _consult(conn, parent, question, column, status="failed", tool="search_hub")
+        if column.label not in seen:  # every column's first attempt is transport, its retry answers
+            seen.add(column.label)
+            return _consult(conn, parent, question, column, status="failed", tool="search_hub")
+        return _consult(conn, parent, question, column)
 
     report = _grid(conn, parent, arm_a, questions=[QUESTIONS[0]],
                    ceilings=Ceilings(baseten_usd_actual=100.0, openrouter_usd_actual=1.0, max_transport_class=3))
     assert report["halted"] == "transport-class consults exceeded 3"
-    assert len(report["attempts"]) == 4
+    assert len(report["attempts"]) == 7
+
+
+def test_a_transport_failure_repeated_on_its_retry_halts(full_hub):  # noqa: F811
+    conn, *_ = full_hub
+    parent = _parent(conn)
+
+    async def arm_a(question, settings, column):
+        return _consult(conn, parent, question, column, status="failed", tool="search_hub")
+
+    report = _grid(conn, parent, arm_a, questions=[QUESTIONS[0]])
+    assert "transport failure repeated on its retry" in report["halted"]
+    assert [a["attempt"] for a in report["attempts"]] == [1, 2]
+
+
+def test_a_retry_marks_its_original_superseded_in_the_hub(full_hub):  # noqa: F811
+    """D141 (operator 2026-09-28): the hub alone records the supersession when the original has an
+    output_json to carry it."""
+    conn, *_ = full_hub
+    parent = _parent(conn)
+    first = {"p8-loop-fts5"}
+
+    async def arm_a(question, settings, column):
+        if column.label in first:
+            first.discard(column.label)
+            run_id = _consult(conn, parent, question, column, tool="search_hub", error="embed_unavailable: x")
+            conn.execute("UPDATE run SET output_json = '{}' WHERE id = ?", (run_id,))
+            conn.commit()
+            return run_id
+        return _consult(conn, parent, question, column)
+
+    report = _grid(conn, parent, arm_a, questions=[QUESTIONS[0]])
+    original, retry = [a for a in report["attempts"] if a["column"] == "p8-loop-fts5"]
+    assert retry["retry_of"] == original["run_id"] and retry["superseded_in_hub"] is True
+    row = conn.execute("SELECT output_json FROM run WHERE id = ?", (original["run_id"],)).fetchone()
+    assert json.loads(row["output_json"])["superseded_by"] == retry["run_id"]
+
+
+def test_a_resumed_transport_pair_is_its_one_retry_never_a_fresh_pair(full_hub):  # noqa: F811
+    conn, *_ = full_hub
+    parent = _parent(conn)
+    qid = QUESTIONS[0]["id"]
+
+    async def arm_a(question, settings, column):
+        return _consult(conn, parent, question, column)
+
+    prior = [{"qid": qid, "column": "p8-loop-fts5", "attempt": 1, "run_id": "r-orig", "class": "transport"}]
+    report = _grid(conn, parent, arm_a, questions=[QUESTIONS[0]], prior_attempts=prior)
+    resumed = [a for a in report["attempts"] if a["column"] == "p8-loop-fts5"]
+    assert [(a["attempt"], a["retry_of"]) for a in resumed] == [(2, "r-orig")]
+
+    prior = [dict(prior[0], attempt=2)]
+    report = _grid(conn, parent, arm_a, questions=[QUESTIONS[0]], prior_attempts=prior)
+    assert "transport failure repeated on its retry" in report["halted"]
+
+
+def test_an_unreadable_key_usage_halts_the_grid_and_an_unexpected_error_still_reports(full_hub):  # noqa: F811
+    conn, *_ = full_hub
+    parent = _parent(conn)
+
+    async def arm_a(question, settings, column):
+        return _consult(conn, parent, question, column)
+
+    def broken_usage():
+        raise KeyError("data")
+
+    report = _grid(conn, parent, arm_a, questions=[QUESTIONS[0]], slice_c_ids=frozenset({QUESTIONS[0]["id"]}),
+                   key_usage=broken_usage)
+    assert report["halted"].startswith("OpenRouter key usage unreadable")
+
+    async def exploding(question, settings, column):
+        raise RuntimeError("embedding coverage 0/605")
+
+    report = _grid(conn, parent, exploding, questions=[QUESTIONS[0]])
+    assert report["halted"].startswith("unexpected: RuntimeError") and "spend" in report
 
 
 def test_the_report_carries_tokens_by_tier_and_usd(full_hub):  # noqa: F811
