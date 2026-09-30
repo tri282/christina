@@ -176,8 +176,10 @@ def test_valid_citation_rate_counts_valid_over_total_and_reports_unscored(full_h
     conn, *_ = full_hub
     _consult(conn, "r1", output_json=json.dumps({"citations": [{"valid": True}, {"valid": False}]}))
     _consult(conn, "r2", output_json=None)
-    rate = valid_citation_rate(conn, ["r1", "r2"])
-    assert rate == {"valid": 1, "total": 2, "rate": 0.5, "unscored_runs": 1, "n": 2}
+    _consult(conn, "r3", output_json=json.dumps({"citations": [{"valid": False}] * 3}))
+    conn.execute("UPDATE run SET degradation_rung = 'EXTRACTIVE' WHERE id = 'r3'")
+    rate = valid_citation_rate(conn, ["r1", "r2", "r3"])
+    assert rate == {"valid": 1, "total": 2, "rate": 0.5, "unscored_runs": 2, "unscored_citations": 3, "n": 3}
 
 
 def test_embed_unavailable_rate_over_search_hub_attempts(full_hub):  # noqa: F811

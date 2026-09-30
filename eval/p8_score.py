@@ -137,19 +137,25 @@ def slice_membership(
 def valid_citation_rate(conn: sqlite3.Connection, run_ids: list[str]) -> dict[str, Any]:
     """`P8-F7`'s citation-validity term: valid citations over every citation the run scored (D109's
     `output.citations`), summed across the run ids given. Unscored (a run with no `output_json`, or
-    a rung that never reached the scorer) is reported beside, never folded into the denominator."""
+    an `EXTRACTIVE` rung, whose citations never reached the scorer, `P5-F8`) is reported beside,
+    never folded into the denominator."""
 
-    valid = total = unscored = 0
+    valid = total = unscored = unscored_citations = 0
     for rid in run_ids:
         row = get_run(conn, rid)
         if row is None or row["output_json"] is None:
             unscored += 1
             continue
         citations = json.loads(row["output_json"]).get("citations", [])
+        if row["degradation_rung"] == "EXTRACTIVE":
+            unscored += 1
+            unscored_citations += len(citations)
+            continue
         total += len(citations)
         valid += sum(1 for c in citations if c.get("valid"))
     rate = valid / total if total else None
-    return {"valid": valid, "total": total, "rate": rate, "unscored_runs": unscored, "n": len(run_ids)}
+    return {"valid": valid, "total": total, "rate": rate, "unscored_runs": unscored,
+            "unscored_citations": unscored_citations, "n": len(run_ids)}
 
 
 def embed_unavailable_rate(conn: sqlite3.Connection, run_ids: list[str]) -> dict[str, Any]:
