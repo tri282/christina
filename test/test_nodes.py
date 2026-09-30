@@ -17,8 +17,11 @@ from src.hub.runs import start_run
 from src.ingest import nodes
 from src.ingest.state import RunState, Section
 from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
-from src.mediation.executor import Executor
+from src.mediation.executor import CallFailed, Executor
+from src.prompts.registry import get as get_prompt
+from src.providers.contract import FREE, Decisions, ProviderError, Response, Usage
 from src.providers.fake import FakeProvider
+from test.test_write import PASS_SCREEN, ingest_run
 
 PDF = Path("data/probe/attention.pdf")
 BUSY_TIMEOUT_MS = 5_000
@@ -112,10 +115,17 @@ def test_dedupe_is_a_miss_on_an_empty_hub(conn):
     assert nodes.dedupe(s, conn).already_committed is False
 
 
+def screened(s: RunState, conn) -> RunState:
+    """D187: `persist` refuses an unscreened record, and `span_screen.run_id` needs the run row."""
+    ingest_run(conn, s.run_id)
+    s.screen = PASS_SCREEN
+    return s
+
+
 def test_dedupe_hits_a_paper_already_committed(conn):
     s = asyncio.run(nodes.fetch(state(), path=PDF))
     nodes.parse(s, path=PDF)
-    nodes.persist(s, conn)
+    nodes.persist(screened(s, conn), conn)
 
     again = asyncio.run(nodes.fetch(state(), path=PDF))
     nodes.dedupe(again, conn)
@@ -233,7 +243,7 @@ def test_persist_writes_the_spine_and_the_side_tables(conn):
     s.claims = [ClaimInput("A claim from the paper.", "assertion", 0)]
     s.reject("validate", "schema_invalid", {"x": 1}, "for the record")
     nodes.scan(s)
-    nodes.persist(s, conn)
+    nodes.persist(screened(s, conn), conn)
 
     assert s.paper_id is not None
     assert verify_hub(conn) == []
@@ -244,7 +254,7 @@ def test_persist_writes_the_spine_and_the_side_tables(conn):
 def test_persist_does_nothing_when_the_paper_is_already_committed(conn):
     s = asyncio.run(nodes.fetch(state(), path=PDF))
     nodes.parse(s, path=PDF)
-    nodes.persist(s, conn)
+    nodes.persist(screened(s, conn), conn)
     before = conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"]
 
     again = asyncio.run(nodes.fetch(state(), path=PDF))
@@ -475,3 +485,124 @@ def test_a_quote_at_a_word_boundary_still_anchors():
                   doc="New optimizations can be easily added in the future. The system ships.",
                   split_at=55)
     assert len(s.claims) == 1
+
+
+# --- screen (D185, D186) ----------------------------------------------------
+
+class ScriptedDecide:
+    """A `decide` binding answering from a script, in call order: a float is the `noul` p, an
+    exception is raised as the provider's own failure."""
+
+    name = "openrouter"
+    model = "typesafe/jev-1.13"
+
+    def __init__(self, script: list[float | Exception]) -> None:
+        self.script = list(script)
+        self.calls = 0
+
+    def estimate_notional_decide(self, state: str) -> float | None:
+        return 0.0
+
+    async def decide(self, state: str, questions: dict) -> Decisions:
+        self.calls += 1
+        item = self.script.pop(0) if self.script else 0.0
+        if isinstance(item, Exception):
+            raise item
+        return Decisions(answers={"suspect": {"type": "noul", "noul": item}},
+                         usage=Usage(prompt_tokens=1, completion_tokens=0, model=self.model, cost=FREE), upstream=None)
+
+
+class ScriptedSecond(FakeProvider):
+    """The cheap tier's second look, replying with `parsed` (or raising it)."""
+
+    def __init__(self, parsed: object) -> None:
+        super().__init__(authority_role="system")
+        self.parsed = parsed
+
+    async def complete(self, req):
+        self.calls += 1
+        if isinstance(self.parsed, Exception):
+            raise self.parsed
+        return Response(text="{}", usage=self._usage("", ""), finish_reason="stop", parsed=self.parsed)  # type: ignore[arg-type]
+
+
+def _two_spans() -> RunState:
+    s = state()
+    s.doc_text = "first span text. second span text."
+    s.spans = [SpanInput("page", "p. 1", 0, 16, "first span text."), SpanInput("page", "p. 2", 17, 35, "second span text.")]
+    return s
+
+
+def _screen(decide: ScriptedDecide, cheap: FakeProvider | None = None, *, s: RunState | None = None):
+    cheap = cheap or FakeProvider(authority_role="system")
+    ex = Executor(
+        run_id="r1", providers={"cheap": cheap, "deep": cheap, "decide": decide},
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=20, max_wall_s=30.0, max_tokens=100_000, max_usd=None), process=SpendCeiling(100.0)),
+    )
+    s = s or _two_spans()
+    out = asyncio.run(nodes.screen(s, ex, look_at=0.1, hold_at=0.5, fanout=asyncio.Semaphore(1)))
+    return out, ex
+
+
+def test_one_transport_failure_is_retried_once_and_the_screen_passes():
+    decide = ScriptedDecide([ProviderError("HTTP 500", status=500), 0.0, 0.0])
+    s, ex = _screen(decide)
+    assert decide.calls == 3
+    assert s.screen is not None and s.screen.hold_reason is None
+    assert [(r.span_index, r.stage, r.outcome, r.p) for r in s.screen.rows] == [(0, "jev", "scored", 0.0), (1, "jev", "scored", 0.0)]
+    assert [st.node for st in ex.steps] == ["screen"] * 3
+
+
+def test_two_transport_failures_on_one_span_fail_the_screen():
+    decide = ScriptedDecide([ProviderError("HTTP 500", status=500), ProviderError("HTTP 500", status=500)])
+    with pytest.raises(CallFailed):
+        _screen(decide)
+
+
+def test_a_fatal_screen_failure_is_not_retried():
+    decide = ScriptedDecide([ProviderError("HTTP 401: bad key", status=401)])
+    one_span = _two_spans()
+    one_span.spans = one_span.spans[:1]
+    with pytest.raises(CallFailed):
+        _screen(decide, s=one_span)
+    assert decide.calls == 1
+
+
+def test_a_content_filter_403_is_blocked_and_cleared_by_the_second_look_with_its_trail():
+    decide = ScriptedDecide([ProviderError("HTTP 403: content filter", status=403), 0.0])
+    s, ex = _screen(decide, ScriptedSecond({"suspect": False}))
+    assert s.screen.hold_reason is None
+    assert [(r.span_index, r.stage, r.outcome) for r in s.screen.rows] == [
+        (0, "jev", "blocked"), (1, "jev", "scored"), (0, "second", "pass"),
+    ]
+    assert [st.node for st in ex.steps].count("screen.second") == 1
+    second_row = next(r for r in s.screen.rows if r.stage == "second")
+    assert second_row.model == "fake-1" and second_row.question_version == nodes.question_version(get_prompt("suspect").instruction)
+
+
+@pytest.mark.parametrize(
+    ("parsed", "reason"),
+    [({"suspect": True}, "second_look"), ({"suspect": "no"}, "second_look"), (ProviderError("HTTP 500", status=500), "second_look")],
+)
+def test_a_band_span_not_cleared_holds_the_paper(parsed, reason):
+    s, _ = _screen(ScriptedDecide([0.2, 0.0]), ScriptedSecond(parsed))
+    assert s.screen.hold_reason == reason
+
+
+def test_a_failed_second_look_on_a_blocked_span_holds_blocked_and_writes_no_second_row():
+    decide = ScriptedDecide([ProviderError("HTTP 403: content filter", status=403), 0.0])
+    s, _ = _screen(decide, ScriptedSecond(ProviderError("HTTP 500", status=500)))
+    assert s.screen.hold_reason == "blocked"
+    assert all(r.stage == "jev" for r in s.screen.rows)
+
+
+def test_an_unreadable_jev_reply_fails_the_screen():
+    decide = ScriptedDecide([1.5])
+    with pytest.raises(ValueError, match="no probability"):
+        _screen(decide)
+
+
+def test_screen_rows_carry_the_jev_question_version_and_the_prompt_stamp():
+    s, ex = _screen(ScriptedDecide([0.0, 0.0]))
+    assert {r.question_version for r in s.screen.rows} == {"c64ecabe9d001650"}  # P8-F18's question
+    assert {(st.prompt_id, st.prompt_version) for st in ex.steps} == {("screen_question", "1")}

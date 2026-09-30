@@ -49,6 +49,13 @@ def _check_keystone(record: IngestRecord) -> None:
             )
 
 
+def _check_screen(record: IngestRecord, run_id: str | None) -> None:
+    if record.screen is None:
+        raise ValueError("no screen result for this paper: persist refuses an unscreened record (D187)")
+    if run_id is None:
+        raise ValueError("run_id is required to persist a screen result (span_screen.run_id)")
+
+
 def persist(
     conn: sqlite3.Connection,
     record: IngestRecord,
@@ -64,14 +71,19 @@ def persist(
     through the FTS triggers, the search rows with it.
 
     `findings` are consolidation output for this same ingest. Insert-only: a finding whose support does not resolve is a `rejects` row, never
-    a partial insert (D46, D52). `run_id` is required when `findings` is given — it stamps
-    `finding.run_id` and `rejects.run_id`.
+    a partial insert (D46, D52). `run_id` is required: it stamps `finding.run_id`,
+    `rejects.run_id`, `span_screen.run_id` and `paper_hold.run_id`.
+
+    `record.screen` is required (D187): its rows and the paper's hold, if any, land in this same
+    transaction, so a paper is never retrievable before its screen result exists.
 
     `new_entities_out`, if given, receives one value: the exact count of `entity` rows this call
     created (D126). Captured inside this transaction, so it is exact, unlike a snapshot re-read
     afterwards (`entity` carries no paper/run column to query it back by, F16).
     """
     _check_keystone(record)
+    _check_screen(record, run_id)
+    assert record.screen is not None and run_id is not None
 
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -149,6 +161,20 @@ def persist(
             conn.execute(
                 "INSERT INTO prose (paper_id, section, markdown) VALUES (?, ?, ?)",
                 (paper_id, prose.section, prose.markdown),
+            )
+
+        conn.executemany(
+            "INSERT INTO span_screen (span_id, run_id, stage, model, question_version, p, outcome, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (span_ids[r.span_index], run_id, r.stage, r.model, r.question_version, r.p, r.outcome, now)
+                for r in record.screen.rows
+            ],
+        )
+        if record.screen.hold_reason is not None:
+            conn.execute(
+                "INSERT INTO paper_hold (paper_id, paper_sha256, run_id, reason, created_at) VALUES (?, ?, ?, ?, ?)",
+                (paper_id, paper.sha256, run_id, record.screen.hold_reason, now),
             )
 
         conn.commit()

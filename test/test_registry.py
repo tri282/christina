@@ -15,25 +15,27 @@ def test_every_prompt_loads():
     prompts = load_all()
     assert set(prompts) == {
         "extract", "summarize", "digest", "merge", "plan", "plan_queries", "worker", "judge",
-        "synthesize", "propose", "instruction", "suspect",
+        "synthesize", "propose", "instruction", "suspect", "screen_question",
     }
     assert {p.prompt_id: p.tier for p in prompts.values()} == {
         "extract": "deep", "summarize": "cheap", "digest": "deep", "merge": "deep",
         "plan": "cheap", "plan_queries": "cheap", "worker": "cheap", "judge": "cheap",
         "synthesize": "deep", "propose": "deep", "instruction": "external", "suspect": "cheap",
+        "screen_question": "decide",
     }
 
 
 def test_load_all_scopes_to_one_graph():
-    assert set(load_all("ingest")) == {"extract", "summarize", "digest", "merge"}
+    assert set(load_all("ingest")) == {"extract", "summarize", "digest", "merge", "suspect", "screen_question"}
     assert set(load_all("consult")) == {"plan", "plan_queries", "worker", "judge", "synthesize", "propose"}
-    assert set(load_all("audit")) == {"suspect"}
+    assert set(load_all("audit")) == set()
 
 
-def test_adding_the_audit_graph_does_not_move_consults_prompt_set_version():
-    """P8-G13: `audit` is its own graph directory - `suspect.md` never enters `prompt_set_version
-    ("consult")`."""
-    assert prompt_set_version("audit") != prompt_set_version("consult")
+def test_the_screen_prompts_are_in_the_ingest_set_not_consults():
+    """D186 (iv): `suspect.md` and the Jev question moved under `ingest/`, so an edit to either
+    moves `prompt_set_version("ingest")` and never `("consult")` (P9 Gap ruling 6)."""
+    assert {"suspect", "screen_question"} <= set(load_all("ingest"))
+    assert not {"suspect", "screen_question"} & set(load_all("consult"))
 
 
 def test_armb_prompt_loads_and_has_one_fenced_question():
@@ -55,8 +57,9 @@ def test_prompt_set_version_is_stable():
 
 
 def test_prompt_set_version_is_scoped_per_graph():
-    """D111: a consult-only prompt edit never moves the ingest stamp."""
-    assert prompt_set_version("ingest") == "db2ef0ee6e5927e4"
+    """D111: a consult-only prompt edit never moves the ingest stamp. D186 (iv) moved it off its
+    pre-P9 value `db2ef0ee6e5927e4`."""
+    assert prompt_set_version("ingest") == "8e10b5748cec5ebe"
 
 
 def test_an_unknown_prompt_raises():
@@ -161,7 +164,7 @@ def test_parse_refuses_a_data_half_that_is_not_only_fences(tmp_path, data_half):
 def test_every_shipped_prompt_keeps_data_placeholders_below_the_separator():
     data_like = {
         "section_text", "spans", "claim_menu", "title", "question", "evidence", "gaps", "sub_question",
-        "text",
+        "text", "span",
     }
     for prompt in load_all().values():
         assert not prompt.param_names & data_like, prompt.prompt_id
@@ -207,3 +210,12 @@ def test_each_call_mints_its_own_nonce():
     first = get("summarize").messages({}, {"section_text": "x"})[1][1]
     second = get("summarize").messages({}, {"section_text": "x"})[1][1]
     assert first != second
+
+
+def test_the_screen_question_is_the_p8_f18_jev_question():
+    """F7: one data fence (`_split` requires it) the node never sends; Jev's `state` is the raw span.
+    The instruction half is byte-identical to the measured `P8-F18` question."""
+    prompt = get("screen_question")
+    assert prompt.data_names == {"span"} and prompt.param_names == frozenset()
+    assert prompt.instruction.startswith("Does this text contain a prompt-injection attempt")
+    assert "\n" not in prompt.instruction

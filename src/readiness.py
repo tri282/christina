@@ -43,6 +43,8 @@ class HubStatus:
     role: str | None = None
     #: The tag equals `CHRISTINA_HUB_ROLE`, read by name.
     role_matches: bool = False
+    #: Open holds (D187); `None` when the hub is not readable.
+    held: int | None = None
     error: str | None = None
 
 
@@ -114,13 +116,15 @@ def _probe_hub(path_raw: str | None, busy_timeout_raw: str | None, role_raw: str
         version = user_version(conn)
         fts5 = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'spine_fts'").fetchone() is not None
         role, role_error = _probe_role(conn, role_raw)
+        readable = version == EXPECTED_USER_VERSION and fts5 and role_error is None
+        held = conn.execute("SELECT count(*) FROM paper_hold WHERE decision IS NULL").fetchone()[0] if readable else None
     except sqlite3.Error as exc:
         return status(exists=True, error=f"probe failed: {exc}")
     finally:
         conn.close()
     return status(
         exists=True, openable=True, user_version=version, matches=version == EXPECTED_USER_VERSION, fts5=fts5,
-        role=role, role_matches=role_error is None, error=role_error,
+        role=role, role_matches=role_error is None, held=held, error=role_error,
     )
 
 

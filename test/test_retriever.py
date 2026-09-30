@@ -7,7 +7,7 @@ import pytest
 from src.hub.db import open_hub
 from src.hub.retriever import Fts5Retriever, Retriever, to_fts5_query
 from src.hub.write import delete_paper, persist
-from test.test_write import record
+from test.test_write import hold, ingest_run, record
 
 BUSY_TIMEOUT_MS = 5_000
 
@@ -15,7 +15,7 @@ BUSY_TIMEOUT_MS = 5_000
 @pytest.fixture
 def retriever(tmp_path):
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
-    persist(conn, record())
+    persist(conn, record(), run_id=ingest_run(conn))
     yield Fts5Retriever(conn), conn
     conn.close()
 
@@ -104,3 +104,24 @@ def test_deleting_a_paper_empties_the_index(retriever):
     delete_paper(conn, "a" * 64)
     assert r.search("attention") == []
     assert conn.execute("SELECT count(*) AS n FROM spine_fts").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize(("decision", "visible"), [(None, False), ("release", True), ("drop", False)])
+def test_a_held_or_dropped_paper_is_absent_from_fts5_hits(retriever, decision, visible):
+    """D187: one exclusion predicate, applied in the `hits` CTE before `LIMIT`."""
+    r, conn = retriever
+    paper_id = conn.execute("SELECT id FROM paper").fetchone()[0]
+    hold(conn, paper_id, decision)
+    hits = r.search("attention", limit=5)
+    assert bool(hits) is visible
+    assert bool(r.search("attention", limit=5, paper_id=paper_id)) is visible
+
+
+def test_the_exclusion_runs_before_limit(retriever):
+    """A held paper's hits never take a slot from a visible paper's."""
+    r, conn = retriever
+    held = conn.execute("SELECT id FROM paper").fetchone()[0]
+    persist(conn, record(sha256="b" * 64), run_id=ingest_run(conn))
+    hold(conn, held)
+    hits = r.search("attention", limit=1)
+    assert len(hits) == 1 and hits[0].paper_id != held

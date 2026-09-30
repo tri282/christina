@@ -142,6 +142,8 @@ def build(
         fakes: dict[str, ModelProvider] = {
             "cheap": FakeProvider(authority_role=tier_cheap_authority_role),
             "deep": FakeProvider(authority_role=tier_deep_authority_role),
+            # D185: the ingest screen's binding; consult never calls it.
+            "decide": FakeProvider(authority_role="system"),
         }
         return Wiring(
             # No fetcher: a dry run does not reach the network, for a paper any more than a model.
@@ -245,7 +247,8 @@ def build_decide_provider(
     timeout_s: float = 60.0,
     warn_after_days: int = 90,
 ) -> ModelProvider:
-    """D173: an eval-only decision-model binding for `providers["decide"]`, beside the chat tiers.
+    """D173, D185: the decision-model binding for `providers["decide"]` (the ingest screen and the
+    eval auditor), beside the chat tiers.
     `routing` has no default: the ZDR pin is stated by the caller, as `embed_routing` is (D169)."""
     card = RateCard.load(rate_card_path, warn_after_days=warn_after_days)
     return build_provider(

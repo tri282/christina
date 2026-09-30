@@ -17,7 +17,7 @@ from src.hub.retriever import Retriever, VecRetriever
 from src.hub.write import persist
 from src.providers.contract import FREE, Embeddings, Usage
 from src.providers.openai_compat import OpenAICompatProvider
-from test.test_write import record
+from test.test_write import ingest_run, record
 
 
 def _vec(text: str) -> list[float]:
@@ -28,7 +28,7 @@ def _vec(text: str) -> list[float]:
 def built(tmp_path, monkeypatch):
     hub_path = tmp_path / "hub.db"
     conn = open_hub(hub_path, busy_timeout_ms=5_000, role="dev")
-    persist(conn, record())
+    persist(conn, record(), run_id=ingest_run(conn))
     conn.close()
     base_hash = hashlib.sha256(hub_path.read_bytes()).hexdigest()
     items = [{"id": "q1", "scored": True, "question": "what is retrieval?", "keywords": "retrieval"},

@@ -20,6 +20,14 @@ from src.hub.models import Hit
 
 _TOKEN = re.compile(r"[^\s]+")
 
+#: Open or dropped holds; one definition, every retrieval and listing path (D187). Here, not in
+#: `read.py`, because `read.py` imports this module.
+#: Joined on sha256 too: paper ids are reused after `ingest --replace`, a hold belongs to its bytes.
+EXCLUDED_PAPERS = (
+    "SELECT h.paper_id FROM paper_hold h JOIN paper p ON p.id = h.paper_id AND p.sha256 = h.paper_sha256"
+    " WHERE h.decision IS NULL OR h.decision = 'drop'"
+)
+
 # bm25 ordering is ASC: FTS5 multiplies by -1, so a better match is numerically smaller (P0-F1).
 # No column weights -- they are positional over UNINDEXED columns too and a bad list is accepted
 # silently (P0-F2). No score threshold -- bm25 hits an IDF floor on common terms.
@@ -29,6 +37,7 @@ WITH hits AS (
     FROM spine_fts
     WHERE spine_fts MATCH :match AND (:kind IS NULL OR kind = :kind)
       AND (:paper_id IS NULL OR paper_id = :paper_id)
+      AND paper_id NOT IN (""" + EXCLUDED_PAPERS + """)
     ORDER BY bm25(spine_fts)
     LIMIT :limit
 )
@@ -239,12 +248,14 @@ class DenseRetriever:
         self, vec: array.array, kind: str | None, limit: int, paper_id: int | None,
     ) -> list[Hit]:
         self._check_coverage()
+        excluded = {row[0] for row in self._conn.execute(EXCLUDED_PAPERS)}
         q = _normalise(vec)
         scored = sorted(
             (
                 (1.0 - _dot(q, r.vec), r)
                 for r in self._rows
                 if (kind is None or r.kind == kind) and (paper_id is None or r.paper_id == paper_id)
+                and r.paper_id not in excluded
             ),
             key=lambda pair: pair[0],
         )

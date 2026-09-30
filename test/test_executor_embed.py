@@ -27,7 +27,7 @@ from src.mediation.executor import (
     Executor,
 )
 from src.providers.contract import Cost, Embeddings, ProviderError, Usage
-from test.test_write import record
+from test.test_write import ingest_run, record
 
 BUSY_TIMEOUT_MS = 5_000
 MODEL = "qwen/qwen3-embedding-8b"
@@ -63,7 +63,7 @@ class FakeEmbedProvider:
 @pytest.fixture
 def conn(tmp_path):
     c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
-    persist(c, record())
+    persist(c, record(), run_id=ingest_run(c))
     template = doc_template_for(MODEL)
     stale = missing_or_stale(c, MODEL, template)
     upsert_embeddings(c, MODEL, template, stale, [array.array("f", [1.0, 0.0, 0.0]) for _ in stale])

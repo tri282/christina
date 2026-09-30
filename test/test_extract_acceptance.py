@@ -19,6 +19,7 @@ from src.hub.models import (
     SpanInput,
 )
 from src.hub.write import persist
+from test.test_write import PASS_SCREEN, ingest_run
 
 BUSY_TIMEOUT_MS = 5_000
 SHA = "a" * 64
@@ -57,8 +58,9 @@ def paper_id(conn) -> int:
             # method 1: a mechanism the claim bar never captured -> covers g3 (method-only).
             MethodInput("Gadget", "Sentence C alone.", 0, *_span("Sentence C alone.")),
         ],
+        screen=PASS_SCREEN,
     )
-    return persist(conn, record)
+    return persist(conn, record, run_id=ingest_run(conn))
 
 
 def _gold(gold_id: str, text: str, *, idea: str | None) -> GoldClaim:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 import pytest
@@ -55,10 +56,18 @@ def _run(conn: sqlite3.Connection, run_id: str = "r1") -> None:
     )
 
 
+# `011` inverted: `schema.sql` is born at v11, so every older fixture drops 011's two tables and
+# column first and the migration chain re-adds them.
+_STRIP_V11 = """
+DROP TABLE span_screen;
+DROP TABLE paper_hold;
+ALTER TABLE run DROP COLUMN consult_mode;
+"""
+
 # `schema.sql` now bakes in 010's shape too (run_step's three columns, `embedding`); every
 # downgrade-below-v10 fixture strips those first so the later migration steps that re-add them
 # (up through 010) do not collide with a column/table schema.sql already created.
-_STRIP_V10 = """
+_STRIP_V10 = _STRIP_V11 + """
 DROP TABLE embedding;
 ALTER TABLE run_step DROP COLUMN args_json;
 ALTER TABLE run_step DROP COLUMN result_refs;
@@ -292,7 +301,7 @@ def test_a_reader_sees_the_pre_commit_snapshot_while_a_write_is_open(tmp_path):
 # --- migration 004: finding, rejects.kind (P1b B0, C0) ---------------------
 
 def test_fresh_hub_is_at_expected_user_version(conn):
-    assert user_version(conn) == EXPECTED_USER_VERSION == 10
+    assert user_version(conn) == EXPECTED_USER_VERSION == 11
 
 
 def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
@@ -642,7 +651,7 @@ def test_migration_007_accepts_session_kind_and_preserves_run_and_run_step(tmp_p
     pre.close()
 
     migrated = _migrated(path)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 10
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 11
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
     assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
     migrated.execute(
@@ -667,7 +676,7 @@ def test_migration_008_adds_parent_run_id_without_rebuild(tmp_path):
     pre.close()
 
     migrated = _migrated(path)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 10
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 11
     assert migrated.execute("SELECT parent_run_id FROM run WHERE id = 'r1'").fetchone()[0] is None
     insert = (
         "INSERT INTO run (id, kind, target, started_at, status, config_version, prompt_set_version, "
@@ -690,9 +699,11 @@ def test_migration_009_adds_run_issued_ids_without_rebuild(tmp_path):
     v8_schema = SCHEMA_PATH.read_text(encoding="utf-8").replace(
         "    parent_run_id            TEXT    REFERENCES run(id),\n"
         "    -- The executor's issued-id set at session close, JSON {\"paper\":[...],...} sorted ints (D131).\n"
-        "    issued_ids               TEXT\n"
+        "    issued_ids               TEXT,\n"
+        "    consult_mode             TEXT\n"
         ");",
-        "    parent_run_id            TEXT    REFERENCES run(id)\n);",
+        "    parent_run_id            TEXT    REFERENCES run(id),\n"
+        "    consult_mode             TEXT\n);",
     )
     pre.executescript(v8_schema)
     pre.executescript(_STRIP_V10)
@@ -703,7 +714,7 @@ def test_migration_009_adds_run_issued_ids_without_rebuild(tmp_path):
     pre.close()
 
     migrated = _migrated(path)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 10
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 11
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == row_count_before
     assert migrated.execute("SELECT issued_ids FROM run WHERE id = 'r1'").fetchone()[0] is None
     migrated.execute("UPDATE run SET issued_ids = '{\"paper\": [1]}' WHERE id = 'r1'")
@@ -714,7 +725,7 @@ def test_migration_009_adds_run_issued_ids_without_rebuild(tmp_path):
 
 # `010` inverted: v9 shape minus 'embed' from run.kind, minus run_step's three new columns, minus
 # the embedding table. `run_step` needs no rebuild (plain columns), so only `run` is downgraded.
-_DOWNGRADE_TO_V9 = """
+_DOWNGRADE_TO_V9 = _STRIP_V11 + """
 CREATE TABLE run_v9 (
     id                       TEXT    PRIMARY KEY,
     kind                     TEXT    NOT NULL CHECK (kind IN ('ingest', 'consult', 'eval', 'session')),
@@ -792,7 +803,7 @@ def test_migration_010_accepts_embed_kind_and_preserves_run_and_run_step(tmp_pat
     pre.close()
 
     migrated = _migrated(path)
-    assert user_version(migrated) == EXPECTED_USER_VERSION == 10
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 11
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
     assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
     assert migrated.execute("SELECT count(*) FROM embedding").fetchone()[0] == 0
@@ -819,6 +830,59 @@ def test_migration_010_accepts_embed_kind_and_preserves_run_and_run_step(tmp_pat
     row = migrated.execute("SELECT args_json, result_refs, upstream FROM run_step WHERE run_id = 'r1'").fetchone()
     assert tuple(row) == ('{"query":"x"}', '["claim:1"]', "anthropic")
     migrated.close()
+
+
+_DOWNGRADE_TO_V10 = _STRIP_V11 + "PRAGMA user_version = 10;\n"
+
+
+def _v10_fixture(path) -> None:
+    pre = sqlite3.connect(path)
+    pre.execute("PRAGMA foreign_keys = ON")
+    pre.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    pre.executescript(_DOWNGRADE_TO_V10)
+    _run(pre, run_id="r1")
+    pre.execute(
+        "INSERT INTO run_step (run_id, seq, node, tool, args_hash, decision, decide_version, "
+        "checks_applied, created_at) VALUES ('r1', 1, 'extract', 'model.complete:deep', 'h1', "
+        "'allow', 'p0.1', 'capability,budget', '2026-09-15T00:00:00Z')"
+    )
+    pre.commit()
+    pre.close()
+
+
+def test_migration_011_adds_screen_tables_and_consult_mode_without_rebuild(tmp_path):
+    """D187: span_screen + paper_hold + run.consult_mode; run/run_step survive, FKs stay clean."""
+    path = tmp_path / "hub.db"
+    _v10_fixture(path)
+
+    migrated = _migrated(path)
+    assert user_version(migrated) == EXPECTED_USER_VERSION == 11
+    assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
+    assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
+    assert migrated.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert migrated.execute("SELECT consult_mode FROM run WHERE id = 'r1'").fetchone()[0] is None
+    assert migrated.execute("SELECT count(*) FROM span_screen").fetchone()[0] == 0
+    assert migrated.execute("SELECT count(*) FROM paper_hold").fetchone()[0] == 0
+    migrated.close()
+
+
+def _ddl(conn: sqlite3.Connection) -> dict[tuple[str, str], str]:
+    # ADD COLUMN rewrites the stored CREATE TABLE text; only its whitespace differs from schema.sql.
+    def norm(sql: str | None) -> str:
+        return re.sub(r"\s*([(),])\s*", r"\1", re.sub(r"\s+", " ", sql or "")).strip()
+
+    return {(r[0], r[1]): norm(r[2]) for r in conn.execute("SELECT type, name, sql FROM sqlite_master")}
+
+
+def test_schema_sql_matches_a_migrated_v10_fixture_ddl(tmp_path):
+    path = tmp_path / "hub.db"
+    _v10_fixture(path)
+    migrated = _migrated(path)
+    fresh = sqlite3.connect(":memory:")
+    fresh.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    assert _ddl(migrated) == _ddl(fresh)
+    migrated.close()
+    fresh.close()
 
 
 def test_schema_sql_matches_a_migrated_v9_fixture_ddl(tmp_path):

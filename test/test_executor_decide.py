@@ -1,4 +1,4 @@
-"""D173: `model.decide` held by `audit.jev` alone, validated at decide() step 2, one priced
+"""D173, D185: `model.decide` held by `audit.jev` and `screen` only, validated at decide() step 2, one priced
 `tier='decide'` row per call, and a provider failure recorded as `decide_unavailable`."""
 
 from __future__ import annotations
@@ -51,9 +51,11 @@ def _executor(provider: FakeDecideProvider | None = None) -> Executor:
     )
 
 
-def test_only_audit_jev_holds_model_decide():
+def test_only_audit_jev_and_screen_hold_model_decide():
+    """D173 amended by D185: `screen` is the production holder, `audit.jev` stays eval-only."""
     assert CAPABILITIES["audit.jev"] == frozenset({"model.decide"})
-    others = [n for n in CAPABILITIES if n != "audit.jev"]
+    assert CAPABILITIES["screen"] == frozenset({"model.decide"})
+    others = [n for n in CAPABILITIES if n not in {"audit.jev", "screen"}]
     assert all("model.decide" not in CAPABILITIES[n] for n in others)
     ex = _executor(FakeDecideProvider())
     for node in ("audit.llm", "worker", "retrieve"):
@@ -96,3 +98,27 @@ def test_a_provider_failure_is_decide_unavailable_on_a_row():
 def test_no_decide_provider_bound_fails_closed():
     with pytest.raises(CallFailed, match="decide_unavailable"):
         asyncio.run(_executor().call("audit.jev", "model.decide", {"state": "t", "questions": QUESTIONS}))
+
+
+def test_screen_holds_only_model_decide_and_screen_second_only_cheap():
+    """D185: every other tool is denied at decide() step 1 on both screen nodes."""
+    assert CAPABILITIES["screen.second"] == frozenset({"model.complete:cheap"})
+    ex = _executor(FakeDecideProvider())
+    probes = {
+        "model.complete:cheap": {"messages": [("user", "x")], "max_output_tokens": 10, "temperature": 0.0},
+        "model.complete:deep": {"messages": [("user", "x")], "max_output_tokens": 10, "temperature": 0.0},
+        "model.decide": {"state": "t", "questions": QUESTIONS},
+        "model.embed": {"texts": ["x"]},
+        "fetch": {"target": "2106.09685"},
+        "ingest.spawn": {"target": "2106.09685"},
+        "approve": {"targets": ["2106.09685"]},
+    }
+    for node, held in (("screen", "model.decide"), ("screen.second", "model.complete:cheap")):
+        for tool, args in probes.items():
+            if tool == held:
+                continue
+            with pytest.raises(Denied) as excinfo:
+                asyncio.run(ex.call(node, tool, args))
+            assert excinfo.value.decision.decision == "deny:capability", (node, tool)
+    asyncio.run(ex.call("screen", "model.decide", {"state": "t", "questions": QUESTIONS}))
+    assert ex.steps[-1].node == "screen" and ex.steps[-1].decision == "allow"

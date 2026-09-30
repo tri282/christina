@@ -58,6 +58,12 @@ ANSWER_AFFECTING_INGEST = _ANSWER_AFFECTING_SHARED | frozenset(
         #: The `digest`/`merge` calls' own output ceiling - separate from `max_output_tokens`
         #: (extract's), because a per-paper cluster listing is a different shape of call.
         "consolidate_max_output_tokens",
+        #: D185: the screen decides what consults can see (held papers are excluded, D187).
+        "screen_model",
+        "screen_base_url",
+        "screen_routing",
+        "look_at",
+        "hold_at",
     }
 )
 
@@ -118,6 +124,7 @@ OPERATIONAL = frozenset(
         "embed_rpd",
         "decide_rpd",
         "process_max_usd",
+        "screen_api_key",
     }
 )
 
@@ -212,6 +219,16 @@ class Settings(BaseModel):
     decide_rpd: int
     process_max_usd: float
 
+    #: D185: the ingest `screen` node's Jev binding and D186's routing edges, all required on
+    #: every process (an `approve` shell must not spawn ingests that die at `from_env`).
+    screen_model: str
+    screen_base_url: str
+    #: The ZDR pin (`P8-F18`), a JSON object string.
+    screen_routing: str
+    screen_api_key: SecretStr = Field(repr=False)
+    look_at: float
+    hold_at: float
+
     @field_validator("consult_max_usd", "ingest_max_usd")
     @classmethod
     def _max_usd_empty_or_float(cls, value: str) -> str:
@@ -219,14 +236,14 @@ class Settings(BaseModel):
             float(value)  # raises ValueError on anything that is not '' or a number (D108)
         return value
 
-    @field_validator("tier_cheap_model", "tier_deep_model", "embed_model")
+    @field_validator("tier_cheap_model", "tier_deep_model", "embed_model", "screen_model")
     @classmethod
     def _no_online_slug(cls, value: str | None) -> str | None:
         if value is not None and value.endswith(":online"):
             raise ValueError(f"{value!r}: an ':online' slug switches on a provider-side tool (D200)")
         return value
 
-    @field_validator("provider_routing", "embed_routing")
+    @field_validator("provider_routing", "embed_routing", "screen_routing")
     @classmethod
     def _routing_keys_known(cls, value: str | None) -> str | None:
         if value:

@@ -20,7 +20,7 @@ from src.hub.models import (
     SpanDetail,
     SupportClaim,
 )
-from src.hub.retriever import to_fts5_query
+from src.hub.retriever import EXCLUDED_PAPERS, to_fts5_query
 
 #: D61's reader order: problem, then approach, result, limitation.
 _ROLE_RANK = {"problem": 0, "approach": 1, "result": 2, "limitation": 3}
@@ -250,7 +250,8 @@ def list_papers(
                 matches.setdefault(r["paper_id"], {})[r["kind"]] = r["n"]
 
     rows = conn.execute(
-        "SELECT id FROM paper WHERE id > ? ORDER BY id", (after_id if after_id is not None else -1,),
+        f"SELECT id FROM paper WHERE id > ? AND id NOT IN ({EXCLUDED_PAPERS}) ORDER BY id",
+        (after_id if after_id is not None else -1,),
     ).fetchall()
     ids = [r["id"] for r in rows if matches is None or r["id"] in matches]
     page, rest = ids[:limit], ids[limit:]

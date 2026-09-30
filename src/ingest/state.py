@@ -18,6 +18,7 @@ from src.hub.models import (
     MethodInput,
     PaperInput,
     ProseInput,
+    ScreenRecord,
     SpanInput,
 )
 
@@ -127,6 +128,8 @@ class RunState:
     proposed: dict[str, int] = field(default_factory=dict)
     rejects: list[Reject] = field(default_factory=list)
     suspect_spans: list[SuspectSpan] = field(default_factory=list)
+    #: D185 (v): the `screen` node's result, checkpointed; `persist` refuses a paper without one.
+    screen: ScreenRecord | None = None
 
     holes: list[int] = field(default_factory=list)
     #: The ceiling a budget trip stopped this run on, `None` if nothing tripped. A partial run says

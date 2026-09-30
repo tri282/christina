@@ -56,6 +56,12 @@ ENV = {
     "CHRISTINA_RPD_DEEP": "2000",
     "CHRISTINA_DECIDE_RPD": "2000",
     "CHRISTINA_PROCESS_MAX_USD": "0.25",
+    "CHRISTINA_SCREEN_MODEL": "typesafe/jev-1.13",
+    "CHRISTINA_SCREEN_BASE_URL": "https://openrouter.ai/api/v1",
+    "CHRISTINA_SCREEN_ROUTING": '{"order": ["typesafe"], "allow_fallbacks": false, "zdr": true}',
+    "CHRISTINA_SCREEN_API_KEY": "screen-secret",
+    "CHRISTINA_LOOK_AT": "0.1",
+    "CHRISTINA_HOLD_AT": "0.5",
 }
 
 #: Dense-only additions (index Gap 2; `embed_rpd` by P9 Gap ruling 2).
@@ -351,3 +357,43 @@ def test_hub_role_is_operational_required_and_closed():
     with pytest.raises(ValueError):
         settings(CHRISTINA_HUB_ROLE="prod")
     assert settings(CHRISTINA_HUB_ROLE="main").config_version("ingest") == settings().config_version("ingest")
+
+
+# --- D185: the screen settings, unconditionally required --------------------------------------------
+
+SCREEN_ANSWER_AFFECTING = ("screen_model", "screen_base_url", "screen_routing", "look_at", "hold_at")
+
+
+def test_the_six_screen_fields_are_classified():
+    for name in SCREEN_ANSWER_AFFECTING:
+        assert name in ANSWER_AFFECTING_INGEST
+        assert name not in OPERATIONAL
+    assert "screen_api_key" in OPERATIONAL
+    assert "screen_api_key" not in ANSWER_AFFECTING_INGEST | ANSWER_AFFECTING_CONSULT
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["CHRISTINA_SCREEN_MODEL", "CHRISTINA_SCREEN_BASE_URL", "CHRISTINA_SCREEN_ROUTING",
+     "CHRISTINA_SCREEN_API_KEY", "CHRISTINA_LOOK_AT", "CHRISTINA_HOLD_AT"],
+)
+def test_from_env_names_a_missing_screen_variable(name):
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env({k: v for k, v in ENV.items() if k != name})
+
+
+def test_ingest_config_version_moves_with_look_at_and_not_with_the_screen_key():
+    base = settings().config_version("ingest")
+    assert settings(CHRISTINA_LOOK_AT="0.2").config_version("ingest") != base
+    assert settings(CHRISTINA_SCREEN_API_KEY="other").config_version("ingest") == base
+
+
+def test_the_screen_key_is_not_in_repr():
+    assert "screen-secret" not in repr(settings())
+
+
+def test_an_online_screen_slug_and_an_unknown_screen_routing_key_are_refused():
+    with pytest.raises(ValueError, match=":online"):
+        settings(CHRISTINA_SCREEN_MODEL="typesafe/jev-1.13:online")
+    with pytest.raises(ValueError, match="plugins"):
+        settings(CHRISTINA_SCREEN_ROUTING='{"zdr": true, "plugins": []}')

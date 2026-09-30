@@ -16,7 +16,7 @@ from src.hub.embed import (
     upsert_embeddings,
 )
 from src.hub.write import persist
-from test.test_write import record
+from test.test_write import ingest_run, record
 
 BUSY_TIMEOUT_MS = 5_000
 MODEL = "qwen/qwen3-embedding-8b"
@@ -25,7 +25,7 @@ MODEL = "qwen/qwen3-embedding-8b"
 @pytest.fixture
 def conn(tmp_path):
     c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
-    persist(c, record())
+    persist(c, record(), run_id=ingest_run(c))
     yield c
     c.close()
 

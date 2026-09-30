@@ -25,7 +25,7 @@ from src.mediation.executor import (
 from src.mediation.wiring import Wiring
 from src.providers.contract import ProviderError
 from test.test_consult import ScriptedProvider, _response
-from test.test_write import record
+from test.test_write import ingest_run, record
 
 ENV = {
     "provider": "groq", "tier_cheap_model": "m1", "tier_deep_model": "m2",
@@ -66,7 +66,7 @@ class _FakeSettings:
 @pytest.fixture
 def hub(tmp_path):
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
-    persist(conn, record())
+    persist(conn, record(), run_id=ingest_run(conn))
     conn.commit()
     yield conn
     conn.close()
@@ -77,7 +77,7 @@ def full_hub(tmp_path):
     """Like `hub`, but with the claim/span ids a worker's `search_hub` needs to gather real
     evidence (the graph must actually issue a span before the budget trips)."""
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
-    paper_id = persist(conn, record())
+    paper_id = persist(conn, record(), run_id=ingest_run(conn))
     conn.commit()
     claim_id = conn.execute("SELECT id FROM claim WHERE paper_id = ?", (paper_id,)).fetchone()["id"]
     span_id = conn.execute("SELECT span_id FROM claim WHERE id = ?", (claim_id,)).fetchone()["span_id"]

@@ -85,3 +85,10 @@ def test_src_never_imports_the_eval_harness():
     """B0-3: the boundary-control swap (`eval/adversarial/`) is eval-only and gated on
     `CHRISTINA_EVAL_ARM`; if any shipped module imported it, the gate would be decorative."""
     assert modules_importing("eval") == set()
+
+
+def test_screen_route_is_pure():
+    """D186: `route()` reads no provider and does no I/O; `CallFailed` comes from mediation."""
+    source = (SRC / "ingest" / "screen.py").read_text(encoding="utf-8")
+    assert "src.providers" not in source
+    assert not any(token in source for token in ("sqlite3", "open(", "asyncio", "logging"))

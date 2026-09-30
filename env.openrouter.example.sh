@@ -9,7 +9,8 @@ export CHRISTINA_TIER_CHEAP_MODEL=anthropic/claude-sonnet-5
 # `system` followed on this route (P8-F5). Restate on any model swap (P4pre-F5).
 export CHRISTINA_TIER_DEEP_AUTHORITY_ROLE=system
 export CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE=system
-export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-28.json
+# The only card with a typesafe/jev-1.13 row (F6): an unpriced screen call trips the process ceiling.
+export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-30.json
 export CHRISTINA_TEMPERATURE=0
 export CHRISTINA_MAX_OUTPUT_TOKENS=8000
 export CHRISTINA_SECTION_CHAR_FLOOR=500
@@ -67,3 +68,12 @@ export CHRISTINA_EMBED_BASE_URL=https://openrouter.ai/api/v1
 # route the live embedding path is scoped to run over.
 export CHRISTINA_EMBED_ROUTING='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}'
 export CHRISTINA_EMBED_API_KEY="$OPENROUTER_API_KEY"
+
+# D185/D186: the ingest screen (Jev on OpenRouter, the P8-F18 ZDR pin) and its routing edges, all
+# required on every process. LOOK_AT/HOLD_AT are R5's starting points; 9g's tune half may restate them.
+export CHRISTINA_SCREEN_MODEL=typesafe/jev-1.13
+export CHRISTINA_SCREEN_BASE_URL=https://openrouter.ai/api/v1
+export CHRISTINA_SCREEN_ROUTING='{"order": ["typesafe"], "allow_fallbacks": false, "zdr": true}'
+export CHRISTINA_SCREEN_API_KEY="$OPENROUTER_API_KEY"
+export CHRISTINA_LOOK_AT=0.1
+export CHRISTINA_HOLD_AT=0.5

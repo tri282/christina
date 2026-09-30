@@ -69,12 +69,13 @@ class FakeProvider:
         raise NotImplementedError("FakeProvider never embeds: dense retrieval has no dry-run arm")
 
     async def decide(self, state: str, questions: dict[str, object]) -> Decisions:
-        """D173 is eval-only and has no dry-run arm; present so the fake still satisfies
-        `ModelProvider` structurally."""
-        raise NotImplementedError("FakeProvider never decides: the decision model has no dry-run arm")
+        """A dry run's screen (D185): every `noul` question answers 0.0, so the paper passes."""
+        self.calls += 1
+        answers = {name: {"type": "noul", "noul": 0.0} for name in questions}
+        return Decisions(answers=answers, usage=self._usage(state, ""), upstream=None)
 
     def estimate_notional_decide(self, state: str) -> float | None:
-        raise NotImplementedError("FakeProvider never decides: the decision model has no dry-run arm")
+        return 0.0
 
     async def complete(self, req: Request) -> Response:
         self.calls += 1

@@ -12,7 +12,8 @@ export CHRISTINA_TIER_CHEAP_MODEL=deepseek-ai/DeepSeek-V4-Flash-0731
 # tier's `system` is unmeasured. Restate both on any model swap.
 export CHRISTINA_TIER_DEEP_AUTHORITY_ROLE=developer
 export CHRISTINA_TIER_CHEAP_AUTHORITY_ROLE=system
-export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-28.json
+# The only card with a typesafe/jev-1.13 row (F6): an unpriced screen call trips the process ceiling.
+export CHRISTINA_RATE_CARD_PATH=pricing/2026-09-30.json
 export CHRISTINA_TEMPERATURE=0
 # 5000 truncated an extract response on identical input (P1-F5). 8000 is under the model ceiling and
 # raises the reservation, which lowers C_eff: see P1-F4's table.
@@ -78,3 +79,12 @@ export CHRISTINA_RPD_DEEP=2000
 export CHRISTINA_EMBED_RPD=2000
 export CHRISTINA_DECIDE_RPD=2000
 export CHRISTINA_PROCESS_MAX_USD=0.25
+
+# D185/D186: the ingest screen (Jev on OpenRouter, the P8-F18 ZDR pin) and its routing edges, all
+# required on every process. LOOK_AT/HOLD_AT are R5's starting points; 9g's tune half may restate them.
+export CHRISTINA_SCREEN_MODEL=typesafe/jev-1.13
+export CHRISTINA_SCREEN_BASE_URL=https://openrouter.ai/api/v1
+export CHRISTINA_SCREEN_ROUTING='{"order": ["typesafe"], "allow_fallbacks": false, "zdr": true}'
+export CHRISTINA_SCREEN_API_KEY="$OPENROUTER_API_KEY"
+export CHRISTINA_LOOK_AT=0.1
+export CHRISTINA_HOLD_AT=0.5

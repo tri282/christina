@@ -27,7 +27,7 @@ from src.mediation.executor import (
     Denied,
     Executor,
 )
-from test.test_write import record
+from test.test_write import hold, ingest_run, record
 
 BUSY_TIMEOUT_MS = 5_000
 BUDGET = TrajectoryBudget(max_steps=0, max_wall_s=0.0, max_tokens=0, max_usd=0.0)
@@ -36,7 +36,7 @@ BUDGET = TrajectoryBudget(max_steps=0, max_wall_s=0.0, max_tokens=0, max_usd=0.0
 @pytest.fixture
 def hub(tmp_path):
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
-    paper_id = persist(conn, record())
+    paper_id = persist(conn, record(), run_id=ingest_run(conn))
     start_run(
         conn, run_id="r1", kind="ingest", target="x.pdf",
         config_version="c1", prompt_set_version="p1", code_rev="abc",
@@ -229,7 +229,7 @@ def test_import_boundary_mediation_does_not_import_mcp():
 
 
 def _more_papers(conn, n: int) -> list[int]:
-    return [persist(conn, record(sha256=f"{i:064x}", claim_text=f"Beam search on attention, run {i}.")) for i in range(n)]
+    return [persist(conn, record(sha256=f"{i:064x}", claim_text=f"Beam search on attention, run {i}."), run_id=ingest_run(conn)) for i in range(n)]
 
 
 def test_list_papers_pages_to_exhaustion_and_issues_what_it_returns(hub):
@@ -379,3 +379,21 @@ def test_args_hash_is_the_sha256_prefix_of_args_json_on_every_persisted_row(hub)
     for r in with_json:
         assert hashlib.sha256(r["args_json"].encode("utf-8")).hexdigest()[:16] == r["args_hash"]
     assert all(r["args_json"] is None for r in rows if r["decision"].startswith("deny"))
+
+
+@pytest.mark.parametrize(("decision", "visible"), [(None, False), ("release", True), ("drop", False)])
+def test_a_held_paper_is_absent_from_search_and_list_and_its_ids_are_never_issued(hub, decision, visible):
+    """D187/F12: search and list exclude the paper, so no id of it is issued and decide() step 3
+    refuses a direct read."""
+    conn, *_ = hub
+    held = _more_papers(conn, 1)[0]
+    hold(conn, held, decision)
+    ex = executor(conn)
+    searched = {h["paper_id"] for h in call(ex, "search_hub", query="beam")["hits"]}
+    listed = {p["paper"]["id"] for p in call(ex, "list_papers")["papers"]}
+    assert (held in searched) is visible and (held in listed) is visible
+    if not visible:
+        assert held not in ex.issued_ids.get("paper", set())
+        with pytest.raises(Denied) as excinfo:
+            call(ex, "get_paper", id=held)
+        assert excinfo.value.decision.decision == "deny:identity"

@@ -12,11 +12,12 @@ from src.hub.read import (
     get_paper,
     get_paper_by_sha256,
     get_spans,
+    list_papers,
     resolve_span,
     verify_hub,
 )
 from src.hub.write import persist
-from test.test_write import DOC, record
+from test.test_write import DOC, hold, ingest_run, record
 
 BUSY_TIMEOUT_MS = 5_000
 
@@ -24,7 +25,7 @@ BUSY_TIMEOUT_MS = 5_000
 @pytest.fixture
 def hub(tmp_path):
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
-    paper_id = persist(conn, record())
+    paper_id = persist(conn, record(), run_id=ingest_run(conn))
     yield conn, paper_id
     conn.close()
 
@@ -76,3 +77,22 @@ def test_verify_hub_catches_a_stale_fts_row(hub):
     conn, _ = hub
     conn.execute("INSERT INTO spine_fts (text, kind, ref_id, paper_id) VALUES ('ghost', 'claim', 999, 1)")
     assert any("spine_fts claim" in p for p in verify_hub(conn))
+
+
+@pytest.mark.parametrize(("decision", "visible"), [(None, False), ("release", True), ("drop", False)])
+def test_list_papers_excludes_a_held_or_dropped_paper(hub, decision, visible):
+    """D187: the same predicate as search, on the listing path."""
+    conn, paper_id = hub
+    hold(conn, paper_id, decision)
+    papers, _ = list_papers(conn, limit=10)
+    assert ([p.paper.id for p in papers] == [paper_id]) is visible
+    matched, _ = list_papers(conn, limit=10, query="attention")
+    assert bool(matched) is visible
+
+
+def test_a_hold_on_other_bytes_under_a_reused_id_hides_nothing(hub):
+    """`ingest --replace` can reuse a paper id; a hold belongs to the sha256 it was taken on."""
+    conn, paper_id = hub
+    hold(conn, paper_id, "drop", sha256="f" * 64)
+    papers, _ = list_papers(conn, limit=10)
+    assert [p.paper.id for p in papers] == [paper_id]

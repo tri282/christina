@@ -48,6 +48,8 @@ def build_graph(
     wordlist: frozenset[str] | None,
     checkpointer: Any,
     consolidate_max_output_tokens: int,
+    look_at: float,
+    hold_at: float,
     reasoning_effort: str | None = None,
 ) -> Any:
     """Compile the ingest graph. Node extras are closed over; a node takes state and returns state.
@@ -74,6 +76,11 @@ def build_graph(
         # Async, unlike the other wrappers: the arXiv GET is awaited through the executor.
         with scope(node="fetch"):
             await nodes.fetch(state, path=path, tools=executor.proxy("fetch"), cache_dir=cache_dir)
+        return state
+
+    async def screen_node(state: RunState) -> RunState:
+        with scope(node="screen"):
+            await nodes.screen(state, executor, look_at=look_at, hold_at=hold_at, fanout=fanout)
         return state
 
     async def extract_section_node(job: dict[str, Any]) -> dict[str, Any]:
@@ -119,6 +126,7 @@ def build_graph(
     graph.add_node("fetch", fetch_node)
     graph.add_node("dedupe", node("dedupe", lambda s: nodes.dedupe(s, conn)))
     graph.add_node("parse", node("parse", lambda s: nodes.parse(s, path=Path(s.local_path), wordlist=wordlist)))
+    graph.add_node("screen", screen_node)
     graph.add_node("split", node("split", lambda s: nodes.split(s, char_floor=char_floor, char_ceiling=char_ceiling)))
     # ignore: the worker's input is the Send payload, not the graph state add_node is typed against.
     graph.add_node(FANOUT_NODE, extract_section_node)  # type: ignore[arg-type]
@@ -144,7 +152,8 @@ def build_graph(
         {FANOUT_NODE: FANOUT_NODE, "reduce": "reduce"},
     )
     for source, target in (
-        ("parse", "split"),
+        ("parse", "screen"),
+        ("screen", "split"),
         (FANOUT_NODE, "reduce"),
         ("reduce", "entity_link"),
         ("entity_link", "scan"),
@@ -172,6 +181,8 @@ async def run_ingest(
     max_output_tokens: int,
     fanout_limit: int,
     consolidate_max_output_tokens: int,
+    look_at: float,
+    hold_at: float,
     replace: bool = False,
     wordlist: frozenset[str] | None = None,
     reasoning_effort: str | None = None,
@@ -201,6 +212,8 @@ async def run_ingest(
             wordlist=wordlist,
             checkpointer=saver,
             consolidate_max_output_tokens=consolidate_max_output_tokens,
+            look_at=look_at,
+            hold_at=hold_at,
             reasoning_effort=reasoning_effort,
         )
         config = {"configurable": {"thread_id": state.thread_id}}

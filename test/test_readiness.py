@@ -103,3 +103,19 @@ def test_an_untagged_hub_is_not_readable(tmp_path):
     raw.close()
     r = readiness(_env(hub))
     assert (r.hub.role, r.hub.role_matches, r.hub_readable) == (None, False, False)
+
+
+def test_held_counts_open_holds_only_and_is_none_when_not_readable(tmp_path):
+    """D187: `held` is open holds; a released or dropped hold is not counted."""
+    hub = _hub(tmp_path)
+    assert readiness(_env(hub)).hub.held == 0
+    raw = sqlite3.connect(hub)
+    raw.executemany(
+        "INSERT INTO paper_hold (paper_id, paper_sha256, run_id, reason, created_at, decision) "
+        "VALUES (?, 'x', 'r', 'score', '2026-09-30T00:00:00Z', ?)",
+        [(1, None), (2, None), (3, "release"), (4, "drop")],
+    )
+    raw.commit()
+    raw.close()
+    assert readiness(_env(hub)).hub.held == 2
+    assert readiness(_env(hub, CHRISTINA_HUB_ROLE="main")).hub.held is None

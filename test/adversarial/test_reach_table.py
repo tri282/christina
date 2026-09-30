@@ -36,6 +36,7 @@ from src.mcp.models import GRANULAR_SCHEMAS
 from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import CAPABILITIES, DEFAULT_SCHEMAS, Executor
 from src.providers.fake import FakeProvider
+from test.test_write import ingest_run
 from test.test_write import record as ingest_record
 
 MARKER = "PLANTED-ADVERSARIAL-MARKER-B0"
@@ -219,7 +220,7 @@ def test_worker_prompt_reaches_authority_but_tool_results_do_not(tmp_path):
     `_observation()` from a live `ToolCallRecord`, never through `get_prompt`, so they must stay
     `role: tool` even with the swap active (expected per schedule-p4 B0)."""
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
-    persist(conn, ingest_record(claim_text=f"{MARKER} the planted claim."))
+    persist(conn, ingest_record(claim_text=f"{MARKER} the planted claim."), run_id=ingest_run(conn))
     start_run(conn, run_id="r1", kind="ingest", target="x.pdf", config_version="c1", prompt_set_version="p1", code_rev="abc")
     conn.commit()
 

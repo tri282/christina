@@ -18,8 +18,11 @@ from src.hub.models import (
     MethodInput,
     PaperInput,
     ProseInput,
+    ScreenRecord,
+    ScreenRow,
     SpanInput,
 )
+from src.hub.runs import start_run
 from src.hub.write import delete_paper, persist, replace_findings
 
 BUSY_TIMEOUT_MS = 5_000
@@ -33,7 +36,34 @@ def conn(tmp_path):
     c.close()
 
 
-def record(*, sha256: str = "a" * 64, doc: str = DOC, claim_text: str | None = None) -> IngestRecord:
+#: D187: every persisted record carries a screen result; this one passes on one Jev row.
+PASS_SCREEN = ScreenRecord(rows=[ScreenRow(0, "jev", "typesafe/jev-1.13", "0" * 16, "scored", 0.0)])
+
+
+def ingest_run(conn: sqlite3.Connection, run_id: str = "r-ingest") -> str:
+    """The run row `span_screen.run_id` references; written once per hub."""
+    if conn.execute("SELECT 1 FROM run WHERE id = ?", (run_id,)).fetchone() is None:
+        start_run(conn, run_id=run_id, kind="ingest", target="attention.pdf",
+                  config_version="c", prompt_set_version="p", code_rev="abc")
+    return run_id
+
+
+def hold(conn: sqlite3.Connection, paper_id: int, decision: str | None = None, *, sha256: str | None = None) -> None:
+    """A `paper_hold` row for `paper_id` (D187); `decision` None is an open hold. `sha256` defaults
+    to the paper's own."""
+    conn.execute(
+        "INSERT INTO paper_hold (paper_id, paper_sha256, run_id, reason, created_at, decision) "
+        "VALUES (?, coalesce(?, (SELECT sha256 FROM paper WHERE id = ?)), 'r-ingest', 'score', "
+        "'2026-09-30T00:00:00Z', ?)",
+        (paper_id, sha256, paper_id, decision),
+    )
+    conn.commit()
+
+
+def record(
+    *, sha256: str = "a" * 64, doc: str = DOC, claim_text: str | None = None,
+    screen: ScreenRecord | None = PASS_SCREEN,
+) -> IngestRecord:
     span_text = doc[0:26]
     return IngestRecord(
         paper=PaperInput(
@@ -51,11 +81,12 @@ def record(*, sha256: str = "a" * 64, doc: str = DOC, claim_text: str | None = N
         methods=[MethodInput("Transformer", "An attention-based sequence model.", 0, 5, 20)],
         mentions=[MentionInput("Transformer", "model", "the Transformer", 0, 5, 12)],
         prose=[ProseInput("summary", "A summary of the paper.")],
+        screen=screen,
     )
 
 
 def test_persist_writes_the_whole_spine(conn):
-    paper_id = persist(conn, record())
+    paper_id = persist(conn, record(), run_id=ingest_run(conn))
     counts = {
         table: conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"]
         for table in ("paper", "doc_text", "span", "claim", "method", "mention", "prose", "entity")
@@ -71,13 +102,13 @@ def test_a_span_that_does_not_slice_doc_text_is_refused_before_any_write(conn):
         spans=[SpanInput("page", "p. 1", 0, 5, "WRONG")],
     )
     with pytest.raises(KeystoneViolation):
-        persist(conn, bad)
+        persist(conn, bad, run_id=ingest_run(conn))
     assert conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] == 0
 
 
 def test_a_rows_own_extent_is_stored_next_to_its_span(conn):
     """P1-F7: a page-sized span cannot locate a sentence, so each row carries its own extent."""
-    persist(conn, record())
+    persist(conn, record(), run_id=ingest_run(conn))
     row = conn.execute("SELECT char_start, char_end FROM claim").fetchone()
     assert (row["char_start"], row["char_end"]) == (0, 26)
     mention = conn.execute("SELECT char_start, char_end FROM mention").fetchone()
@@ -87,7 +118,7 @@ def test_a_rows_own_extent_is_stored_next_to_its_span(conn):
 def test_a_mention_that_never_anchored_keeps_a_null_extent(conn):
     """A surface form that cannot be located still belongs to its section, with no extent."""
     unanchored = replace(record(), mentions=[MentionInput("Transformer", "model", "the Transformer", 0)])
-    persist(conn, unanchored)
+    persist(conn, unanchored, run_id=ingest_run(conn))
     row = conn.execute("SELECT char_start, char_end FROM mention").fetchone()
     assert (row["char_start"], row["char_end"]) == (None, None)
 
@@ -96,21 +127,21 @@ def test_an_extent_outside_its_span_is_refused_before_any_write(conn):
     """The extent must sit inside the span it cites, or the citation is to the wrong place."""
     bad = replace(record(), claims=[ClaimInput("Attention suffices.", "assertion", 0, 20, 60)])
     with pytest.raises(KeystoneViolation, match="not inside its span"):
-        persist(conn, bad)
+        persist(conn, bad, run_id=ingest_run(conn))
     assert conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] == 0
 
 
 def test_a_failed_persist_leaves_nothing_behind(conn):
-    persist(conn, record(sha256="b" * 64))
+    persist(conn, record(sha256="b" * 64), run_id=ingest_run(conn))
     with pytest.raises(sqlite3.IntegrityError):
-        persist(conn, record(sha256="b" * 64))  # duplicate sha256
+        persist(conn, record(sha256="b" * 64), run_id=ingest_run(conn))  # duplicate sha256
     assert conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] == 1
     assert conn.execute("SELECT count(*) AS n FROM span").fetchone()["n"] == 1
 
 
 def test_replace_is_one_delete_and_reinsert(conn):
-    persist(conn, record())
-    persist(conn, record(claim_text="Attention is sufficient."), replace=True)
+    persist(conn, record(), run_id=ingest_run(conn))
+    persist(conn, record(claim_text="Attention is sufficient."), replace=True, run_id=ingest_run(conn))
     assert conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] == 1
     assert conn.execute("SELECT count(*) AS n FROM span").fetchone()["n"] == 1
     assert conn.execute("SELECT text FROM claim").fetchone()["text"] == "Attention is sufficient."
@@ -122,20 +153,20 @@ def test_replace_may_reuse_the_old_paper_id(conn):
     Harmless: identity across a replace is sha256 (D36 anchors on it) and every reference to
     paper.id cascades. Asserted so the behavior is a decision, not a surprise.
     """
-    first = persist(conn, record())
-    second = persist(conn, record(claim_text="Attention is sufficient."), replace=True)
+    first = persist(conn, record(), run_id=ingest_run(conn))
+    second = persist(conn, record(claim_text="Attention is sufficient."), replace=True, run_id=ingest_run(conn))
     assert second == first
 
 
 def test_two_papers_converge_on_one_entity(conn):
-    persist(conn, record(sha256="c" * 64))
-    persist(conn, record(sha256="d" * 64))
+    persist(conn, record(sha256="c" * 64), run_id=ingest_run(conn))
+    persist(conn, record(sha256="d" * 64), run_id=ingest_run(conn))
     assert conn.execute("SELECT count(*) AS n FROM entity").fetchone()["n"] == 1
     assert conn.execute("SELECT count(*) AS n FROM mention").fetchone()["n"] == 2
 
 
 def test_delete_paper_reports_whether_it_removed_anything(conn):
-    persist(conn, record(sha256="e" * 64))
+    persist(conn, record(sha256="e" * 64), run_id=ingest_run(conn))
     assert delete_paper(conn, "e" * 64) is True
     assert delete_paper(conn, "e" * 64) is False
 
@@ -165,6 +196,7 @@ def two_claim_record(*, sha256: str = "b" * 64) -> IngestRecord:
             ClaimInput("Attention suffices.", "assertion", 0),
             ClaimInput("Attention is sufficient.", "assertion", 0),
         ],
+        screen=PASS_SCREEN,
     )
 
 
@@ -243,7 +275,7 @@ def test_persist_findings_requires_a_run_id(conn):
 def test_a_second_finding_claim_row_for_one_claim_is_an_integrity_error(conn):
     """D63's backstop: the unique index on finding_claim.claim_id, not trusted app code."""
     _run(conn)
-    paper_id = persist(conn, two_claim_record())
+    paper_id = persist(conn, two_claim_record(), run_id=ingest_run(conn))
     claim_ids = [r["id"] for r in conn.execute("SELECT id FROM claim ORDER BY id").fetchall()]
     first_id = conn.execute(
         "INSERT INTO finding (paper_id, text, kind, role, rules_version, run_id, canonical_claim_id) "
@@ -265,7 +297,7 @@ def test_replace_findings_touches_only_finding_tables(conn):
     """D47 (B): the consolidate-entry replace branch deletes and rewrites only that paper's findings."""
     _run(conn, "r1")
     _run(conn, "r2")
-    paper_id = persist(conn, two_claim_record())
+    paper_id = persist(conn, two_claim_record(), run_id=ingest_run(conn))
     claim_ids = [r["id"] for r in conn.execute("SELECT id FROM claim ORDER BY id").fetchall()]
 
     first = FindingInput(
@@ -298,6 +330,55 @@ def test_persist_holds_the_write_lock_immediately(conn, tmp_path):
     conn.execute("BEGIN IMMEDIATE")
     other = open_hub(tmp_path / "hub.db", busy_timeout_ms=100, role="dev")
     with pytest.raises(sqlite3.OperationalError, match="locked"):
-        persist(other, record(sha256="f" * 64))
+        persist(other, record(sha256="f" * 64), run_id="r-unwritten")
     conn.rollback()
     other.close()
+
+
+# --- screen (D187) ----------------------------------------------------------
+
+HELD_SCREEN = ScreenRecord(
+    rows=[ScreenRow(0, "jev", "typesafe/jev-1.13", "0" * 16, "scored", 0.3),
+          ScreenRow(0, "second", "deepseek", "1" * 16, "flag")],
+    hold_reason="second_look",
+)
+
+
+def test_persist_writes_the_scores_and_the_hold_with_the_paper(conn):
+    paper_id = persist(conn, record(screen=HELD_SCREEN), run_id=ingest_run(conn))
+    rows = conn.execute("SELECT span_id, run_id, stage, p, outcome FROM span_screen ORDER BY stage").fetchall()
+    span_id = conn.execute("SELECT id FROM span WHERE paper_id = ?", (paper_id,)).fetchone()[0]
+    assert [tuple(r) for r in rows] == [(span_id, "r-ingest", "jev", 0.3, "scored"), (span_id, "r-ingest", "second", None, "flag")]
+    hold = conn.execute("SELECT paper_id, paper_sha256, run_id, reason, decision FROM paper_hold").fetchone()
+    assert tuple(hold) == (paper_id, "a" * 64, "r-ingest", "second_look", None)
+
+
+def test_a_failure_after_the_spine_insert_leaves_neither_scores_nor_hold(conn):
+    bad = record(screen=ScreenRecord(rows=HELD_SCREEN.rows, hold_reason="not-a-reason"))
+    with pytest.raises(sqlite3.IntegrityError):
+        persist(conn, bad, run_id=ingest_run(conn))
+    for table in ("paper", "span", "span_screen", "paper_hold"):
+        assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
+
+
+def test_an_unscreened_record_is_refused_before_any_write(conn):
+    with pytest.raises(ValueError, match="unscreened"):
+        persist(conn, record(screen=None), run_id=ingest_run(conn))
+    assert conn.execute("SELECT count(*) FROM paper").fetchone()[0] == 0
+
+
+def test_a_screen_result_requires_a_run_id(conn):
+    with pytest.raises(ValueError, match="run_id"):
+        persist(conn, record())
+
+
+def test_replace_keeps_the_old_hold_and_writes_a_new_one_for_the_new_paper(conn):
+    first = persist(conn, record(screen=HELD_SCREEN), run_id=ingest_run(conn))
+    # Not the max id: SQLite reuses a deleted max rowid (`paper.id` has no AUTOINCREMENT).
+    persist(conn, record(sha256="b" * 64), run_id=ingest_run(conn))
+    second = persist(conn, record(screen=HELD_SCREEN), replace=True, run_id=ingest_run(conn))
+    assert first != second
+    holds = conn.execute("SELECT paper_id FROM paper_hold ORDER BY id").fetchall()
+    assert [h[0] for h in holds] == [first, second]
+    # The old paper's rows cascaded with its spans; the other paper's one row stays.
+    assert conn.execute("SELECT count(*) FROM span_screen").fetchone()[0] == 3

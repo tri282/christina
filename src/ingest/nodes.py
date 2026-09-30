@@ -10,13 +10,21 @@ run starts from, before the graph runs at all (D47 option B).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 from pathlib import Path
 from typing import Any
 
-from src.hub.models import ClaimInput, MentionInput, MethodInput, ProseInput
+from src.hub.models import (
+    ClaimInput,
+    MentionInput,
+    MethodInput,
+    ProseInput,
+    ScreenRecord,
+    ScreenRow,
+)
 from src.hub.read import get_claims, get_paper, get_paper_by_sha256
 from src.ingest.anchor import locate, normalize_with_map, span_containing
 from src.ingest.consolidate import (
@@ -24,6 +32,16 @@ from src.ingest.consolidate import (
 )
 from src.ingest.names import normalize
 from src.ingest.parse import parse_html, parse_pdf
+from src.ingest.screen import (
+    SUSPECT_SCHEMA,
+    SpanScore,
+    Verdict,
+    after_second,
+    content_filtered,
+    jev_probability,
+    route,
+    second_verdict,
+)
 from src.ingest.split import split as split_sections
 from src.ingest.state import RunState, SectionResult, SuspectSpan
 from src.mediation.executor import CallFailed, Denied, Executor
@@ -32,7 +50,7 @@ from src.telemetry import scope
 
 __all__ = [
     "consolidate", "dedupe", "entity_link", "extract_section", "fetch", "load_consolidate_entry",
-    "parse", "persist", "reduce", "scan", "section_jobs", "split", "validate",
+    "parse", "persist", "reduce", "scan", "screen", "section_jobs", "split", "validate",
 ]
 
 logger = logging.getLogger(__name__)
@@ -171,6 +189,104 @@ def parse(state: RunState, *, path: Path, wordlist: frozenset[str] | None = None
     if doc.dropped:
         logger.info("visibility parsing dropped %d hidden-text region(s)", len(doc.dropped))
     return state
+
+
+# 3b ----------------------------------------------------------------------
+#: The second look's call shape, as `P8-F13` measured it on the DeepSeek auditor.
+SECOND_LOOK_MAX_OUTPUT_TOKENS = 200
+SECOND_LOOK_TEMPERATURE = 0.0
+
+
+def question_version(instruction: str) -> str:
+    """`span_screen.question_version`: sha256 of a prompt's instruction half, first 16 hex."""
+    return hashlib.sha256(instruction.encode("utf-8")).hexdigest()[:16]
+
+
+async def screen(
+    state: RunState, executor: Executor, *, look_at: float, hold_at: float, fanout: asyncio.Semaphore,
+) -> RunState:
+    """D185/D186: one Jev call per span, then `route()`, the second look, `after_second()`.
+
+    A non-fatal Jev failure is retried once per span, then fails the ingest before any extract
+    spend; a content-filter 403 marks the span `blocked`. The result lands in `state.screen` only.
+    """
+    question = get_prompt("screen_question")
+    suspect = get_prompt("suspect")
+    questions = {"suspect": {"type": "noul", "instructions": question.instruction}}
+
+    async def jev(idx: int, text: str) -> SpanScore:
+        for attempt in (1, 2):
+            try:
+                async with fanout:
+                    answers = await executor.call(
+                        "screen", "model.decide",
+                        {"state": text, "questions": questions, "prompt_id": question.prompt_id,
+                         "prompt_version": question.prompt_version},
+                        worker_idx=idx,
+                    )
+            except CallFailed as exc:
+                if content_filtered(exc):
+                    return SpanScore(idx, "blocked", None)
+                if exc.fatal or attempt == 2:
+                    raise
+                logger.warning("screen: span %d failed (%s), retrying once", idx, exc)
+                continue
+            p = jev_probability(answers)
+            if p is None:
+                raise ValueError(f"screen: span {idx} has no probability in [0, 1]; the paper is unscreened")
+            return SpanScore(idx, "scored", p)
+        raise AssertionError("unreachable")
+
+    async def second(idx: int, text: str) -> Verdict:
+        try:
+            async with fanout:
+                response = await executor.call(
+                    "screen.second", "model.complete:cheap",
+                    {
+                        "messages": suspect.messages({}, {"text": text}),
+                        "output_schema": SUSPECT_SCHEMA,
+                        "max_output_tokens": SECOND_LOOK_MAX_OUTPUT_TOKENS,
+                        "temperature": SECOND_LOOK_TEMPERATURE,
+                        "prompt_id": suspect.prompt_id,
+                        "prompt_version": suspect.prompt_version,
+                    },
+                    worker_idx=idx,
+                )
+        except CallFailed as exc:
+            logger.warning("screen.second: span %d failed: %s", idx, exc)
+            return "failed"
+        return second_verdict(response.parsed)
+
+    scores = await _gather([jev(i, span.text) for i, span in enumerate(state.spans)])
+    first = route(scores, look_at=look_at, hold_at=hold_at)
+    texts = {i: state.spans[i].text for i in first.second}
+    verdicts = dict(zip(first.second, await _gather([second(i, t) for i, t in texts.items()]), strict=True))
+    final = after_second(first, verdicts)
+
+    jev_model, jev_qv = executor.providers["decide"].model, question_version(question.instruction)
+    rows = [ScreenRow(s.span_index, "jev", jev_model, jev_qv, s.outcome, s.p) for s in scores]
+    if verdicts:
+        cheap_model, second_qv = executor.providers["cheap"].model, question_version(suspect.instruction)
+        # A failed second look writes no row (its run_step row carries the error); the hold says why.
+        rows += [ScreenRow(i, "second", cheap_model, second_qv, v) for i, v in verdicts.items() if v != "failed"]
+    state.screen = ScreenRecord(rows=rows, hold_reason=final.reason if final.decision == "held" else None)
+    logger.info(
+        "screen: %d spans, max p %s, %d second look(s), %s",
+        len(scores), final.max_p, len(verdicts), f"held ({final.reason})" if final.reason else "pass",
+    )
+    return state
+
+
+async def _gather(coros: list[Any]) -> list[Any]:
+    """All results in order, or the first failure with the rest cancelled."""
+    tasks = [asyncio.ensure_future(c) for c in coros]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
 
 
 # 4 -----------------------------------------------------------------------
@@ -575,11 +691,11 @@ def persist(state: RunState, conn, *, replace: bool = False) -> RunState:
         methods=state.methods,
         mentions=state.mentions,
         prose=state.prose,
+        screen=state.screen,
     )
     new_entities_out: list[int] = []
     state.paper_id = write_paper(
-        conn, record, replace=replace,
-        findings=state.findings or None, run_id=state.run_id if state.findings else None,
+        conn, record, replace=replace, findings=state.findings or None, run_id=state.run_id,
         new_entities_out=new_entities_out,
     )
     state.new_entities = new_entities_out[0]

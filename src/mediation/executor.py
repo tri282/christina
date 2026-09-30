@@ -104,9 +104,12 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     # retrieve, mcp.granular, plan, judge, synthesize, propose never hold it) - decide() step 1
     # denies any of them by capability alone if one ever asked.
     "retrieve.embed": frozenset({"model.embed"}),
-    # D173: the eval-only decision-model auditor, report-only like `audit.llm`; the only holder of
-    # model.decide.
+    # D173: the eval-only decision-model auditor, report-only like `audit.llm`.
     "audit.jev": frozenset({"model.decide"}),
+    # D185 (D173 amended): the ingest screen. Jev per span, then the cheap-tier second look; the
+    # score routes a paper to the operator and never reaches decide().
+    "screen": frozenset({"model.decide"}),
+    "screen.second": frozenset({"model.complete:cheap"}),
 }
 
 #: The granular READ tools' dispatch, shared by any node that holds them (mcp.granular, and P3's
@@ -181,6 +184,9 @@ class ModelDecideArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     state: str
     questions: dict[str, DecideQuestion] = Field(min_length=1, max_length=8)
+    #: Stamped on the row, never sent: the registry prompt the question came from (D186 (iv)).
+    prompt_id: str | None = None
+    prompt_version: str | None = None
 
 
 #: Every tool the executor can dispatch has a pydantic argument model (D95); a tool with none here
@@ -753,13 +759,14 @@ class Executor:
     async def _decide_call(
         self, node: str, tool: str, args: dict[str, Any], verdict: Decision, *, worker_idx: int | None = None
     ) -> dict[str, Any]:
-        """`audit.jev`'s only tool (D173): the `decide` provider slot, leased and priced like
+        """`model.decide` (D173, D185): the `decide` provider slot, leased and priced like
         `_embed_call`; a row with `tier='decide'` (tokens kept off `run`'s cheap/deep columns,
         as `D160` does for embed)."""
         if "decide" not in self.providers:
             raise CallFailed("decide_unavailable: no decision provider bound to this executor")
         provider = self.providers["decide"]
         state = args["state"]
+        stamp = {"prompt_id": args.get("prompt_id"), "prompt_version": args.get("prompt_version")}
         try:
             lease = await self.ledger.reserve(
                 tokens=len(state) // 4, usd_notional=provider.estimate_notional_decide(state),
@@ -767,7 +774,7 @@ class Executor:
         except BudgetExceeded as exc:
             self.cancel.set()
             self._row(node, tool, args, _budget_denial(verdict, exc), tier="decide", model=provider.model,
-                      worker_idx=worker_idx)
+                      worker_idx=worker_idx, **stamp)
             raise Denied(_budget_denial(verdict, exc)) from exc
 
         started = time.monotonic()
@@ -777,7 +784,7 @@ class Executor:
             self.ledger.settle_at_reservation(lease)
             self._row(node, tool, args, verdict, tier="decide", model=provider.model,
                       latency_ms=_elapsed_ms(started), error=f"decide_unavailable: {exc}",
-                      usage_estimated=True, worker_idx=worker_idx)
+                      usage_estimated=True, worker_idx=worker_idx, **stamp)
             raise CallFailed(f"decide_unavailable: {exc}", status=getattr(exc, "status", None)) from exc
 
         self.ledger.settle(
@@ -788,7 +795,7 @@ class Executor:
             prompt_tokens=result.usage.prompt_tokens, completion_tokens=result.usage.completion_tokens,
             usage_estimated=result.usage.estimated, usd_actual=result.usage.cost.usd_actual,
             usd_notional=result.usage.cost.usd_notional, upstream=result.upstream,
-            latency_ms=_elapsed_ms(started), worker_idx=worker_idx,
+            latency_ms=_elapsed_ms(started), worker_idx=worker_idx, **stamp,
         )
         return result.answers
 

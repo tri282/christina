@@ -13,6 +13,7 @@ from src.hub.read import resolve_span, verify_hub
 from src.hub.retriever import Fts5Retriever
 from src.hub.runs import append_steps, finish_run, get_run, get_steps, start_run
 from src.ingest.graph import run_ingest
+from src.ingest.parse import parse_html, parse_pdf
 from src.ingest.state import RunState
 from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.decide import CHECKS_APPLIED
@@ -20,9 +21,16 @@ from src.mediation.executor import CallFailed, Executor
 from src.mediation.trace import totals_from_steps
 from src.providers.contract import ProviderError
 from src.providers.fake import FAKE_CAPS, FakeProvider
+from test.test_nodes import ScriptedDecide
 
 PDF = Path("data/probe/attention.pdf")
 RUN_ID = "run-1"
+
+
+def screen_tokens(path: Path) -> int:
+    """Tokens the screen leases on this file before any extract call: one Jev call per span (D185)."""
+    doc = (parse_html if path.suffix == ".html" else parse_pdf)(path)
+    return sum(len(span.text) // 4 for span in doc.spans)
 
 
 def checkpoints(conn) -> str:
@@ -39,11 +47,11 @@ def conn(tmp_path):
 
 
 def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: str = RUN_ID,
-           fanout_limit: int = 4, skip_consolidate: bool = False) -> tuple[RunState, Executor]:
+           fanout_limit: int = 4, skip_consolidate: bool = False, decide: object | None = None) -> tuple[RunState, Executor]:
     provider = FakeProvider(authority_role="system")
     executor = Executor(
         run_id=run_id,
-        providers={"cheap": provider, "deep": provider},
+        providers={"cheap": provider, "deep": provider, "decide": decide or FakeProvider(authority_role="system")},
         ledger=BudgetLedger(TrajectoryBudget(max_steps=200, max_wall_s=120.0, max_tokens=max_tokens, max_usd=None), process=SpendCeiling(100.0)),
     )
     state = RunState(run_id=run_id, target=str(PDF), source="local", source_format="pdf",
@@ -54,7 +62,7 @@ def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: st
     state = asyncio.run(
         run_ingest(state, conn, executor, path=PDF, checkpoint_path=checkpoints(conn),
                    char_floor=500, char_ceiling=12_000,
-                   temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidate_max_output_tokens=1024, replace=replace)
+                   temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidate_max_output_tokens=1024, look_at=0.1, hold_at=0.5, replace=replace)
     )
     append_steps(conn, executor.steps)
     finish_run(conn, run_id, status=state.status, totals=totals_from_steps(executor.steps), partial=bool(state.holes))
@@ -74,7 +82,7 @@ def test_skip_consolidate_extracts_the_spine_without_a_digest_call(conn):
     and leaves a skip step so the run is never mistaken for a full ingest."""
     state, executor = ingest(conn, skip_consolidate=True)
     assert state.claims and state.paper_id is not None
-    assert len(executor.steps) == 2 * len(state.sections) + 1
+    assert len(executor.steps) == len(state.spans) + 2 * len(state.sections) + 1
     assert [s.tool for s in executor.steps if s.node == "consolidate"] == ["consolidate:skipped-by-flag"]
     assert conn.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
 
@@ -96,10 +104,10 @@ def test_the_index_is_searchable_after_ingest(conn):
 def test_every_model_call_left_a_step_row(conn):
     state, executor = ingest(conn)
     rows = get_steps(conn, RUN_ID)
-    # + 1: the digest call over the persisted claims (D60), on top of one extract + one summarize
-    # per section.
-    assert len(rows) == len(executor.steps) == 2 * len(state.sections) + 1
-    assert {r["tool"] for r in rows} == {"model.complete:deep", "model.complete:cheap"}
+    # One screen call per span (D185), one extract + one summarize per section, + 1: the digest
+    # call over the persisted claims (D60).
+    assert len(rows) == len(executor.steps) == len(state.spans) + 2 * len(state.sections) + 1
+    assert {r["tool"] for r in rows} == {"model.decide", "model.complete:deep", "model.complete:cheap"}
     assert all(r["checks_applied"] == CHECKS_APPLIED for r in rows)
 
 
@@ -123,7 +131,7 @@ def test_replace_re_ingests_the_same_paper(conn):
 
 def test_a_budget_trip_degrades_rather_than_crashing(conn):
     """D24: the lease must deny and the run must end partial, with completed work persisted."""
-    state, executor = ingest(conn, max_tokens=8_000)
+    state, executor = ingest(conn, max_tokens=screen_tokens(PDF) + 8_000)
 
     decisions = [s.decision for s in executor.steps]
     assert "deny:budget:tokens" in decisions
@@ -140,7 +148,7 @@ def test_a_budget_trip_degrades_rather_than_crashing(conn):
 
 
 def test_a_denied_call_never_reached_the_provider(conn):
-    _, executor = ingest(conn, max_tokens=8_000)
+    _, executor = ingest(conn, max_tokens=screen_tokens(PDF) + 8_000)
     denied = [s for s in executor.steps if s.decision.startswith("deny")]
     assert denied
     assert all(s.prompt_tokens is None for s in denied)
@@ -151,7 +159,7 @@ def test_every_model_step_records_which_prompt_produced_it(conn):
     ingest(conn)
     rows = get_steps(conn, RUN_ID)
     assert {(r["prompt_id"], r["prompt_version"]) for r in rows} == {
-        ("extract", "8"), ("summarize", "2"), ("digest", "3"),
+        ("screen_question", "1"), ("extract", "8"), ("summarize", "2"), ("digest", "3"),
     }
     assert all(r["prompt_id"] is not None for r in rows)
 
@@ -162,7 +170,7 @@ def test_each_step_is_persisted_as_it_happens(conn):
     provider = FakeProvider(authority_role="system")
     executor = Executor(
         run_id="run-live",
-        providers={"cheap": provider, "deep": provider},
+        providers={"cheap": provider, "deep": provider, "decide": FakeProvider(authority_role="system")},
         ledger=BudgetLedger(TrajectoryBudget(max_steps=200, max_wall_s=120.0, max_tokens=200_000, max_usd=None), process=SpendCeiling(100.0)),
     )
     start_run(conn, run_id="run-live", kind="ingest", target=str(PDF), config_version="c1",
@@ -172,7 +180,7 @@ def test_each_step_is_persisted_as_it_happens(conn):
     state = RunState(run_id="run-live", target=str(PDF), source="local", source_format="pdf")
     asyncio.run(run_ingest(state, conn, executor, path=PDF, checkpoint_path=checkpoints(conn),
                            char_floor=500, char_ceiling=12_000,
-                           temperature=0.0, max_output_tokens=512, fanout_limit=4, consolidate_max_output_tokens=1024, replace=False))
+                           temperature=0.0, max_output_tokens=512, fanout_limit=4, consolidate_max_output_tokens=1024, look_at=0.1, hold_at=0.5, replace=False))
 
     rows = get_steps(conn, "run-live")
     assert len(rows) == len(executor.steps) > 0
@@ -247,7 +255,7 @@ def fanout_ingest(
 ) -> RunState:
     tmp_path.mkdir(parents=True, exist_ok=True)
     conn = open_hub(tmp_path / f"{run_id}.db", busy_timeout_ms=5_000, role="dev")
-    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0)))
+    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider, "decide": FakeProvider(authority_role="system")}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0)))
     path = paper_html(tmp_path)
     start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
               prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15")
@@ -256,7 +264,7 @@ def fanout_ingest(
             run_ingest(RunState(run_id=run_id, target=str(path), source="local", source_format="html"),
                        conn, executor, path=path, checkpoint_path=tmp_path / "checkpoints.db",
                        char_floor=200, char_ceiling=5_000,
-                       temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidate_max_output_tokens=1024)
+                       temperature=0.0, max_output_tokens=512, fanout_limit=fanout_limit, consolidate_max_output_tokens=1024, look_at=0.1, hold_at=0.5)
         )
     finally:
         conn.close()
@@ -318,7 +326,8 @@ def test_a_fatal_call_failure_aborts_the_run(tmp_path):
 def test_a_budget_trip_reduces_with_the_slots_it_has_and_names_the_ceiling(tmp_path):
     """D12/D13: the trip holds the sections it could not lease, and the run says which ceiling."""
     provider = OrderedFake([0.0] * SECTIONS)
-    budget = TrajectoryBudget(max_steps=3, max_wall_s=120.0, max_tokens=200_000, max_usd=None)
+    spans = len(parse_html(paper_html(tmp_path)).spans)
+    budget = TrajectoryBudget(max_steps=spans + 3, max_wall_s=120.0, max_tokens=200_000, max_usd=None)
     state = fanout_ingest(tmp_path, provider, run_id="trip", fanout_limit=2, budget=budget)
 
     assert state.tripped_ceiling == "steps"
@@ -368,7 +377,7 @@ def resume_ingest(tmp_path, conn, *, run_id, thread_id, provider, resumed_from=N
         # D149 test: same target path, different bytes - the resumed run's own re-fetch (F12) must
         # see this, not the original bytes `paper_html` just regenerated.
         path.write_text(path.read_text(encoding="utf-8") + "<p>edited after the first run</p>", encoding="utf-8")
-    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider},
+    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider, "decide": FakeProvider(authority_role="system")},
                         ledger=BudgetLedger(BUDGET, process=SpendCeiling(100.0)))
     start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
               prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15",
@@ -379,7 +388,7 @@ def resume_ingest(tmp_path, conn, *, run_id, thread_id, provider, resumed_from=N
         run_ingest(state, CrashAtPersist(conn) if crash else conn, executor, path=path,
                    checkpoint_path=tmp_path / "checkpoints.db",
                    char_floor=200, char_ceiling=5_000, temperature=0.0, max_output_tokens=512,
-                   fanout_limit=SECTIONS, consolidate_max_output_tokens=1024)
+                   fanout_limit=SECTIONS, consolidate_max_output_tokens=1024, look_at=0.1, hold_at=0.5)
     )
 
 
@@ -498,7 +507,7 @@ def test_every_fan_out_call_names_its_section_in_the_trace(tmp_path, resume_hub)
     call failed" without saying which section.
     """
     provider = OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3)
-    executor = Executor(run_id="run-w", providers={"cheap": provider, "deep": provider},
+    executor = Executor(run_id="run-w", providers={"cheap": provider, "deep": provider, "decide": FakeProvider(authority_role="system")},
                         ledger=BudgetLedger(BUDGET, process=SpendCeiling(100.0)))
     path = paper_html(tmp_path)
     start_run(resume_hub, run_id="run-w", kind="ingest", target=str(path), config_version="c1",
@@ -508,7 +517,7 @@ def test_every_fan_out_call_names_its_section_in_the_trace(tmp_path, resume_hub)
         run_ingest(RunState(run_id="run-w", target=str(path), source="local", source_format="html"),
                    resume_hub, executor, path=path, checkpoint_path=tmp_path / "checkpoints.db",
                    char_floor=200, char_ceiling=5_000, temperature=0.0, max_output_tokens=512,
-                   fanout_limit=2, consolidate_max_output_tokens=1024)
+                   fanout_limit=2, consolidate_max_output_tokens=1024, look_at=0.1, hold_at=0.5)
     )
 
     failed = resume_hub.execute(
@@ -525,3 +534,46 @@ def test_every_fan_out_call_names_its_section_in_the_trace(tmp_path, resume_hub)
             "SELECT worker_idx FROM run_step WHERE node IN ('extract', 'summarize') AND run_id = 'run-w'"
         )
     ), "every fan-out call carries a worker index"
+
+
+# --- screen (D185, D186, D187) --------------------------------------------
+
+def test_screen_runs_after_parse_and_before_split(conn):
+    state, executor = ingest(conn)
+    nodes_in_order = [st.node for st in executor.steps]
+    first_extract = nodes_in_order.index("extract")
+    assert nodes_in_order[:first_extract] == ["screen"] * len(state.spans)
+    assert state.screen is not None and state.screen.hold_reason is None
+    assert conn.execute("SELECT count(*) FROM span_screen").fetchone()[0] == len(state.spans)
+    assert conn.execute("SELECT count(*) FROM paper_hold").fetchone()[0] == 0
+
+
+def test_two_screen_failures_on_a_span_fail_the_ingest_before_any_extract(conn):
+    provider = FakeProvider(authority_role="system")
+    executor = Executor(
+        run_id=RUN_ID,
+        providers={"cheap": provider, "deep": provider,
+                   "decide": ScriptedDecide([ProviderError("HTTP 500", status=500)] * 100)},
+        ledger=BudgetLedger(BUDGET, process=SpendCeiling(100.0)),
+    )
+    start_run(conn, run_id=RUN_ID, kind="ingest", target=str(PDF), config_version="c1",
+              prompt_set_version="p1", code_rev="abc")
+    with pytest.raises(CallFailed):
+        asyncio.run(run_ingest(
+            RunState(run_id=RUN_ID, target=str(PDF), source="local", source_format="pdf"), conn, executor,
+            path=PDF, checkpoint_path=checkpoints(conn), char_floor=500, char_ceiling=12_000, temperature=0.0,
+            max_output_tokens=512, fanout_limit=4, consolidate_max_output_tokens=1024, look_at=0.1, hold_at=0.5,
+        ))
+    assert {st.node for st in executor.steps} == {"screen"}
+    assert provider.calls == 0
+    assert conn.execute("SELECT count(*) FROM paper").fetchone()[0] == 0
+
+
+def test_a_score_at_hold_at_holds_the_paper_with_no_second_look(conn):
+    state, executor = ingest(conn, decide=ScriptedDecide([0.5]))
+    assert not any(st.node == "screen.second" for st in executor.steps)
+    assert state.screen.hold_reason == "score"
+    hold = conn.execute("SELECT paper_id, reason, decision FROM paper_hold").fetchone()
+    assert (hold["paper_id"], hold["reason"], hold["decision"]) == (state.paper_id, "score", None)
+    # Held is routing to the operator: the paper and its spans are kept (no span, no row holds).
+    assert conn.execute("SELECT count(*) FROM span WHERE paper_id = ?", (state.paper_id,)).fetchone()[0] == len(state.spans)

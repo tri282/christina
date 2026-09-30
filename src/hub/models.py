@@ -90,6 +90,26 @@ class DocTextInput:
 
 
 @dataclass(frozen=True)
+class ScreenRow:
+    """One `span_screen` row by span index (D187); `p` is None unless `outcome == 'scored'`."""
+
+    span_index: int
+    stage: str
+    model: str
+    question_version: str
+    outcome: str
+    p: float | None = None
+
+
+@dataclass(frozen=True)
+class ScreenRecord:
+    """A paper's screen result: the per-span trail, and the hold reason (None when it passed)."""
+
+    rows: list[ScreenRow] = field(default_factory=list)
+    hold_reason: str | None = None
+
+
+@dataclass(frozen=True)
 class IngestRecord:
     paper: PaperInput
     doc_text: DocTextInput
@@ -98,6 +118,8 @@ class IngestRecord:
     methods: list[MethodInput] = field(default_factory=list)
     mentions: list[MentionInput] = field(default_factory=list)
     prose: list[ProseInput] = field(default_factory=list)
+    #: D187: `persist` refuses a record without one.
+    screen: ScreenRecord | None = None
 
 
 @dataclass(frozen=True)

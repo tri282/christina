@@ -4,7 +4,7 @@ runs one consult through `ask_hub`'s handler.
 `--dry-run` binds the fake adapter: no network, no spend, and the real validate/persist path still
 runs, so a dry run exercises the thing rather than a stub. `--resume` opens a new run row on the
 original run's checkpoint thread (D2, docs/05-failure-and-recovery.md §V). `christina approve` resumes
-a suspended consult on a terminal (D115-D118).
+a suspended consult on a terminal (D115-D118); `christina review` decides held papers there (D188).
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import dataclasses
+import getpass
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +69,7 @@ from src.mediation.executor import (
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import build as build_wiring
 from src.mediation.wiring import (
+    build_decide_provider,
     build_embed_provider,
     is_arxiv_target,
     parse_target,
@@ -137,6 +140,13 @@ def ingest(args: argparse.Namespace) -> int:
         rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
     )
     executor = wiring.executor
+    if not args.dry_run:
+        # D185: the screen's Jev binding; a dry run gets the fake from `build_wiring`.
+        executor.providers["decide"] = build_decide_provider(
+            model=settings.screen_model, base_url=settings.screen_base_url,
+            api_key=settings.screen_api_key.get_secret_value(), routing=settings.screen_routing,
+            rpd=settings.decide_rpd, rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
+        )
     # Written once, before the graph starts, and immutable thereafter: `decide()` allows a fetch
     # only when the tool's target is byte-identical to this (docs/03-security-model.md §IV).
     executor.operator_target = target
@@ -198,6 +208,7 @@ def ingest(args: argparse.Namespace) -> int:
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
                     fanout_limit=settings.fanout_limit, replace=args.replace,
                     consolidate_max_output_tokens=settings.consolidate_max_output_tokens,
+                    look_at=settings.look_at, hold_at=settings.hold_at,
                     reasoning_effort=settings.reasoning_effort or None,
                 )
             )
@@ -277,6 +288,7 @@ def consolidate(args: argparse.Namespace) -> int:
                     temperature=settings.temperature, max_output_tokens=settings.max_output_tokens,
                     fanout_limit=settings.fanout_limit,
                     consolidate_max_output_tokens=settings.consolidate_max_output_tokens,
+                    look_at=settings.look_at, hold_at=settings.hold_at,
                     reasoning_effort=settings.reasoning_effort or None,
                 )
             )
@@ -732,16 +744,36 @@ async def _with_consult_graph(settings: Settings, executor: Executor, use: Any) 
         return await use(app)
 
 
+#: D188: display ceilings for untrusted text on the operator's terminal (P9 Gap 12, plan-stage values).
+TITLE_MAX = 300
+LOCATOR_MAX = 80
+SPAN_MAX = 4000
+REASON_MAX = 1000
+GUTTER = "    | "
+
+
+def safe_display(text: str, max_len: int, *, gutter: str | None = None) -> str:
+    """Escapes every non-printable (C0/C1, ESC, bidi, zero-width) as \\uXXXX (D188). Without `gutter`
+    the result is one line (\\n escaped too); with it, \\n is kept and every line starts with
+    `gutter`, so untrusted text cannot print a line that looks like the CLI's own labels."""
+    out = "".join(
+        c if (gutter is not None and c == "\n") or c.isprintable() else f"\\u{ord(c):04x}" for c in text
+    )
+    if len(out) > max_len:
+        out = f"{out[:max_len]}[... +{len(out) - max_len} chars]"
+    return out if gutter is None else gutter + out.replace("\n", "\n" + gutter)
+
+
 def _ask(proposals: list[dict[str, Any]]) -> list[str]:
     """y/n per fetchable proposal, over the checkpointed list only (D115). Model text is printed
-    with `repr`, so a control sequence in it cannot rewrite the terminal."""
+    through single-line `safe_display`, so it can neither rewrite the terminal nor forge a line."""
     print(f"\n{len(proposals)} proposal(s). Title and reason are model text over paper content: "
           "quoted, untrusted.")
     approved: list[str] = []
     for i, proposal in enumerate(proposals, start=1):
         arxiv_id = proposal.get("arxiv_id")
-        print(f"\n[{i}] title (untrusted): {proposal['title']!r}")
-        print(f"    why   (untrusted): {proposal['why']!r}")
+        print(f"\n[{i}] title (untrusted): {safe_display(proposal['title'], TITLE_MAX)}")
+        print(f"    why   (untrusted): {safe_display(proposal['why'], REASON_MAX)}")
         if not arxiv_id or not is_arxiv_target(arxiv_id):
             print("    not fetchable: no arXiv id")
             continue
@@ -758,6 +790,99 @@ def _yes(prompt: str) -> bool:
             return True
         if answer in ("n", "no"):
             return False
+
+
+def review(args: argparse.Namespace) -> int:
+    """`christina review [paper_id] [--context N]` (D188): on a terminal only, release / drop / skip
+    per open hold. Builds no provider and has no decision flag: the decision is typed by the operator."""
+    configure_logging(logging.INFO)
+    if not sys.stdin.isatty():
+        logger.error("review needs a terminal")
+        return 2
+    if args.context < 0:
+        logger.error("--context must be >= 0")
+        return 2
+    settings = Settings.from_env()
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms, role=settings.hub_role)
+    try:
+        return _review(conn, look_at=settings.look_at, paper_id=args.paper_id, context=args.context)
+    finally:
+        conn.close()
+
+
+_DECISIONS = {"r": "release", "d": "drop", "s": None}
+
+
+def _review(conn: sqlite3.Connection, *, look_at: float, paper_id: int | None, context: int) -> int:
+    where, params = ("AND paper_id = ?", (paper_id,)) if paper_id is not None else ("", ())
+    holds = conn.execute(
+        f"SELECT id, paper_id, reason, created_at FROM paper_hold WHERE decision IS NULL {where} ORDER BY id", params,
+    ).fetchall()
+    if not holds:
+        print("no open holds" if paper_id is None else f"no open hold for paper {paper_id}")
+        return 0 if paper_id is None else 2
+    print(f"{len(holds)} open hold(s). Title, locator and span text are paper content: untrusted.")
+    for hold in holds:
+        shown = _show_hold(conn, hold, look_at=look_at, context=context)
+        try:
+            decision = _choose("    [r]elease / [d]rop / [s]kip? ")
+        except (EOFError, KeyboardInterrupt):
+            print("\naborted: this hold and the rest stay open")
+            return 1
+        if decision is None:
+            continue
+        cur = conn.execute(
+            "UPDATE paper_hold SET decision = ?, decided_at = ?, decided_by = ?, spans_shown = ? "
+            "WHERE id = ? AND decision IS NULL",
+            (decision, datetime.now(UTC).isoformat(timespec="seconds"), getpass.getuser(), json.dumps(shown), hold["id"]),
+        )
+        conn.commit()
+        print(f"    {decision}: written" if cur.rowcount else "    decided elsewhere: nothing written")
+    return 0
+
+
+def _show_hold(conn: sqlite3.Connection, hold: sqlite3.Row, *, look_at: float, context: int) -> list[int]:
+    """Print one hold's flagged spans (any verdict but pass, or a Jev p >= look_at) and `context`
+    neighbours each side in document order; return every span id shown."""
+    paper = conn.execute("SELECT title FROM paper WHERE id = ?", (hold["paper_id"],)).fetchone()
+    title = safe_display(paper["title"], TITLE_MAX) if paper is not None else "(paper no longer in the hub)"
+    print(f"\npaper {hold['paper_id']}  held: {hold['reason']}  since {hold['created_at']}")
+    print(f"  title (untrusted): {title}")
+    spans = conn.execute(
+        "SELECT id, locator, text FROM span WHERE paper_id = ? ORDER BY char_start, id", (hold["paper_id"],),
+    ).fetchall()
+    stages: dict[int, list[sqlite3.Row]] = {}
+    for row in conn.execute(
+        "SELECT ss.span_id, ss.stage, ss.p, ss.outcome FROM span_screen ss JOIN span s ON s.id = ss.span_id "
+        "WHERE s.paper_id = ? ORDER BY ss.stage",
+        (hold["paper_id"],),
+    ):
+        stages.setdefault(row["span_id"], []).append(row)
+    flagged = {
+        i for i, span in enumerate(spans)
+        if any(r["outcome"] in ("flag", "invalid", "blocked") or (r["p"] is not None and r["p"] >= look_at)
+               for r in stages.get(span["id"], []))
+    }
+    nearby = {j for i in flagged for j in range(i - context, i + context + 1) if 0 <= j < len(spans)}
+    for i in sorted(nearby):
+        span = spans[i]
+        mark = "flagged" if i in flagged else "context"
+        print(f"\n  [{mark}] span {span['id']}  {safe_display(span['locator'], LOCATOR_MAX)}")
+        if i in flagged:
+            trail = "  ".join(
+                f"{r['stage']}: {r['outcome']}" + ("" if r["p"] is None else f" p={r['p']:.2f}")
+                for r in stages[span["id"]]
+            )
+            print(f"    {trail}")
+        print(safe_display(span["text"], SPAN_MAX, gutter=GUTTER))
+    return [spans[i]["id"] for i in sorted(nearby)]
+
+
+def _choose(prompt: str) -> str | None:
+    while True:
+        answer = input(prompt).strip().lower()[:1]
+        if answer in _DECISIONS:
+            return _DECISIONS[answer]
 
 
 def ask(args: argparse.Namespace) -> int:
@@ -918,6 +1043,11 @@ def main(argv: list[str] | None = None) -> int:
     apr = sub.add_parser("approve", help="on a terminal: review a suspended consult's proposals, y/n each")
     apr.add_argument("run_id")
     apr.set_defaults(func=approve)
+
+    rev = sub.add_parser("review", help="on a terminal: release or drop each open hold (D188)")
+    rev.add_argument("paper_id", type=int, nargs="?", default=None)
+    rev.add_argument("--context", type=int, default=0, metavar="N", help="N neighbouring spans each side")
+    rev.set_defaults(func=review)
 
     ask_p = sub.add_parser("ask", help="one consult over the hub, printed as JSON (spends model tokens)")
     ask_p.add_argument("question")

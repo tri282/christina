@@ -21,6 +21,7 @@ from src.ingest.state import RunState
 from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import Executor
 from src.providers.fake import FakeProvider
+from test.test_write import PASS_SCREEN
 
 PDF = Path("data/probe/attention.pdf")
 
@@ -46,6 +47,7 @@ def _persisted_paper(conn, *, run_id: str, target: str) -> int:
         ClaimInput(span_text[20:80], "assertion", 0),
     ]
     nodes.scan(s)
+    s.screen = PASS_SCREEN
     nodes.persist(s, conn)
     return s.paper_id
 
@@ -137,7 +139,7 @@ def test_full_graph_run_at_consolidate_entry_leaves_the_spine_untouched(conn, tm
         run_ingest(
             state, conn, executor, checkpoint_path=tmp_path / "checkpoints.db",
             char_floor=500, char_ceiling=12_000, temperature=0.0, max_output_tokens=512,
-            fanout_limit=2, consolidate_max_output_tokens=1024,
+            fanout_limit=2, consolidate_max_output_tokens=1024, look_at=0.1, hold_at=0.5,
         )
     )
 

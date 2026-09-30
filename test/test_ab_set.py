@@ -240,3 +240,16 @@ def test_refuse_main_refuses_a_main_tagged_hub_and_passes_dev(tmp_path):
         refuse_main(main)
     assert main.read_bytes() == before
     refuse_main(dev)
+
+
+def test_a_paper_hold_row_moves_the_spine_hash(tmp_path):
+    """D187: `paper_hold` is hashed, so a hold or a release changes the spine hash."""
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
+    before = spine_hash(conn)
+    conn.execute(
+        "INSERT INTO paper_hold (paper_id, paper_sha256, run_id, reason, created_at) "
+        "VALUES (1, ?, 'r1', 'score', '2026-09-30T00:00:00Z')",
+        ("a" * 64,),
+    )
+    assert spine_hash(conn) != before
+    conn.close()

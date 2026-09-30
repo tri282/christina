@@ -1,7 +1,7 @@
 -- hub.db schema, version 8. See docs/04-data-model.md.
 -- citation, author and embedding tables are out of scope by decision, not omission.
 
-PRAGMA user_version = 10;
+PRAGMA user_version = 11;
 
 -- ---------------------------------------------------------------- spine
 
@@ -211,6 +211,33 @@ CREATE TABLE suspect_span (
     PRIMARY KEY (span_id, rule)
 );
 
+-- D187: per-span screen trail, one row per stage (jev, second).
+CREATE TABLE span_screen (
+    span_id          INTEGER NOT NULL REFERENCES span(id) ON DELETE CASCADE,
+    run_id           TEXT    NOT NULL REFERENCES run(id),
+    stage            TEXT    NOT NULL CHECK (stage IN ('jev', 'second')),
+    model            TEXT    NOT NULL,
+    question_version TEXT    NOT NULL,
+    p                REAL,                     -- NULL unless outcome = 'scored'
+    outcome          TEXT    NOT NULL CHECK (outcome IN ('scored', 'flag', 'pass', 'invalid', 'blocked')),
+    created_at       TEXT    NOT NULL,
+    PRIMARY KEY (span_id, stage)
+);
+
+-- D187: an open (decision NULL) or dropped hold excludes the paper from every read path.
+CREATE TABLE paper_hold (
+    id           INTEGER PRIMARY KEY,
+    paper_id     INTEGER NOT NULL,             -- no FK: the trail survives `ingest --replace`
+    paper_sha256 TEXT    NOT NULL,
+    run_id       TEXT    NOT NULL,
+    reason       TEXT    NOT NULL CHECK (reason IN ('score', 'second_look', 'blocked')),
+    created_at   TEXT    NOT NULL,
+    decision     TEXT    CHECK (decision IN ('release', 'drop')),   -- NULL = open
+    decided_at   TEXT,
+    decided_by   TEXT,
+    spans_shown  TEXT                          -- JSON list of span ids displayed
+);
+
 -- Tokens are split by tier and never pooled. usd_notional_unpriced disambiguates a NULL
 -- usd_notional from "not yet written".
 CREATE TABLE run (
@@ -246,7 +273,8 @@ CREATE TABLE run (
     -- The run that opened this one: session -> consult, resume -> spawned ingest (D106).
     parent_run_id            TEXT    REFERENCES run(id),
     -- The executor's issued-id set at session close, JSON {"paper":[...],...} sorted ints (D131).
-    issued_ids               TEXT
+    issued_ids               TEXT,
+    consult_mode             TEXT
 );
 
 -- A model call is a step too (tool='model.complete'). decide_version/checks_applied stamp which

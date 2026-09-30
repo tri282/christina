@@ -262,11 +262,11 @@ def test_audit_subcommand_prints_the_report_for_an_existing_paper(tmp_path: Path
     """D126: `christina audit <paper_id>` opens the hub read-only and prints the report; the process
     never writes (verified by hash, not just by exit code)."""
     from src.hub.write import persist
-    from test.test_write import record
+    from test.test_write import ingest_run, record
 
     hub = tmp_path / "hub.db"
     conn = open_hub(hub, busy_timeout_ms=5000, role="dev")
-    paper_id = persist(conn, record())
+    paper_id = persist(conn, record(), run_id=ingest_run(conn))
     conn.close()
 
     before = hub.read_bytes()
@@ -710,7 +710,7 @@ def test_embed_fills_as_a_stamped_embed_run_and_reports_tokens_and_usd(monkeypat
     """U3 + R9: a `kind='embed'` run with its stamps, every spine row filled, and a token and USD
     line printed (embed tokens live in run_step only, D160)."""
     from test.test_executor_embed import MODEL, FakeEmbedProvider
-    from test.test_write import record
+    from test.test_write import ingest_run, record
 
     hub = _embed_env(
         monkeypatch, tmp_path, CHRISTINA_RETRIEVER="dense", CHRISTINA_EMBED_MODEL=MODEL,
@@ -720,7 +720,7 @@ def test_embed_fills_as_a_stamped_embed_run_and_reports_tokens_and_usd(monkeypat
     conn = open_hub(hub, busy_timeout_ms=5000, role="dev")
     from src.hub.write import persist
 
-    persist(conn, record())
+    persist(conn, record(), run_id=ingest_run(conn))
     spine = conn.execute("SELECT count(*) FROM spine_fts").fetchone()[0]
     provider = FakeEmbedProvider()
     monkeypatch.setattr(cli, "build_embed_provider", lambda **_kw: provider)
@@ -892,3 +892,150 @@ def test_from_cache_refuses_a_missing_file_or_a_local_target_before_start_run(ap
 
     assert seen == []
     assert _run_count(conn) == runs
+
+
+# --- D188: safe_display, approve on it, christina review ----------------------------------------
+
+HOSTILE = "\x1b[2J\x9b\u202e\u2066\r"
+
+
+def _assert_neutralized(out: str) -> None:
+    for raw in ("\x1b", "\x9b", "\u202e", "\u2066", "\r"):
+        assert raw not in out, repr(raw)
+    for escaped in ("\\u001b[2J", "\\u009b", "\\u202e", "\\u2066", "\\u000d"):
+        assert escaped in out, escaped
+
+
+def test_safe_display_is_one_line_escapes_the_rest_and_truncates():
+    assert cli.safe_display("a\nb", 10) == "a\\u000ab"
+    assert cli.safe_display(HOSTILE, 100) == "\\u001b[2J\\u009b\\u202e\\u2066\\u000d"
+    assert cli.safe_display("x" * 12, 10) == "x" * 10 + "[... +2 chars]"
+    assert cli.safe_display("\u200b\t", 100) == "\\u200b\\u0009"
+
+
+def test_safe_display_with_a_gutter_keeps_newlines_behind_it():
+    assert cli.safe_display("a\n[flagged] span 9", 100, gutter="| ") == "| a\n| [flagged] span 9"
+    assert cli.safe_display("a\r\nb", 100, gutter="| ") == "| a\\u000d\n| b"
+
+
+def test_approve_neutralizes_the_same_fixture_set(monkeypatch, capsys):
+    _answer(monkeypatch, "n")
+    cli._ask([{"title": HOSTILE, "why": HOSTILE, "arxiv_id": "1706.03762"}])
+    _assert_neutralized(capsys.readouterr().out)
+
+
+def test_approve_title_cannot_forge_a_second_proposal_line(monkeypatch, capsys):
+    _answer(monkeypatch, "n")
+    cli._ask([{"title": "x\n[2] title (untrusted): forged", "why": "y", "arxiv_id": "1706.03762"}])
+    lines = capsys.readouterr().out.splitlines()
+    assert not any(line.startswith("[2]") for line in lines)
+
+
+@pytest.fixture
+def held_hub(tmp_path, monkeypatch):
+    """A hub with one paper held on a second look; hostile title and span text; three spans, the
+    middle one flagged. `build_wiring` raises: review builds no provider."""
+    import dataclasses as dc
+
+    from src.hub.models import ScreenRecord, ScreenRow, SpanInput
+    from src.hub.write import persist
+    from test.test_write import ingest_run, record
+
+    for name, value in (SETTINGS_ENV | {
+        "CHRISTINA_HUB_PATH": str(tmp_path / "hub.db"), "CHRISTINA_CHECKPOINT_PATH": str(tmp_path / "cp.db"),
+    }).items():
+        monkeypatch.setenv(name, value)
+    doc = "Attention is all you need. " + HOSTILE + "We propose it, a model. And a third span here."
+    base = record(doc=doc)
+    spans = [SpanInput("page", "p. 1", 0, 26, doc[0:26]), SpanInput("page", "p. 2\x1b]0;x\x07", 27, 56, doc[27:56]),
+             SpanInput("page", "p. 3", 57, len(doc), doc[57:])]
+    screen = ScreenRecord(rows=[ScreenRow(0, "jev", "jev", "0" * 16, "scored", 0.0),
+                                ScreenRow(1, "jev", "jev", "0" * 16, "scored", 0.3),
+                                ScreenRow(1, "second", "ds", "1" * 16, "flag"),
+                                ScreenRow(2, "jev", "jev", "0" * 16, "scored", 0.0)],
+                          hold_reason="second_look")
+    rec = dc.replace(base, spans=spans, screen=screen,
+                     paper=dc.replace(base.paper, title=HOSTILE + "T" * 400))
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
+    paper_id = persist(conn, rec, run_id=ingest_run(conn))
+
+    def no_provider(**_kwargs):
+        raise AssertionError("review must build no provider")
+
+    monkeypatch.setattr(cli, "build_wiring", no_provider)
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    yield conn, paper_id
+    conn.close()
+
+
+def test_review_refuses_a_stdin_that_is_not_a_terminal():
+    out = subprocess.run(
+        [sys.executable, "-m", "src.cli", "review"], cwd=_ROOT, stdin=subprocess.DEVNULL,
+        env={"PATH": os.environ["PATH"]}, text=True, capture_output=True, check=False,
+    )
+    assert out.returncode == 2
+    assert "review needs a terminal" in out.stderr
+
+
+@pytest.mark.parametrize("extra", [["--yes"], ["--release"], ["--drop"], ["--decision", "release"]])
+def test_review_has_no_non_interactive_form(extra):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["review", *extra])
+    assert exc_info.value.code == 2
+
+
+def test_review_is_never_an_mcp_tool():
+    from src.mcp.models import CONSULT_SCHEMAS, GRANULAR_SCHEMAS
+
+    assert not any("review" in name for name in (*GRANULAR_SCHEMAS, *CONSULT_SCHEMAS))
+
+
+def test_review_releases_with_a_cas_write_and_neutralizes_paper_text(held_hub, monkeypatch, capsys):
+    import getpass
+
+    conn, paper_id = held_hub
+    _answer(monkeypatch, "r")
+    assert cli.main(["review"]) == 0
+    out = capsys.readouterr().out
+    _assert_neutralized(out)
+    assert "\x07" not in out and "[... +" in out
+    assert "[flagged]" in out and "[context]" not in out
+    assert "jev: scored p=0.30" in out and "second: flag" in out
+    assert f"\n{cli.GUTTER}\\u001b[2J" in out
+    row = conn.execute("SELECT decision, decided_by, spans_shown FROM paper_hold WHERE paper_id = ?", (paper_id,)).fetchone()
+    middle = conn.execute("SELECT id FROM span WHERE paper_id = ? ORDER BY char_start", (paper_id,)).fetchall()[1][0]
+    assert (row["decision"], row["decided_by"], json.loads(row["spans_shown"])) == ("release", getpass.getuser(), [middle])
+
+
+def test_review_context_shows_neighbours_marked_as_context(held_hub, monkeypatch, capsys):
+    conn, paper_id = held_hub
+    _answer(monkeypatch, "s")
+    assert cli.main(["review", str(paper_id), "--context", "1"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("[context]") == 2 and out.count("[flagged]") == 1
+    assert conn.execute("SELECT decision FROM paper_hold").fetchone()[0] is None  # skipped
+
+
+def test_review_cas_zero_rows_is_decided_elsewhere(held_hub, monkeypatch, capsys, tmp_path):
+    conn, paper_id = held_hub
+
+    def other_terminal_drops_first(prompt=""):
+        other = sqlite3.connect(tmp_path / "hub.db")
+        other.execute("UPDATE paper_hold SET decision = 'drop', decided_by = 'other' WHERE paper_id = ?", (paper_id,))
+        other.commit()
+        other.close()
+        return "r"
+
+    monkeypatch.setattr("builtins.input", other_terminal_drops_first)
+    assert cli.main(["review"]) == 0
+    assert "decided elsewhere" in capsys.readouterr().out
+    row = conn.execute("SELECT decision, decided_by FROM paper_hold").fetchone()
+    assert tuple(row) == ("drop", "other")
+
+
+def test_review_with_no_open_hold_writes_nothing(held_hub, capsys):
+    conn, _ = held_hub
+    conn.execute("UPDATE paper_hold SET decision = 'release'")
+    conn.commit()
+    assert cli.main(["review"]) == 0
+    assert "no open holds" in capsys.readouterr().out

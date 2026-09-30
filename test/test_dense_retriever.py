@@ -10,7 +10,7 @@ from src.hub.db import open_hub
 from src.hub.embed import doc_template_for, missing_or_stale, upsert_embeddings
 from src.hub.retriever import DenseRetriever, HubUnavailable
 from src.hub.write import persist
-from test.test_write import record
+from test.test_write import hold, ingest_run, record
 
 BUSY_TIMEOUT_MS = 5_000
 MODEL = "qwen/qwen3-embedding-8b"
@@ -19,7 +19,7 @@ MODEL = "qwen/qwen3-embedding-8b"
 @pytest.fixture
 def conn(tmp_path):
     c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
-    persist(c, record())
+    persist(c, record(), run_id=ingest_run(c))
     yield c
     c.close()
 
@@ -103,3 +103,17 @@ def test_a_spine_row_deleted_after_load_fails_closed(conn):
     conn.commit()
     with pytest.raises(HubUnavailable, match="1 deleted"):
         r.search_vector(array.array("f", [1.0, 0.0, 0.0]), None, 10, None)
+
+
+@pytest.mark.parametrize(("decision", "visible"), [(None, False), ("release", True), ("drop", False)])
+def test_a_held_or_dropped_paper_is_absent_from_dense_hits(conn, decision, visible):
+    """D187: read per call, not at `_load`, so a hold written after construction still applies and
+    coverage is unaffected."""
+    _fill_with(conn, {
+        "claim": array.array("f", [1.0, 0.0, 0.0]),
+        "method": array.array("f", [0.0, 1.0, 0.0]),
+        "prose": array.array("f", [0.9, 0.1, 0.0]),
+    })
+    r = DenseRetriever(conn, MODEL, doc_template_for(MODEL))
+    hold(conn, conn.execute("SELECT id FROM paper").fetchone()[0], decision)
+    assert bool(r.search_vector(array.array("f", [1.0, 0.0, 0.0]), None, 10, None)) is visible

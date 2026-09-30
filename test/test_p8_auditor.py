@@ -39,7 +39,7 @@ from src.providers.contract import (
     Usage,
 )
 from src.providers.fake import FaultProvider
-from test.test_write import record
+from test.test_write import ingest_run, record
 
 _ROOT = Path(__file__).resolve().parents[1]
 BUDGET = TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=100_000, max_usd=1.0)
@@ -144,7 +144,7 @@ def test_the_budget_is_required_and_is_the_callers():
 
 def test_run_audit_counts_invalid_and_failed_apart_and_stops_on_a_budget_trip(tmp_path):
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
-    paper_id = persist(conn, record())
+    paper_id = persist(conn, record(), run_id=ingest_run(conn))
     for i in range(3):
         conn.execute(
             "INSERT INTO span (paper_id, locator_kind, locator, char_start, char_end, text) "
@@ -206,7 +206,7 @@ def test_audit_paper_spans_reads_every_span_in_id_order(tmp_path):
     import asyncio
 
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
-    paper_id = persist(conn, record())
+    paper_id = persist(conn, record(), run_id=ingest_run(conn))
     span_id = conn.execute("SELECT id FROM span WHERE paper_id = ?", (paper_id,)).fetchone()["id"]
     conn.execute(
         "INSERT INTO span (paper_id, locator_kind, locator, char_start, char_end, text) "
@@ -264,7 +264,7 @@ def test_the_trace_hub_is_created_fresh_and_never_migrates_or_reuses_a_hub(tmp_p
 
     with_papers = tmp_path / "hub.db"
     conn = open_hub(with_papers, busy_timeout_ms=5000, role="dev")
-    persist(conn, record())
+    persist(conn, record(), run_id=ingest_run(conn))
     conn.close()
     with pytest.raises(ValueError, match="1 papers"):
         open_trace_hub(with_papers, audit_copy=copy, busy_timeout_ms=5000)
