@@ -116,6 +116,19 @@ Two rules keep this from being decorative:
 * **Every assertion is tagged** hub-grounded (paper + page) or model-knowledge. Untagged prose is a bug — without the tag there is no way to tell whether the hub contributed anything.
 * **The agent never fetches on its own.** Gap, then proposal, then your approval. One mechanism serving both the workflow and the egress guardrail.
 
+### 3. P9 surface (designed, `D174`-`D203`, not built)
+
+* **Modes.** `ask_hub` and `christina ask` take `mode: fast | thorough` (default `thorough` until the
+  pre-registered head-to-head rules, `D182`).
+* **Hub env files.** Every command needs an explicit hub env file (`env.hub.main.sh` or `env.hub.dev.sh`,
+  `CHRISTINA_HUB_PATH` + `CHRISTINA_HUB_ROLE`); there is no default hub (`D177`). `christina migrate` is the
+  only command that migrates a hub (`D178`).
+* **Proposals verified by lookup.** A gap's proposals come from a metadata lookup against one fixed host
+  (`paper_lookup`), not from model memory; the operator can search further inside `christina approve`
+  (`D191`-`D196`). Fetching still needs your approval or your own `christina ingest`.
+* **`christina review`.** A `screen` step at ingest scores spans; a flagged paper is held and excluded from
+  search until you release or drop it in `christina review` (TTY-only, `D185`-`D188`).
+
 ---
 
 ## III. Hub schema
@@ -177,7 +190,9 @@ proposal, but the operator resolves and supplies the actual target: `ask_hub()` 
 operator runs `christina approve <run_id>` in a terminal (TTY only, never allow-listed), which resumes the
 suspended consult run and spawns one `christina ingest` subprocess per approved target. No MCP tool can
 approve. Building a search query from paper-influenced text would itself
-be an egress channel ahead of any approval, which is exactly what the two-tool split avoids.
+be an egress channel ahead of any approval, which is exactly what the two-tool split avoids. *(P9, designed
+not built, `D191`: the rule is reworded to "the agent never fetches on its own", with one code-issued
+metadata lookup allowed before approval; see `docs/03-security-model.md` §IV.)*
 
 The model never picks from a global tool pool. Each node ships with a fixed set and the executor intersects, so a fully successful prompt injection inside a paper still cannot reach a tool the current node does not hold. That is the structural defense; detection is secondary.
 
@@ -218,6 +233,7 @@ Every number lands in `EVIDENCE.md` with unit, date, producer, and provenance ta
 | **P5** | eval harness, baseline A/B, `EVIDENCE.md` | the numbers | A/B numbers, both arms, same frozen question set, same hub snapshot |
 | **P6** | retriever **bakeoff**, not a migration — FTS5 baseline against `sqlite-vec` and optionally one external store, behind the `Retriever` seam | recall@k, MRR, latency per arm, labeled query set, with `n` | the bakeoff table exists; "FTS5 was enough" is a valid, publishable outcome |
 | **P8** | retrieval architecture: OpenRouter binding (`env.openrouter.example.sh`), a live dense retriever on consult executors (`christina embed`), the plan-driven graph variant (`christina ask --graph plan_driven`, eval-only), 7-label grid vs. FTS5, injection hardening (H1/H2) — built and measured: 630 consults; M3 fails on citation validity, so the live default stays loop + FTS5 (`P8-F7`..`P8-F17`) | grid M1-M3 rules; live injection eval on the current loop (`P8-F1..F3`) | dense ships as the everyday default only if M3 passes (it did not); plan-dense and a thorough/fast mode toggle carry to the next phase behind a pre-registered head-to-head |
+| **P9** | P9b: process-level limiter and spend ceiling, main/dev hubs with role guard, `mode: fast \| thorough`, `HybridRetriever`, `screen` cascade with `paper_hold` and `christina review`; P9a: metadata lookup, `discover`/`pick` consult tail, approve-time enrichment and search loop. Designed, not built (`D174`-`D203`) | pre-registered head-to-head on set v2 (slice G); cascade eval on the tune/test halves; P9a proposal set n = 30 (`docs/06-evaluation.md` §III.2) | fast ships only if it meets the per-repeat false-GAP bound; cascade thresholds reported on the test half; the lookup engine chosen by the pre-registered probe rule |
 
 * Mediation's `decide()` executor arrives at **P2**, not P3 — the granular MCP tools route through it and that trace row is what makes the baseline A/B measurable at all. Steps 3-6 (identity, repeat, budget, egress) land at P3 with the consult graph.
 * P2 is early on purpose. The hub becomes useful in real work before the agent exists, which is what keeps the project alive past the interesting part.
