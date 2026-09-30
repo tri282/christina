@@ -125,6 +125,29 @@ def test_the_e_print_redirect_is_followed(monkeypatch):
     assert seen == [EPRINT.format(id=ident)]
 
 
+def test_a_redirect_off_arxiv_is_refused_before_the_body_is_read(monkeypatch):
+    """D193 (b): the default opener follows a 3xx to any host; the landing host is checked first."""
+
+    class _Unread(_Response):
+        def read(self) -> bytes:
+            raise AssertionError("an off-host body is never read")
+
+    monkeypatch.setattr(arxiv, "_urlopen", lambda request, timeout: _Unread(b"", "https://evil.example/x"))
+    with pytest.raises(TransportError, match="evil.example") as caught:
+        fetcher()._get(HTML.format(id="2401.12345"))
+    assert caught.value.status is None
+
+
+def test_an_on_host_redirect_is_kept(monkeypatch):
+    ident = "2401.12345"
+    http(
+        monkeypatch,
+        {f"{PDF.format(id=ident)}v2": b"%PDF"},
+        redirects={PDF.format(id=ident): f"{PDF.format(id=ident)}v2"},
+    )
+    assert fetcher()._get(PDF.format(id=ident)) == (b"%PDF", f"{PDF.format(id=ident)}v2")
+
+
 def test_latex_is_never_requested_while_no_reader_exists(monkeypatch):
     seen = http(monkeypatch, {PDF.format(id="2401.12345"): b"%PDF-1.4"})
     fetcher().fetch("2401.12345")

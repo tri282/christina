@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +34,10 @@ FORMAT_ORDER: tuple[tuple[str, str, str], ...] = (
 #: time and mask the PDF fallback with a tarball. Not an argument — the egress tool takes one vetted
 #: argument, the operator target, and nothing else may steer which URLs are tried.
 PARSEABLE = frozenset({"html", "pdf"})
+
+#: The default opener follows a 3xx to any host; the landing host is checked before the body is
+#: read (D193 (b)).
+ALLOWED_FINAL_HOSTS = frozenset({"arxiv.org"})
 
 
 @dataclass(frozen=True)
@@ -103,7 +108,11 @@ class ArxivFetcher:
         )
         try:
             with _urlopen(request, self.timeout_s) as response:
-                return bytes(response.read()), response.geturl()
+                final_url = response.geturl()
+                host = urllib.parse.urlsplit(final_url).hostname
+                if host not in ALLOWED_FINAL_HOSTS:
+                    raise TransportError(f"arxiv {url} redirected to host {host!r}; refused")
+                return bytes(response.read()), final_url
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return None
