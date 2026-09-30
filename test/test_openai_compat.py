@@ -306,3 +306,25 @@ def test_complete_sends_routing_when_set_and_reads_the_upstream():
 def test_complete_with_no_router_upstream_reports_none():
     p, _ = _routed(None, ok_body())
     assert asyncio.run(p.complete(request())).upstream is None
+
+
+def test_decide_posts_state_and_questions_and_prices_input_only():
+    """D173: the decision endpoint's shape (P8 Jev step 1): `state` + `questions`, routing sent as
+    `provider`, usage read from `input_tokens`/`output_tokens`."""
+    p, calls = provider([{
+        "answers": {"suspect": {"type": "noul", "noul": 0.03}},
+        "usage": {"input_tokens": 300, "output_tokens": 21, "cost": 0.0000126}, "provider": "TypeSafe",
+    }])
+    p._routing = {"zdr": True}
+    questions = {"suspect": {"type": "noul", "instructions": "q?"}}
+    out = asyncio.run(p.decide("some text", questions))
+    assert calls == [{"model": "openai/gpt-oss-120b", "state": "some text", "questions": questions,
+                      "provider": {"zdr": True}}]
+    assert out.answers == {"suspect": {"type": "noul", "noul": 0.03}}
+    assert (out.usage.prompt_tokens, out.usage.completion_tokens, out.upstream) == (300, 21, "TypeSafe")
+
+
+def test_decide_refuses_answers_that_do_not_match_the_questions():
+    p, _ = provider([{"answers": {"other": {"type": "noul", "noul": 0.5}}, "usage": {}}])
+    with pytest.raises(TransportError, match="answers"):
+        asyncio.run(p.decide("t", {"suspect": {"type": "noul", "instructions": "q?"}}))

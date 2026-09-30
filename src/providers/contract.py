@@ -153,6 +153,16 @@ class Embeddings:
 
 
 @dataclass(frozen=True)
+class Decisions:
+    """One decision-model call (D173): typed answers keyed as asked, e.g. `{"suspect": {"type":
+    "noul", "noul": 0.03}}`. Never free text."""
+
+    answers: dict[str, Any]
+    usage: Usage
+    upstream: str | None
+
+
+@dataclass(frozen=True)
 class Message:
     """`tool_calls`/`tool_call_id` are OpenAI chat-completions shape (verified against
     `openai_compat.py`'s own response parsing, `choice["message"]["tool_calls"]`): an `assistant`
@@ -216,4 +226,10 @@ class ModelProvider(Protocol):
     def estimate_notional_embed(self, texts: list[str]) -> float | None:
         """Notional USD for an embed batch that has not happened yet, or None when unpriced. The
         same pre-call pricing `estimate_notional` gives `model.complete*` (D156)."""
+        ...
+
+    async def decide(self, state: str, questions: dict[str, Any]) -> Decisions: ...
+
+    def estimate_notional_decide(self, state: str) -> float | None:
+        """Notional USD for a decision call before it happens, input-priced (D173)."""
         ...

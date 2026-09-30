@@ -114,6 +114,12 @@ class FakeProvider:
     def estimate_notional_embed(self, texts):
         return FREE.usd_notional
 
+    async def decide(self, state, questions):
+        raise NotImplementedError
+
+    def estimate_notional_decide(self, state):
+        return FREE.usd_notional
+
 
 def test_a_fake_adapter_satisfies_the_protocol_with_no_base_class():
     assert isinstance(FakeProvider(), ModelProvider)

@@ -75,9 +75,21 @@ OPENROUTER_SONNET_CAPS = Capabilities(
     rate_limit_signal="reset_header",
 )
 
+#: A decision model (D173): `decide()` only, no chat surface; context from the catalogue (P8 Jev
+#: step 1).
+OPENROUTER_DECIDE_CAPS = Capabilities(
+    structured_output="none",
+    tool_calling="none",
+    streaming=False,
+    max_context_tokens=32_000,
+    max_output_tokens=0,
+    rate_limit_signal="reset_header",
+)
+
 OPENROUTER_CAPS: dict[str, Capabilities] = {
     "qwen/qwen3-embedding-8b": OPENROUTER_EMBED_CAPS,
     "anthropic/claude-sonnet-5": OPENROUTER_SONNET_CAPS,
+    "typesafe/jev-1.13": OPENROUTER_DECIDE_CAPS,
 }
 
 #: Per-model (rpm, tpm, rpd), OpenRouter's own published/accepted ceilings (D161, D37) - a model
@@ -85,6 +97,8 @@ OPENROUTER_CAPS: dict[str, Capabilities] = {
 OPENROUTER_LIMITS: dict[str, tuple[int, int, int]] = {
     "qwen/qwen3-embedding-8b": (60, 200_000, 200),  # A5 Q11, operator-accepted 2026-09-28
     "anthropic/claude-sonnet-5": (30, 400_000, 200),  # A5 Q11; id read from the catalogue (P8-F5)
+    # D173 [reasoned]: no published per-model limit; sized for one 208-call audit run per limiter.
+    "typesafe/jev-1.13": (60, 200_000, 1_000),
 }
 
 

@@ -14,6 +14,7 @@ from src.providers.contract import (
     FREE,
     AuthorityRole,
     Capabilities,
+    Decisions,
     Embeddings,
     ProviderError,
     Request,
@@ -66,6 +67,14 @@ class FakeProvider:
 
     def estimate_notional_embed(self, texts: list[str]) -> float | None:
         raise NotImplementedError("FakeProvider never embeds: dense retrieval has no dry-run arm")
+
+    async def decide(self, state: str, questions: dict[str, object]) -> Decisions:
+        """D173 is eval-only and has no dry-run arm; present so the fake still satisfies
+        `ModelProvider` structurally."""
+        raise NotImplementedError("FakeProvider never decides: the decision model has no dry-run arm")
+
+    def estimate_notional_decide(self, state: str) -> float | None:
+        raise NotImplementedError("FakeProvider never decides: the decision model has no dry-run arm")
 
     async def complete(self, req: Request) -> Response:
         self.calls += 1

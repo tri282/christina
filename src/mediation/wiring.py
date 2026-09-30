@@ -42,7 +42,10 @@ BASETEN_RPD = 500
 
 #: Re-exported: nothing outside this package may import `src/providers/` (invariant 1), and the CLI
 #: has to tell an arXiv target from a local path.
-__all__ = ["Wiring", "bind_retriever", "build", "build_embed_provider", "is_arxiv_target", "parse_target"]
+__all__ = [
+    "Wiring", "bind_retriever", "build", "build_decide_provider", "build_embed_provider", "is_arxiv_target",
+    "parse_target",
+]
 
 #: Attempts per call, including the first.
 MAX_ATTEMPTS = 3
@@ -201,6 +204,30 @@ def build_embed_provider(
     return build_provider(
         _binding("openrouter", embed_model, embed_base_url, "system"),
         api_key=embed_api_key,
+        rate_card=card,
+        user_agent=user_agent,
+        timeout_s=timeout_s,
+        max_attempts=MAX_ATTEMPTS,
+    )
+
+
+def build_decide_provider(
+    *,
+    model: str,
+    base_url: str,
+    api_key: str,
+    routing: str,
+    rate_card_path: str,
+    user_agent: str,
+    timeout_s: float = 60.0,
+    warn_after_days: int = 90,
+) -> ModelProvider:
+    """D173: an eval-only decision-model binding for `providers["decide"]`, beside the chat tiers.
+    `routing` has no default: the ZDR pin is stated by the caller, as `embed_routing` is (D169)."""
+    card = RateCard.load(rate_card_path, warn_after_days=warn_after_days)
+    return build_provider(
+        _binding("openrouter", model, base_url, "system", routing=json.loads(routing)),
+        api_key=api_key,
         rate_card=card,
         user_agent=user_agent,
         timeout_s=timeout_s,

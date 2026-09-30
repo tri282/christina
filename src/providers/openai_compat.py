@@ -20,6 +20,7 @@ from typing import Any
 from src.providers.contract import (
     AuthorityRole,
     Capabilities,
+    Decisions,
     Embeddings,
     Message,
     Request,
@@ -161,6 +162,38 @@ class OpenAICompatProvider:
         if len(data) != len(texts):
             raise TransportError(f"{self.name} returned {len(data)} embeddings for {len(texts)} inputs")
         return Embeddings(vectors=[d["embedding"] for d in data], usage=usage, upstream=body.get("provider"))
+
+    async def decide(self, state: str, questions: dict[str, Any]) -> Decisions:
+        """OpenRouter's decision endpoint (D173, `jev-auditor.md` step 1): `state` is the data, each
+        question carries its own `instructions`; answers are typed values, never text. The
+        binding's routing object is sent as `provider`, as `complete()` does."""
+        await self._limiter.acquire(len(state) // _CHARS_PER_TOKEN)
+        payload: dict[str, Any] = {"model": self.model, "state": state, "questions": questions}
+        if self._routing is not None:
+            payload["provider"] = self._routing
+        body = await self._post_with_retry("/systemone", payload)
+        raw = body.get("usage") or {}
+        prompt_tokens, completion_tokens = int(raw.get("input_tokens", 0)), int(raw.get("output_tokens", 0))
+        usage = Usage(
+            prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, model=self.model,
+            cost=self._rate_card.cost(
+                provider=self.name, model=self.model, prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens, metered=self._metered,
+            ),
+            estimated=not raw,
+        )
+        self._limiter.true_up(usage.total_tokens)
+        answers = body.get("answers")
+        if not isinstance(answers, dict) or set(answers) != set(questions):
+            raise TransportError(f"{self.name} returned answers for {sorted(answers or {})}, asked {sorted(questions)}")
+        return Decisions(answers=answers, usage=usage, upstream=body.get("provider"))
+
+    def estimate_notional_decide(self, state: str) -> float | None:
+        """Input-priced like `estimate_notional_embed`; a decision call bills no completion (D173)."""
+        return self._rate_card.cost(
+            provider=self.name, model=self.model, prompt_tokens=len(state) // _CHARS_PER_TOKEN,
+            completion_tokens=0, metered=self._metered,
+        ).usd_notional
 
     async def _post_with_retry(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Retry only a 429, for the interval the provider names, up to `max_attempts` total (D43)."""

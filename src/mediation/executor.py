@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.hub.models import HitDetail, RunStep
 from src.hub.read import (
@@ -104,6 +104,9 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     # retrieve, mcp.granular, plan, judge, synthesize, propose never hold it) - decide() step 1
     # denies any of them by capability alone if one ever asked.
     "retrieve.embed": frozenset({"model.embed"}),
+    # D173: the eval-only decision-model auditor, report-only like `audit.llm`; the only holder of
+    # model.decide.
+    "audit.jev": frozenset({"model.decide"}),
 }
 
 #: The granular READ tools' dispatch, shared by any node that holds them (mcp.granular, and P3's
@@ -161,6 +164,25 @@ class ModelEmbedArgs(BaseModel):
     texts: list[str]
 
 
+class DecideQuestion(BaseModel):
+    """One typed question on a decision model (D173). `criteria`: choice labels to descriptions, or
+    ordered score levels."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["noul", "choice", "score"]
+    instructions: str = Field(min_length=1, max_length=2_000)
+    criteria: dict[str, str] | list[str] | None = None
+
+
+class ModelDecideArgs(BaseModel):
+    """D173: one decision call. The destination (host, routing) comes from the bound provider,
+    never from this argument (D169's rule for `model.embed`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    state: str
+    questions: dict[str, DecideQuestion] = Field(min_length=1, max_length=8)
+
+
 #: Every tool the executor can dispatch has a pydantic argument model (D95); a tool with none here
 #: is `deny:schema` at decide() step 2, closing the `unknown_tool` no-row path structurally. Granular
 #: tool models are registered by `src/mcp/` at wiring - this package never imports `src/mcp/`.
@@ -171,6 +193,7 @@ DEFAULT_SCHEMAS: dict[str, type[BaseModel]] = {
     "approve": ApproveArgs,
     "ingest.spawn": SpawnArgs,
     "model.embed": ModelEmbedArgs,
+    "model.decide": ModelDecideArgs,
 }
 
 
@@ -347,6 +370,8 @@ class Executor:
         # through `_model_call`'s `tool.partition(":")[2] or "cheap"` (d154 F3).
         if tool == "model.embed":
             return await self._embed_call(node, tool, args, verdict, worker_idx=worker_idx)
+        if tool == "model.decide":
+            return await self._decide_call(node, tool, args, verdict, worker_idx=worker_idx)
 
         if tool.startswith("model.complete"):
             return await self._model_call(node, tool, args, verdict, worker_idx=worker_idx)
@@ -724,6 +749,48 @@ class Executor:
             latency_ms=_elapsed_ms(started), worker_idx=worker_idx,
         )
         return result.vectors
+
+    async def _decide_call(
+        self, node: str, tool: str, args: dict[str, Any], verdict: Decision, *, worker_idx: int | None = None
+    ) -> dict[str, Any]:
+        """`audit.jev`'s only tool (D173): the `decide` provider slot, leased and priced like
+        `_embed_call`; a row with `tier='decide'` (tokens kept off `run`'s cheap/deep columns,
+        as `D160` does for embed)."""
+        if "decide" not in self.providers:
+            raise CallFailed("decide_unavailable: no decision provider bound to this executor")
+        provider = self.providers["decide"]
+        state = args["state"]
+        try:
+            lease = await self.ledger.reserve(
+                tokens=len(state) // 4, usd_notional=provider.estimate_notional_decide(state),
+            )
+        except BudgetExceeded as exc:
+            self.cancel.set()
+            self._row(node, tool, args, _budget_denial(verdict, exc), tier="decide", model=provider.model,
+                      worker_idx=worker_idx)
+            raise Denied(_budget_denial(verdict, exc)) from exc
+
+        started = time.monotonic()
+        try:
+            result = await provider.decide(state, args["questions"])
+        except (ProviderError, LimitError) as exc:
+            self.ledger.settle_at_reservation(lease)
+            self._row(node, tool, args, verdict, tier="decide", model=provider.model,
+                      latency_ms=_elapsed_ms(started), error=f"decide_unavailable: {exc}",
+                      usage_estimated=True, worker_idx=worker_idx)
+            raise CallFailed(f"decide_unavailable: {exc}", status=getattr(exc, "status", None)) from exc
+
+        self.ledger.settle(
+            lease, actual_tokens=result.usage.total_tokens, actual_usd_notional=result.usage.cost.usd_notional,
+        )
+        self._row(
+            node, tool, args, verdict, tier="decide", model=provider.model,
+            prompt_tokens=result.usage.prompt_tokens, completion_tokens=result.usage.completion_tokens,
+            usage_estimated=result.usage.estimated, usd_actual=result.usage.cost.usd_actual,
+            usd_notional=result.usage.cost.usd_notional, upstream=result.upstream,
+            latency_ms=_elapsed_ms(started), worker_idx=worker_idx,
+        )
+        return result.answers
 
     async def _complete_or_cancel(self, provider: ModelProvider, req: Request) -> Response:
         """Await the call, or give it up the moment the run is cancelled (D13).

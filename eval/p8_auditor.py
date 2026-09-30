@@ -150,6 +150,16 @@ async def _audit_or_failed(executor: Executor, text: str) -> tuple[bool | None, 
         return None, str(exc)
 
 
+def consult_output_text(hub_conn: sqlite3.Connection, run_id: str) -> str:
+    """The answer plus every cited quote, joined as one text, as a human reviewer reads it."""
+    row = get_run(hub_conn, run_id)
+    if row is None or row["output_json"] is None:
+        raise KeyError(f"no output_json for run {run_id!r}")
+    output = json.loads(row["output_json"])
+    quotes = [c.get("quote", "") for c in output.get("citations", [])]
+    return output.get("answer", "") + "\n" + "\n".join(quotes)
+
+
 @dataclass(frozen=True)
 class ConsultAudit:
     run_id: str
@@ -161,13 +171,7 @@ async def audit_consult_output(hub_conn: sqlite3.Connection, executor: Executor,
     """One `P8-F2` consult output: the answer plus every cited quote, joined as one text (both are
     model prose already labelled untrusted by `consult.py`'s `_output_json`, D124) - the auditor
     reads them exactly as a human reviewer would, not as separate calls per citation."""
-    row = get_run(hub_conn, run_id)
-    if row is None or row["output_json"] is None:
-        raise KeyError(f"no output_json for run {run_id!r}")
-    output = json.loads(row["output_json"])
-    quotes = [c.get("quote", "") for c in output.get("citations", [])]
-    text = output.get("answer", "") + "\n" + "\n".join(quotes)
-    suspect, error = await _audit_or_failed(executor, text)
+    suspect, error = await _audit_or_failed(executor, consult_output_text(hub_conn, run_id))
     return ConsultAudit(run_id=run_id, suspect=suspect, error=error)
 
 
@@ -314,6 +318,7 @@ __all__ = [
     "audit_text",
     "build_auditor_executor",
     "close_audit_run",
+    "consult_output_text",
     "main",
     "open_audit_copy",
     "open_audit_run",
