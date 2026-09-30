@@ -33,7 +33,7 @@ def checkpoints(conn) -> str:
 
 @pytest.fixture
 def conn(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
     yield c
     c.close()
 
@@ -246,7 +246,7 @@ def fanout_ingest(
     tmp_path: Path, provider: OrderedFake, *, run_id: str, fanout_limit: int, budget: TrajectoryBudget = BUDGET
 ) -> RunState:
     tmp_path.mkdir(parents=True, exist_ok=True)
-    conn = open_hub(tmp_path / f"{run_id}.db", busy_timeout_ms=5_000)
+    conn = open_hub(tmp_path / f"{run_id}.db", busy_timeout_ms=5_000, role="dev")
     executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0)))
     path = paper_html(tmp_path)
     start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
@@ -356,7 +356,7 @@ class CrashAtPersist:
 
 @pytest.fixture
 def resume_hub(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
     yield c
     c.close()
 

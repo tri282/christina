@@ -213,13 +213,13 @@ async def run_audit(
 
 def open_trace_hub(path: str | Path, *, audit_copy: str | Path, busy_timeout_ms: int) -> sqlite3.Connection:
     """The hub the `p8-auditor` run is written to: a fresh file, or an existing v10 hub holding no
-    paper. Never migrates (`open_hub` would move a v9 `hub.p8-inj.db` to v10 in place, `D167`), and
-    never the audit copy itself, whose sha is pinned before the run."""
+    paper. Never migrates (`D167`, `D178`), and never the audit copy itself, whose sha is pinned
+    before the run."""
     trace = Path(path)
     if trace.resolve() == Path(audit_copy).resolve():
         raise ValueError(f"{trace}: the trace hub cannot be the audit copy")
     if not trace.exists():
-        return open_hub(trace, busy_timeout_ms=busy_timeout_ms)
+        return open_hub(trace, busy_timeout_ms=busy_timeout_ms, role="dev")
     conn = connect(trace, busy_timeout_ms=busy_timeout_ms)
     version = user_version(conn)
     papers = conn.execute("SELECT count(*) AS n FROM paper").fetchone()["n"] if version == EXPECTED_USER_VERSION else 0

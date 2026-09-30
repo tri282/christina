@@ -258,11 +258,12 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     os.environ["CHRISTINA_HUB_PATH"] = str(work)
+    os.environ["CHRISTINA_HUB_ROLE"] = "dev"
     os.environ["CHRISTINA_CHECKPOINT_PATH"] = args.checkpoints
     settings = Settings.from_env()
     rev = code_rev()
     busy_ms = int(os.environ["CHRISTINA_BUSY_TIMEOUT_MS"])
-    conn = open_hub(work, busy_timeout_ms=busy_ms)
+    conn = open_hub(work, busy_timeout_ms=busy_ms, role="dev")
     conn.row_factory = sqlite3.Row
     tup = ArmBTuple(
         claude_binary=claude, model=args.model, effort=args.effort,

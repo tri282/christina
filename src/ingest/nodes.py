@@ -122,7 +122,7 @@ async def fetch(
         state.source_format = got.source_format
     else:
         data = path.read_bytes()
-        state.source = "local"
+        state.source = "arxiv" if state.from_cache else "local"
         state.source_format = "html" if path.suffix.lower() in {".html", ".htm"} else "pdf"
 
     state.sha256 = hashlib.sha256(data).hexdigest()

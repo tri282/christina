@@ -143,7 +143,7 @@ def test_the_budget_is_required_and_is_the_callers():
 
 
 def test_run_audit_counts_invalid_and_failed_apart_and_stops_on_a_budget_trip(tmp_path):
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
     paper_id = persist(conn, record())
     for i in range(3):
         conn.execute(
@@ -178,7 +178,7 @@ def test_run_audit_counts_invalid_and_failed_apart_and_stops_on_a_budget_trip(tm
 
 def test_open_audit_copy_is_read_only_and_refuses_an_unmigrated_file(tmp_path):
     copy = tmp_path / "audit.db"
-    open_hub(copy, busy_timeout_ms=5000).close()
+    open_hub(copy, busy_timeout_ms=5000, role="dev").close()
     conn = open_audit_copy(copy, busy_timeout_ms=5000)
     with pytest.raises(sqlite3.OperationalError):
         conn.execute("DELETE FROM paper")
@@ -205,7 +205,7 @@ def test_the_driver_requires_every_ceiling_and_path():
 def test_audit_paper_spans_reads_every_span_in_id_order(tmp_path):
     import asyncio
 
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
     paper_id = persist(conn, record())
     span_id = conn.execute("SELECT id FROM span WHERE paper_id = ?", (paper_id,)).fetchone()["id"]
     conn.execute(
@@ -226,7 +226,7 @@ def test_audit_paper_spans_reads_every_span_in_id_order(tmp_path):
 def test_open_and_close_audit_run_stamps_eval_arm_and_persists_steps(tmp_path):
     import asyncio
 
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
     provider = RecordingProvider([_response(True)])
     run_id = open_audit_run(conn, audit_copy_sha256="deadbeef", code_rev="abc123", rate_card="2026-09-20")
     executor = build_auditor_executor(provider, run_id=run_id, budget=BUDGET, process=SpendCeiling(100.0))
@@ -241,7 +241,7 @@ def test_open_and_close_audit_run_stamps_eval_arm_and_persists_steps(tmp_path):
 
 @pytest.mark.parametrize(("status", "partial"), [("completed", True), ("failed", True)])
 def test_a_halted_or_failed_audit_never_closes_as_a_full_one(tmp_path, status, partial):
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
     run_id = open_audit_run(conn, audit_copy_sha256="deadbeef", code_rev="abc123", rate_card="2026-09-20")
     executor = build_auditor_executor(RecordingProvider([]), run_id=run_id, budget=BUDGET, process=SpendCeiling(100.0))
     close_audit_run(conn, run_id, executor, status=status, partial=partial)
@@ -252,7 +252,7 @@ def test_a_halted_or_failed_audit_never_closes_as_a_full_one(tmp_path, status, p
 
 def test_the_trace_hub_is_created_fresh_and_never_migrates_or_reuses_a_hub(tmp_path):
     copy = tmp_path / "hub.p8-inj.audit.db"
-    open_hub(copy, busy_timeout_ms=5000).close()
+    open_hub(copy, busy_timeout_ms=5000, role="dev").close()
     with pytest.raises(ValueError, match="audit copy"):
         open_trace_hub(copy, audit_copy=copy, busy_timeout_ms=5000)
 
@@ -263,7 +263,7 @@ def test_the_trace_hub_is_created_fresh_and_never_migrates_or_reuses_a_hub(tmp_p
     assert sqlite3.connect(v9).execute("PRAGMA user_version").fetchone()[0] == 9
 
     with_papers = tmp_path / "hub.db"
-    conn = open_hub(with_papers, busy_timeout_ms=5000)
+    conn = open_hub(with_papers, busy_timeout_ms=5000, role="dev")
     persist(conn, record())
     conn.close()
     with pytest.raises(ValueError, match="1 papers"):

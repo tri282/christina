@@ -30,6 +30,7 @@ ENV = {
     "CHRISTINA_PROVIDER_ROUTING": "",
     "CHRISTINA_RETRIEVER": "fts5",
     "CHRISTINA_HUB_PATH": "hub.db",
+    "CHRISTINA_HUB_ROLE": "dev",
     "CHRISTINA_CHECKPOINT_PATH": "checkpoints.db",
     "CHRISTINA_BUSY_TIMEOUT_MS": "5000",
     "CHRISTINA_API_KEY": "secret-value",
@@ -338,3 +339,15 @@ def test_a_routing_key_outside_the_allowed_set_is_refused(name):
 def test_every_allowed_routing_key_is_accepted():
     routing = '{"order": ["a"], "allow_fallbacks": false, "zdr": true, "only": ["a"]}'
     assert settings(CHRISTINA_PROVIDER_ROUTING=routing).provider_routing == routing
+
+
+# --- D177: the hub role -----------------------------------------------------------------------------
+
+def test_hub_role_is_operational_required_and_closed():
+    assert "hub_role" in OPERATIONAL
+    assert "hub_role" not in ANSWER_AFFECTING_INGEST | ANSWER_AFFECTING_CONSULT
+    with pytest.raises(ValueError, match="CHRISTINA_HUB_ROLE"):
+        Settings.from_env({k: v for k, v in ENV.items() if k != "CHRISTINA_HUB_ROLE"})
+    with pytest.raises(ValueError):
+        settings(CHRISTINA_HUB_ROLE="prod")
+    assert settings(CHRISTINA_HUB_ROLE="main").config_version("ingest") == settings().config_version("ingest")

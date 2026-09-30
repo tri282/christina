@@ -20,6 +20,8 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.hub.db import APPLICATION_IDS
+
 #: D140's set schema: every question-set row must carry all seven.
 REQUIRED_FIELDS: tuple[str, ...] = (
     "id", "question", "family", "expected_papers", "expected_findings", "author", "minutes",
@@ -206,6 +208,18 @@ def assert_base_hash(path: str | Path, expected: str) -> None:
     actual = snapshot_hash(path)
     if actual != expected:
         raise ValueError(f"hub base hash moved: expected {expected}, got {actual}")
+
+
+def refuse_main(path: str | Path) -> None:
+    """Raise `ValueError` iff the hub file is tagged `main` (D177): an eval driver never reads or
+    writes the operator's hub. Opened read-only."""
+    conn = sqlite3.connect(f"file:{Path(path)}?mode=ro", uri=True)
+    try:
+        app_id = int(conn.execute("PRAGMA application_id").fetchone()[0])
+    finally:
+        conn.close()
+    if app_id == APPLICATION_IDS["main"]:
+        raise ValueError(f"{path} is tagged main; eval drivers run on dev hubs only")
 
 
 def assert_spine_hash(conn: sqlite3.Connection, expected: str) -> None:

@@ -229,7 +229,7 @@ def test_usd_notional_is_none_when_a_second_model_appears():
 
 @pytest.fixture
 def eval_conn(tmp_path):
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
     yield conn
     conn.close()
 

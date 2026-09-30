@@ -10,7 +10,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from src.hub.db import EXPECTED_USER_VERSION, connect, user_version
+from src.hub.db import (
+    EXPECTED_USER_VERSION,
+    HubRoleError,
+    check_hub,
+    connect,
+    hub_role,
+    user_version,
+)
 from src.settings import Settings
 
 
@@ -32,6 +39,10 @@ class HubStatus:
     expected: int
     matches: bool
     fts5: bool
+    #: The file's `application_id` decoded (D177); `None` untagged or unprobed.
+    role: str | None = None
+    #: The tag equals `CHRISTINA_HUB_ROLE`, read by name.
+    role_matches: bool = False
     error: str | None = None
 
 
@@ -63,13 +74,13 @@ def readiness(env: Mapping[str, str]) -> Readiness:
     api_key_present = bool(env.get("CHRISTINA_API_KEY"))
     settings = SettingsStatus(ok=not missing, missing=missing, api_key_present=api_key_present)
 
-    hub = _probe_hub(env.get("CHRISTINA_HUB_PATH"), env.get("CHRISTINA_BUSY_TIMEOUT_MS"))
+    hub = _probe_hub(env.get("CHRISTINA_HUB_PATH"), env.get("CHRISTINA_BUSY_TIMEOUT_MS"), env.get("CHRISTINA_HUB_ROLE"))
     provider = env.get("CHRISTINA_PROVIDER") or None
     cheap = _tier(provider, env.get("CHRISTINA_TIER_CHEAP_MODEL"), api_key_present)
     deep = _tier(provider, env.get("CHRISTINA_TIER_DEEP_MODEL"), api_key_present)
     return Readiness(
         settings=settings, hub=hub, cheap=cheap, deep=deep,
-        hub_readable=hub.openable and hub.matches and hub.fts5,
+        hub_readable=hub.openable and hub.matches and hub.fts5 and hub.role_matches,
         cheap_available=cheap.configured, deep_available=deep.configured,
     )
 
@@ -78,7 +89,7 @@ def _tier(provider: str | None, model: str | None, api_key_present: bool) -> Tie
     return TierStatus(provider=provider, model=model or None, configured=bool(provider and model and api_key_present))
 
 
-def _probe_hub(path_raw: str | None, busy_timeout_raw: str | None) -> HubStatus:
+def _probe_hub(path_raw: str | None, busy_timeout_raw: str | None, role_raw: str | None) -> HubStatus:
     base = HubStatus(
         path=path_raw, exists=False, openable=False, user_version=None,
         expected=EXPECTED_USER_VERSION, matches=False, fts5=False,
@@ -102,10 +113,27 @@ def _probe_hub(path_raw: str | None, busy_timeout_raw: str | None) -> HubStatus:
     try:
         version = user_version(conn)
         fts5 = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'spine_fts'").fetchone() is not None
+        role, role_error = _probe_role(conn, role_raw)
     except sqlite3.Error as exc:
         return status(exists=True, error=f"probe failed: {exc}")
     finally:
         conn.close()
     return status(
         exists=True, openable=True, user_version=version, matches=version == EXPECTED_USER_VERSION, fts5=fts5,
+        role=role, role_matches=role_error is None, error=role_error,
     )
+
+
+def _probe_role(conn: sqlite3.Connection, role_raw: str | None) -> tuple[str | None, str | None]:
+    """The decoded tag and, when it does not match the env role, why."""
+    try:
+        role = hub_role(conn)
+    except HubRoleError as exc:
+        return None, str(exc)
+    if not role_raw:
+        return role, "CHRISTINA_HUB_ROLE is not set"
+    try:
+        check_hub(conn, role_raw)
+    except HubRoleError as exc:
+        return role, str(exc)
+    return role, None

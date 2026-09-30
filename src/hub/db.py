@@ -1,8 +1,8 @@
 """Connection and schema management for `hub.db`.
 
 `foreign_keys` and `busy_timeout` are per-connection and SQLite defaults the first one off, so the
-hub has exactly one opener. Migrations are `PRAGMA user_version` plus ordered `.sql` files.
-See docs/04-data-model.md.
+hub has exactly one opener, which never migrates (D178); only `christina migrate` calls `migrate`.
+Each file carries its role in `PRAGMA application_id` (D177). See docs/04-data-model.md.
 """
 
 from __future__ import annotations
@@ -24,6 +24,17 @@ EXPECTED_USER_VERSION = 10
 #: a bug in a future non-parent migration still fails loudly on an orphaned row (D99). 010 rebuilds
 #: `run` a second time to add `'embed'` to the `kind` CHECK (P8 index Gap 1).
 PARENT_REBUILD_MIGRATIONS = frozenset({7, 10})
+
+#: D177 role tags (values are plan-stage, P9 index Gap 12). 0 is an untagged legacy file.
+APPLICATION_IDS: dict[str, int] = {"main": 0x4348_4D41, "dev": 0x4348_4445}
+
+
+class HubRoleError(RuntimeError):
+    """The file's role tag is absent or is not the role this process was started for (D177)."""
+
+
+class HubVersionError(RuntimeError):
+    """The file is not at `EXPECTED_USER_VERSION`; only `christina migrate` moves it (D178)."""
 
 
 def connect(path: Path | str, *, busy_timeout_ms: int, read_only: bool = False) -> sqlite3.Connection:
@@ -110,7 +121,49 @@ def _trace_counts(conn: sqlite3.Connection) -> tuple[int, int]:
     return (run_n, step_n)
 
 
-def open_hub(path: Path | str, *, busy_timeout_ms: int) -> sqlite3.Connection:
+def hub_role(conn: sqlite3.Connection) -> str | None:
+    """The file's role tag decoded, `None` if untagged; an unknown non-zero tag raises."""
+    app_id = int(conn.execute("PRAGMA application_id").fetchone()[0])
+    if app_id == 0:
+        return None
+    for role, value in APPLICATION_IDS.items():
+        if value == app_id:
+            return role
+    raise HubRoleError(f"application_id {app_id:#010x} is not a christina hub role")
+
+
+def check_hub(conn: sqlite3.Connection, role: str) -> None:
+    if role not in APPLICATION_IDS:
+        raise HubRoleError(f"CHRISTINA_HUB_ROLE={role!r} is not one of {sorted(APPLICATION_IDS)}")
+    tag = hub_role(conn)
+    if tag is None:
+        raise HubRoleError(f"hub is untagged: christina migrate <backup-path> tags it {role!r}")
+    if tag != role:
+        raise HubRoleError(f"hub is tagged {tag!r}, CHRISTINA_HUB_ROLE is {role!r}")
+
+
+def open_hub(path: Path | str, *, busy_timeout_ms: int, role: str) -> sqlite3.Connection:
+    """Open a hub at `EXPECTED_USER_VERSION` tagged `role`, or create an empty file born current and
+    tagged. `role` has no default (D177)."""
+    if role not in APPLICATION_IDS:
+        raise HubRoleError(f"CHRISTINA_HUB_ROLE={role!r} is not one of {sorted(APPLICATION_IDS)}")
     conn = connect(path, busy_timeout_ms=busy_timeout_ms)
-    migrate(conn)
+    try:
+        version = user_version(conn)
+        if version == 0 and _is_empty(conn):
+            with conn:
+                conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+                conn.execute(f"PRAGMA application_id = {APPLICATION_IDS[role]}")
+        elif version != EXPECTED_USER_VERSION:
+            raise HubVersionError(
+                f"hub at v{version}, code expects v{EXPECTED_USER_VERSION}: christina migrate <backup-path>"
+            )
+        check_hub(conn, role)
+    except Exception:
+        conn.close()
+        raise
     return conn
+
+
+def _is_empty(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0

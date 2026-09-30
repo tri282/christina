@@ -15,10 +15,12 @@ from eval.ab_set import (
     build_mask,
     build_stratified_mask,
     load_set,
+    refuse_main,
     screen_not_in_hub,
     snapshot_hash,
     spine_hash,
 )
+from src.hub.db import open_hub
 
 
 def _row(id_, family="single_paper", **overrides):
@@ -226,3 +228,15 @@ def test_assert_spine_hash_raises_on_mismatch():
     conn.execute("INSERT INTO claim VALUES (1, 1, 'a claim')")
     with pytest.raises(ValueError, match="spine hash"):
         assert_spine_hash(conn, base)
+
+
+def test_refuse_main_refuses_a_main_tagged_hub_and_passes_dev(tmp_path):
+    """D177: an eval driver never runs on a hub tagged `main`; the check opens read-only."""
+    main, dev = tmp_path / "main.db", tmp_path / "dev.db"
+    open_hub(main, busy_timeout_ms=5000, role="main").close()
+    open_hub(dev, busy_timeout_ms=5000, role="dev").close()
+    before = main.read_bytes()
+    with pytest.raises(ValueError, match="tagged main"):
+        refuse_main(main)
+    assert main.read_bytes() == before
+    refuse_main(dev)

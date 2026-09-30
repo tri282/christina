@@ -23,7 +23,7 @@ BUSY_TIMEOUT_MS = 5_000
 
 @pytest.fixture
 def hub(tmp_path):
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     paper_id = persist(conn, record())
     yield conn, paper_id
     conn.close()

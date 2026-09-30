@@ -112,6 +112,7 @@ def build_column_settings(
     env = dict(env_mapping[column.env_key])
     env["CHRISTINA_RETRIEVER"] = column.retriever
     env["CHRISTINA_HUB_PATH"] = hub_path
+    env["CHRISTINA_HUB_ROLE"] = "dev"
     env["CHRISTINA_CHECKPOINT_PATH"] = checkpoint_path
     env["CHRISTINA_RATE_CARD_PATH"] = rate_card_path
     env["CHRISTINA_CONSULT_MAX_USD"] = "0.50"
@@ -422,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         return openrouter_key_usage(api_key, user_agent=openrouter.user_agent)
 
     rev = code_rev()
-    conn = open_hub(work, busy_timeout_ms=dense.busy_timeout_ms)
+    conn = open_hub(work, busy_timeout_ms=dense.busy_timeout_ms, role="dev")
     log_path, parent_path = out_dir / "attempts.jsonl", out_dir / "parent.json"
     prior: list[dict[str, Any]] = []
     if args.resume:

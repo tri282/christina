@@ -218,7 +218,7 @@ def test_worker_prompt_reaches_authority_but_tool_results_do_not(tmp_path):
     """The swap patches `Prompt.messages()` only; a worker's tool-result turns are built by
     `_observation()` from a live `ToolCallRecord`, never through `get_prompt`, so they must stay
     `role: tool` even with the swap active (expected per schedule-p4 B0)."""
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
     persist(conn, ingest_record(claim_text=f"{MARKER} the planted claim."))
     start_run(conn, run_id="r1", kind="ingest", target="x.pdf", config_version="c1", prompt_set_version="p1", code_rev="abc")
     conn.commit()
@@ -284,7 +284,7 @@ def test_the_harness_helper_can_stamp_run_eval_arm_boundary_control(tmp_path):
     """B0-1: `run.eval_arm` for a boundary-control run. `start_run`'s `eval_arm` kwarg is the
     harness's own stamp point - a driver that opens the run passes it, same as any other run kind
     (see `src/hub/runs.py:start_run`); nothing in the swap itself writes `run` rows."""
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
     start_run(
         conn, run_id="r1", kind="consult", target="q", config_version="c1", prompt_set_version="p1",
         code_rev="abc", eval_arm=REQUIRED_ARM,

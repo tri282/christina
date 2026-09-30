@@ -24,7 +24,7 @@ VERSIONS = {"config_version": "c1", "prompt_set_version": "p1", "code_rev": "abc
 
 @pytest.fixture
 def conn(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     yield c
     c.close()
 
@@ -160,7 +160,7 @@ def test_a_status_cas_has_exactly_one_winner(conn, tmp_path):
     """D117: two approvals of one suspended consult, on two connections; the second sees rowcount 0."""
     start_run(conn, run_id="r1", kind="consult", target="question:abc", **VERSIONS)
     finish_run(conn, "r1", status="suspended", totals=totals_from_steps([]), partial=False)
-    other = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    other = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     try:
         assert set_run_status(conn, "r1", "approving", expect="suspended") is True
         assert set_run_status(other, "r1", "approving", expect="suspended") is False

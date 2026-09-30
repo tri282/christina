@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sqlite3
 from pathlib import Path
 
 from src.hub.db import open_hub
@@ -14,7 +15,7 @@ KEY = "not-a-real-key-but-secret-shaped"
 
 def _env(hub: Path, **extra: str) -> dict[str, str]:
     return {
-        "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_BUSY_TIMEOUT_MS": "5000",
+        "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_HUB_ROLE": "dev", "CHRISTINA_BUSY_TIMEOUT_MS": "5000",
         "CHRISTINA_PROVIDER": "baseten", "CHRISTINA_TIER_CHEAP_MODEL": "cheap-m",
         "CHRISTINA_TIER_DEEP_MODEL": "deep-m", "CHRISTINA_API_KEY": KEY, **extra,
     }
@@ -22,7 +23,7 @@ def _env(hub: Path, **extra: str) -> dict[str, str]:
 
 def _hub(tmp_path: Path) -> Path:
     path = tmp_path / "hub.db"
-    open_hub(path, busy_timeout_ms=5000).close()
+    open_hub(path, busy_timeout_ms=5000, role="dev").close()
     return path
 
 
@@ -51,7 +52,7 @@ def test_no_provider_key_is_distinguishable_from_a_missing_hub(tmp_path):
 
 def test_a_version_mismatch_is_not_readable(tmp_path):
     hub = _hub(tmp_path)
-    conn = open_hub(hub, busy_timeout_ms=5000)
+    conn = open_hub(hub, busy_timeout_ms=5000, role="dev")
     conn.execute("PRAGMA user_version = 1")
     conn.close()
     r = readiness(_env(hub))
@@ -68,3 +69,37 @@ def test_a_deliberately_empty_setting_is_present_not_missing(tmp_path):
     """`CHRISTINA_REASONING_EFFORT=''` means "send no field"; `Settings.from_env` accepts it too."""
     r = readiness(_env(_hub(tmp_path), CHRISTINA_REASONING_EFFORT=""))
     assert "CHRISTINA_REASONING_EFFORT" not in r.settings.missing
+
+
+# --- D177: the role tag, read by name, never written ----------------------------------------------
+
+def test_the_role_is_reported_and_matches(tmp_path):
+    r = readiness(_env(_hub(tmp_path)))
+    assert (r.hub.role, r.hub.role_matches, r.hub_readable) == ("dev", True, True)
+
+
+def test_a_missing_role_is_not_readable(tmp_path):
+    env = {k: v for k, v in _env(_hub(tmp_path)).items() if k != "CHRISTINA_HUB_ROLE"}
+    r = readiness(env)
+    assert (r.hub.role, r.hub.role_matches, r.hub_readable) == ("dev", False, False)
+    assert r.hub.error == "CHRISTINA_HUB_ROLE is not set"
+    assert "CHRISTINA_HUB_ROLE" in r.settings.missing
+
+
+def test_a_role_mismatch_is_not_readable_and_the_probe_writes_nothing(tmp_path):
+    hub = _hub(tmp_path)
+    before = hub.read_bytes()
+    r = readiness(_env(hub, CHRISTINA_HUB_ROLE="main"))
+    assert (r.hub.role, r.hub.role_matches, r.hub_readable) == ("dev", False, False)
+    assert "tagged 'dev'" in (r.hub.error or "")
+    assert hub.read_bytes() == before
+
+
+def test_an_untagged_hub_is_not_readable(tmp_path):
+    hub = _hub(tmp_path)
+    raw = sqlite3.connect(hub)
+    raw.execute("PRAGMA application_id = 0")
+    raw.commit()
+    raw.close()
+    r = readiness(_env(hub))
+    assert (r.hub.role, r.hub.role_matches, r.hub_readable) == (None, False, False)

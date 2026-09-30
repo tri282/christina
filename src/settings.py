@@ -93,6 +93,7 @@ ANSWER_AFFECTING_CONSULT = _ANSWER_AFFECTING_SHARED | frozenset(
 OPERATIONAL = frozenset(
     {
         "hub_path",
+        "hub_role",
         "checkpoint_path",
         "busy_timeout_ms",
         "api_key",
@@ -160,6 +161,8 @@ class Settings(BaseModel):
     embed_rpd: int | None = None
 
     hub_path: str
+    #: D177: `open_hub` refuses a file not tagged with this role. No default.
+    hub_role: Literal["main", "dev"]
     #: The LangGraph checkpointer's own file, separate from `hub.db` (docs/04-data-model.md §IV.3).
     checkpoint_path: str
     busy_timeout_ms: int

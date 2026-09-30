@@ -92,7 +92,7 @@ def _executor(conn) -> Executor:
 
 
 def test_bind_retriever_fts5_never_touches_the_embed_slot(tmp_path):
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
     persist(conn, record())
     ex = _executor(conn)
     bind_retriever(
@@ -107,7 +107,7 @@ def test_bind_retriever_fts5_never_touches_the_embed_slot(tmp_path):
 
 
 def test_bind_retriever_dense_binds_the_embed_slot_and_stamps_the_vec_name(tmp_path):
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
     persist(conn, record())
     ex = _executor(conn)
     bind_retriever(

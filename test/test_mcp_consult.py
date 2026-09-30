@@ -65,7 +65,7 @@ class _FakeSettings:
 
 @pytest.fixture
 def hub(tmp_path):
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
     persist(conn, record())
     conn.commit()
     yield conn
@@ -76,7 +76,7 @@ def hub(tmp_path):
 def full_hub(tmp_path):
     """Like `hub`, but with the claim/span ids a worker's `search_hub` needs to gather real
     evidence (the graph must actually issue a span before the budget trips)."""
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
     paper_id = persist(conn, record())
     conn.commit()
     claim_id = conn.execute("SELECT id FROM claim WHERE paper_id = ?", (paper_id,)).fetchone()["id"]

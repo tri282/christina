@@ -7,9 +7,14 @@ import sqlite3
 import pytest
 
 from src.hub.db import (
+    APPLICATION_IDS,
     EXPECTED_USER_VERSION,
     SCHEMA_PATH,
+    HubRoleError,
+    HubVersionError,
     connect,
+    hub_role,
+    migrate,
     open_hub,
     user_version,
 )
@@ -19,7 +24,7 @@ BUSY_TIMEOUT_MS = 5_000
 
 @pytest.fixture
 def conn(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     yield c
     c.close()
 
@@ -123,12 +128,19 @@ PRAGMA user_version = 4;
 """
 
 
+def _migrated(path) -> sqlite3.Connection:
+    """The v(N-1) fixtures go through `migrate()` directly: `open_hub` never migrates (D178)."""
+    conn = connect(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrate(conn)
+    return conn
+
+
 def test_migrate_is_idempotent(tmp_path):
     path = tmp_path / "hub.db"
-    first = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    first = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     assert user_version(first) == EXPECTED_USER_VERSION
     first.close()
-    second = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    second = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     assert user_version(second) == EXPECTED_USER_VERSION
     second.close()
 
@@ -262,8 +274,8 @@ def test_deleting_a_paper_takes_its_spine_with_it(conn):
 def test_a_reader_sees_the_pre_commit_snapshot_while_a_write_is_open(tmp_path):
     """WAL, C3: `serve` reading during an ingest's commit is never blocked and never sees a torn
     write — it sees the snapshot from before the transaction (D8, docs/05 §IV)."""
-    writer = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
-    reader = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    writer = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
+    reader = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     try:
         before = reader.execute("SELECT count(*) FROM paper").fetchone()[0]
         writer.execute("BEGIN IMMEDIATE")
@@ -300,7 +312,7 @@ def test_v3_hub_migrates_to_v5_with_rejects_rows_byte_equal(tmp_path):
     before = [tuple(r) for r in pre.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
     pre.close()
 
-    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrated = _migrated(path)
     assert user_version(migrated) == EXPECTED_USER_VERSION
     after = [tuple(r) for r in migrated.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
     assert after == before
@@ -335,7 +347,7 @@ def test_v4_hub_migrates_to_v5_dropping_the_old_findings(tmp_path):
     pre.commit()
     pre.close()
 
-    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrated = _migrated(path)
     assert user_version(migrated) == EXPECTED_USER_VERSION
     assert migrated.execute("SELECT count(*) FROM finding").fetchone()[0] == 0
     assert migrated.execute("SELECT count(*) FROM finding_claim").fetchone()[0] == 0
@@ -523,7 +535,7 @@ def test_v5_hub_migrates_to_v6_with_rejects_rows_byte_equal(tmp_path):
     before = [tuple(r) for r in pre.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
     pre.close()
 
-    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrated = _migrated(path)
     assert user_version(migrated) == EXPECTED_USER_VERSION
     after = [tuple(r) for r in migrated.execute("SELECT * FROM rejects ORDER BY id").fetchall()]
     assert after == before
@@ -629,7 +641,7 @@ def test_migration_007_accepts_session_kind_and_preserves_run_and_run_step(tmp_p
     pre.commit()
     pre.close()
 
-    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrated = _migrated(path)
     assert user_version(migrated) == EXPECTED_USER_VERSION == 10
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
     assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
@@ -654,7 +666,7 @@ def test_migration_008_adds_parent_run_id_without_rebuild(tmp_path):
     pre.commit()
     pre.close()
 
-    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrated = _migrated(path)
     assert user_version(migrated) == EXPECTED_USER_VERSION == 10
     assert migrated.execute("SELECT parent_run_id FROM run WHERE id = 'r1'").fetchone()[0] is None
     insert = (
@@ -690,7 +702,7 @@ def test_migration_009_adds_run_issued_ids_without_rebuild(tmp_path):
     row_count_before = pre.execute("SELECT count(*) FROM run").fetchone()[0]
     pre.close()
 
-    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrated = _migrated(path)
     assert user_version(migrated) == EXPECTED_USER_VERSION == 10
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == row_count_before
     assert migrated.execute("SELECT issued_ids FROM run WHERE id = 'r1'").fetchone()[0] is None
@@ -779,7 +791,7 @@ def test_migration_010_accepts_embed_kind_and_preserves_run_and_run_step(tmp_pat
     pre.commit()
     pre.close()
 
-    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrated = _migrated(path)
     assert user_version(migrated) == EXPECTED_USER_VERSION == 10
     assert migrated.execute("SELECT count(*) FROM run").fetchone()[0] == 1
     assert migrated.execute("SELECT count(*) FROM run_step").fetchone()[0] == 1
@@ -821,7 +833,7 @@ def test_schema_sql_matches_a_migrated_v9_fixture_ddl(tmp_path):
     pre.executescript(_DOWNGRADE_TO_V9)
     pre.close()
 
-    migrated = open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS)
+    migrated = _migrated(path)
     migrated_cols = {
         r["name"]: [c["name"] for c in migrated.execute(f'PRAGMA table_info("{r["name"]}")')]
         for r in migrated.execute(
@@ -841,3 +853,55 @@ def test_schema_sql_matches_a_migrated_v9_fixture_ddl(tmp_path):
     }
     fresh.close()
     assert migrated_cols == fresh_cols
+
+
+# --- D177/D178: role tag, and an opener that never migrates ---------------------------------------
+
+@pytest.mark.parametrize("role", ["main", "dev"])
+def test_an_empty_file_is_born_current_and_tagged(tmp_path, role):
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role=role)
+    assert user_version(conn) == EXPECTED_USER_VERSION
+    assert conn.execute("PRAGMA application_id").fetchone()[0] == APPLICATION_IDS[role]
+    assert hub_role(conn) == role
+    conn.close()
+
+
+def _set_pragma(path, pragma: str) -> None:
+    raw = sqlite3.connect(path)
+    raw.execute(pragma)
+    raw.commit()
+    raw.close()
+
+
+@pytest.mark.parametrize("version", [1, EXPECTED_USER_VERSION - 1, EXPECTED_USER_VERSION + 1])
+def test_a_hub_at_another_version_is_refused_not_migrated(tmp_path, version):
+    path = tmp_path / "hub.db"
+    open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev").close()
+    _set_pragma(path, f"PRAGMA user_version = {version}")
+    with pytest.raises(HubVersionError, match="christina migrate"):
+        open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
+    raw = sqlite3.connect(path)
+    assert raw.execute("PRAGMA user_version").fetchone()[0] == version
+    raw.close()
+
+
+def test_an_untagged_hub_is_refused_naming_christina_migrate(tmp_path):
+    path = tmp_path / "hub.db"
+    open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev").close()
+    _set_pragma(path, "PRAGMA application_id = 0")
+    with pytest.raises(HubRoleError, match="untagged: christina migrate"):
+        open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
+
+
+def test_a_role_mismatch_is_refused(tmp_path):
+    path = tmp_path / "hub.db"
+    open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev").close()
+    with pytest.raises(HubRoleError, match="tagged 'dev', CHRISTINA_HUB_ROLE is 'main'"):
+        open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS, role="main")
+
+
+def test_an_unknown_role_creates_nothing(tmp_path):
+    path = tmp_path / "hub.db"
+    with pytest.raises(HubRoleError):
+        open_hub(path, busy_timeout_ms=BUSY_TIMEOUT_MS, role="prod")
+    assert not path.exists()

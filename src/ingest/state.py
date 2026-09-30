@@ -104,6 +104,8 @@ class RunState:
     expected_sha256: str | None = None
     #: Where the bytes are on disk: the operator's file, or the arXiv download's cache entry.
     local_path: str = ""
+    #: D180 (ii): an arXiv target read from its cache entry with no `fetch` call; `source` stays 'arxiv'.
+    from_cache: bool = False
     title: str = ""
     year: int | None = None
 

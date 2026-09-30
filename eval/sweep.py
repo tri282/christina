@@ -44,6 +44,7 @@ def one_run(target: str, *, arm: int, replicate: int, scratch: Path, budget: dic
     env = os.environ | {
         "CHRISTINA_FANOUT_LIMIT": str(arm),
         "CHRISTINA_HUB_PATH": str(hub),
+        "CHRISTINA_HUB_ROLE": "dev",
         "CHRISTINA_CHECKPOINT_PATH": str(scratch / f"arm{arm}-r{replicate}.checkpoints.db"),
     }
     command = [sys.executable, "-m", "src.cli", "ingest", target,

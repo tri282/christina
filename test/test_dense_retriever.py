@@ -18,7 +18,7 @@ MODEL = "qwen/qwen3-embedding-8b"
 
 @pytest.fixture
 def conn(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     persist(c, record())
     yield c
     c.close()

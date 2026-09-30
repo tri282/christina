@@ -25,8 +25,17 @@ from typing import Any
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from src.consult.graph import build_graph, pending_proposals, resume_consult
+from src.hub import db as hub_db
 from src.hub.audit import audit_paper
-from src.hub.db import connect, open_hub, user_version
+from src.hub.db import (
+    APPLICATION_IDS,
+    HubRoleError,
+    check_hub,
+    connect,
+    hub_role,
+    open_hub,
+    user_version,
+)
 from src.hub.embed import embed_missing
 from src.hub.models import RunStep
 from src.hub.retriever import Fts5Retriever
@@ -57,7 +66,12 @@ from src.mediation.executor import (
 )
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import build as build_wiring
-from src.mediation.wiring import build_embed_provider, is_arxiv_target, spend_ceiling
+from src.mediation.wiring import (
+    build_embed_provider,
+    is_arxiv_target,
+    parse_target,
+    spend_ceiling,
+)
 from src.prompts.registry import prompt_set_version
 from src.readiness import readiness
 from src.settings import Settings
@@ -89,6 +103,14 @@ def ingest(args: argparse.Namespace) -> int:
     target = args.target
     arxiv = is_arxiv_target(target)
     path = None if arxiv else Path(target)
+    if args.from_cache:
+        if not arxiv:
+            logger.error("--from-cache takes an arXiv target, not %r", target)
+            return 2
+        path = _cached_source(parse_target(target))
+        if path is None:
+            logger.error("--from-cache: no cached HTML or PDF for %s under %s", target, CACHE_DIR)
+            return 2
 
     budget = TrajectoryBudget(
         max_steps=args.max_steps, max_wall_s=args.max_wall_s,
@@ -118,7 +140,7 @@ def ingest(args: argparse.Namespace) -> int:
     # Written once, before the graph starts, and immutable thereafter: `decide()` allows a fetch
     # only when the tool's target is byte-identical to this (docs/03-security-model.md §IV).
     executor.operator_target = target
-    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms, role=settings.hub_role)
     if args.resume is not None:
         resumed_run = get_run(conn, args.resume)
         if resumed_run is None:
@@ -143,7 +165,7 @@ def ingest(args: argparse.Namespace) -> int:
         return 2
     state = RunState(
         run_id=run_id, target=target, source="arxiv" if arxiv else "local", source_format="",
-        thread_id=thread_id, skip_consolidate=args.skip_consolidate,
+        thread_id=thread_id, skip_consolidate=args.skip_consolidate, from_cache=args.from_cache,
     )
 
     with scope(run_id=run_id):
@@ -203,6 +225,12 @@ def ingest(args: argparse.Namespace) -> int:
     return 0 if status != "failed" else 1
 
 
+def _cached_source(paper_id: str) -> Path | None:
+    """The cached HTML, else the cached PDF (P9 Gap ruling 4), as `fetch` named them."""
+    stem = paper_id.replace("/", "_")
+    return next((p for p in (CACHE_DIR / f"{stem}.html", CACHE_DIR / f"{stem}.pdf") if p.is_file()), None)
+
+
 def consolidate(args: argparse.Namespace) -> int:
     """Enter the ingest graph at `consolidate` for one persisted paper (D47 option B). Never
     resumed (D57): a failed run is re-run from scratch, never continued."""
@@ -223,7 +251,7 @@ def consolidate(args: argparse.Namespace) -> int:
         rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
     )
     executor = wiring.executor
-    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms, role=settings.hub_role)
     state = load_consolidate_entry(conn, args.paper_id, run_id=run_id)
     state.run_kind = args.kind
     state.eval_arm = EVAL_ARM_LABEL if args.kind == "eval" else None
@@ -330,7 +358,7 @@ def embed(args: argparse.Namespace) -> int:
     )
     executor.embed_routing = json.loads(settings.embed_routing)
 
-    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms, role=settings.hub_role)
     status = "failed"
     filled = 0
     with scope(run_id=run_id):
@@ -411,9 +439,10 @@ def _print_audit(audit: dict[str, Any]) -> None:
 def serve(args: argparse.Namespace) -> int:
     """`christina serve` - the granular MCP tools over stdio (D101 boot contract).
 
-    Reads `hub_path`/`busy_timeout_ms`/`retriever_limit` by name, never via `Settings.from_env` (which
-    requires `api_key` and would crash a keyless boot). Opens the hub for write only when readiness
-    says it exists at the expected version; otherwise serves `hub_status` and answers every spine tool
+    Reads `hub_path`/`hub_role`/`busy_timeout_ms`/`retriever_limit` by name, never via
+    `Settings.from_env` (which requires `api_key` and would crash a keyless boot). Opens the hub for
+    write only when readiness says it exists at the expected version with the role tag
+    `CHRISTINA_HUB_ROLE` names (D177); otherwise serves `hub_status` and answers every spine tool
     `hub_unavailable`, with no run row (none is possible). Never calls `open_hub`: a mismatched hub is
     a readiness failure, never an on-open migration (`christina migrate` is the entry point). One `run`
     row, `kind='session'`, closed on stdin EOF or SIGTERM.
@@ -475,7 +504,8 @@ def serve(args: argparse.Namespace) -> int:
 
     ready = readiness(os.environ)
     conn = None
-    if ready.hub.exists and ready.hub.matches:
+    # CHRISTINA_HUB_ROLE is read by readiness by name; a missing or wrong role lands here, never an exit.
+    if ready.hub.exists and ready.hub.matches and ready.hub.role_matches:
         conn = connect(Path(hub_path), busy_timeout_ms=busy_timeout_ms)
     else:
         logger.error(
@@ -598,7 +628,7 @@ def approve(args: argparse.Namespace) -> int:
         logger.error("approve needs a terminal")
         return 2
     settings = Settings.from_env()
-    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms, role=settings.hub_role)
     try:
         return _approve(conn, settings, args.run_id)
     finally:
@@ -737,7 +767,7 @@ def ask(args: argparse.Namespace) -> int:
     production graph. A suspended consult prints its `approval.command`, never runs it."""
     configure_logging(logging.INFO)
     settings = Settings.from_env()
-    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
+    conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms, role=settings.hub_role)
     deps = ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev=code_rev())
     try:
         response = asyncio.run(
@@ -768,11 +798,18 @@ def audit(args: argparse.Namespace) -> int:
     always the heuristic basis (only `persist`'s own transaction has the exact count)."""
     configure_logging(logging.INFO)
     hub_path = os.environ.get("CHRISTINA_HUB_PATH")
+    hub_role_env = os.environ.get("CHRISTINA_HUB_ROLE")
     busy_timeout_raw = os.environ.get("CHRISTINA_BUSY_TIMEOUT_MS")
-    if not hub_path or not busy_timeout_raw:
-        logger.error("CHRISTINA_HUB_PATH and CHRISTINA_BUSY_TIMEOUT_MS are required")
+    if not hub_path or not hub_role_env or not busy_timeout_raw:
+        logger.error("CHRISTINA_HUB_PATH, CHRISTINA_HUB_ROLE and CHRISTINA_BUSY_TIMEOUT_MS are required")
         return 2
     conn = connect(Path(hub_path), busy_timeout_ms=int(busy_timeout_raw), read_only=True)
+    try:
+        check_hub(conn, hub_role_env)
+    except HubRoleError as exc:
+        logger.error("%s: %s", hub_path, exc)
+        conn.close()
+        return 2
     row = conn.execute("SELECT id FROM paper WHERE id = ?", (args.paper_id,)).fetchone()
     if row is None:
         logger.error("no paper %s in %s", args.paper_id, hub_path)
@@ -785,13 +822,18 @@ def audit(args: argparse.Namespace) -> int:
 
 
 def migrate(args: argparse.Namespace) -> int:
-    """`christina migrate <backup-path>` (D101 item 4): the only migration entry point outside
-    ingest. `.backup` first, always; `open_hub` (the existing migrator) applies the schema."""
+    """`christina migrate <backup-path>` (D101 item 4, D178): the only migrator and the only tagger
+    of an untagged file. `.backup` first, always; a tag that differs from `CHRISTINA_HUB_ROLE` is
+    refused before anything is written."""
     configure_logging(logging.INFO)
     hub_path = os.environ.get("CHRISTINA_HUB_PATH")
+    role = os.environ.get("CHRISTINA_HUB_ROLE")
     busy_timeout_raw = os.environ.get("CHRISTINA_BUSY_TIMEOUT_MS")
-    if not hub_path or not busy_timeout_raw:
-        logger.error("CHRISTINA_HUB_PATH and CHRISTINA_BUSY_TIMEOUT_MS are required")
+    if not hub_path or not role or not busy_timeout_raw:
+        logger.error("CHRISTINA_HUB_PATH, CHRISTINA_HUB_ROLE and CHRISTINA_BUSY_TIMEOUT_MS are required")
+        return 2
+    if role not in APPLICATION_IDS:
+        logger.error("CHRISTINA_HUB_ROLE=%r is not one of %s", role, sorted(APPLICATION_IDS))
         return 2
     src_path = Path(hub_path)
     if not src_path.exists():
@@ -800,6 +842,17 @@ def migrate(args: argparse.Namespace) -> int:
 
     before_conn = sqlite3.connect(src_path)
     before = user_version(before_conn)
+    try:
+        tag = hub_role(before_conn)
+    except HubRoleError as exc:
+        logger.error("%s: %s", src_path, exc)
+        before_conn.close()
+        return 2
+    if tag is not None and tag != role:
+        logger.error("hub is tagged %r, CHRISTINA_HUB_ROLE is %r: refusing to migrate", tag, role)
+        before_conn.close()
+        return 2
+    old_id = int(before_conn.execute("PRAGMA application_id").fetchone()[0])
     backup_conn = sqlite3.connect(args.backup_path)
     with backup_conn:
         before_conn.backup(backup_conn)
@@ -807,12 +860,17 @@ def migrate(args: argparse.Namespace) -> int:
     before_conn.close()
     print(f"backup written to {args.backup_path}")
 
-    conn = open_hub(src_path, busy_timeout_ms=int(busy_timeout_raw))
+    conn = connect(src_path, busy_timeout_ms=int(busy_timeout_raw))
+    hub_db.migrate(conn)
+    if tag is None:
+        conn.execute(f"PRAGMA application_id = {APPLICATION_IDS[role]}")
+    new_id = int(conn.execute("PRAGMA application_id").fetchone()[0])
     after = user_version(conn)
     run_n = conn.execute("SELECT count(*) AS n FROM run").fetchone()["n"]
     step_n = conn.execute("SELECT count(*) AS n FROM run_step").fetchone()["n"]
     conn.close()
     print(f"user_version: {before} -> {after}")
+    print(f"application_id: {old_id:#010x} -> {new_id:#010x} ({role})")
     print(f"run rows: {run_n}   run_step rows: {step_n}")
     return 0
 
@@ -825,6 +883,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("target", help="a local file path, or an arXiv id (2401.12345, cs/0101027)")
     run.add_argument("--replace", action="store_true", help="delete and re-ingest a paper already in the hub")
     run.add_argument("--dry-run", action="store_true", help="fake adapter: no network, no spend")
+    run.add_argument("--from-cache", action="store_true",
+                     help="arXiv target only: ingest data/arxiv/<id>.html (else .pdf), no fetch, source stays 'arxiv'")
     run.add_argument("--skip-consolidate", action="store_true",
                      help="extract only: no digest or merge calls, no findings (D86)")
     run.add_argument("--resume", metavar="RUN_ID", default=None,

@@ -35,7 +35,7 @@ BUDGET = TrajectoryBudget(max_steps=0, max_wall_s=0.0, max_tokens=0, max_usd=0.0
 
 @pytest.fixture
 def hub(tmp_path):
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     paper_id = persist(conn, record())
     start_run(
         conn, run_id="r1", kind="ingest", target="x.pdf",

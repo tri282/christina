@@ -15,8 +15,7 @@ export CHRISTINA_MAX_OUTPUT_TOKENS=8000
 export CHRISTINA_SECTION_CHAR_FLOOR=500
 export CHRISTINA_SECTION_CHAR_CEILING=6000
 export CHRISTINA_RETRIEVER_LIMIT=10
-export CHRISTINA_HUB_PATH=data/hub/hub.db
-export CHRISTINA_CHECKPOINT_PATH=data/hub/checkpoints.db
+# Hub path, role and checkpoint file come from env.hub.main.sh or env.hub.dev.sh (D177); source one.
 export CHRISTINA_FANOUT_LIMIT=4
 export CHRISTINA_CONSOLIDATION_RULES_VERSION=cr5
 export CHRISTINA_CONSOLIDATE_MAX_OUTPUT_TOKENS=16000

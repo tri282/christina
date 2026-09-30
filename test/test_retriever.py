@@ -14,7 +14,7 @@ BUSY_TIMEOUT_MS = 5_000
 
 @pytest.fixture
 def retriever(tmp_path):
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     persist(conn, record())
     yield Fts5Retriever(conn), conn
     conn.close()

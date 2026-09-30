@@ -211,6 +211,7 @@ def build_mcp_config(
                 "args": ["-m", "src.cli", "serve"],
                 "env": {
                     "CHRISTINA_HUB_PATH": hub_path,
+                    "CHRISTINA_HUB_ROLE": "dev",
                     "CHRISTINA_BUSY_TIMEOUT_MS": str(busy_timeout_ms),
                     "CHRISTINA_RETRIEVER_LIMIT": str(retriever_limit),
                     "CHRISTINA_EVAL_ARM": "B",

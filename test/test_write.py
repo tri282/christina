@@ -28,7 +28,7 @@ DOC = "Attention is all you need. We propose the Transformer, a model based on a
 
 @pytest.fixture
 def conn(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     yield c
     c.close()
 
@@ -296,7 +296,7 @@ def test_replace_findings_touches_only_finding_tables(conn):
 def test_persist_holds_the_write_lock_immediately(conn, tmp_path):
     """A second connection must not be able to interleave a write mid-persist (P0-F5)."""
     conn.execute("BEGIN IMMEDIATE")
-    other = open_hub(tmp_path / "hub.db", busy_timeout_ms=100)
+    other = open_hub(tmp_path / "hub.db", busy_timeout_ms=100, role="dev")
     with pytest.raises(sqlite3.OperationalError, match="locked"):
         persist(other, record(sha256="f" * 64))
     conn.rollback()

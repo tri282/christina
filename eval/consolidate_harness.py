@@ -63,7 +63,7 @@ def one_run(paper_id: int, replicate: int, *, hub: Path, budget: dict[str, str],
     if dry_run:
         command.append("--dry-run")
 
-    env = os.environ | {"CHRISTINA_HUB_PATH": str(hub)}
+    env = os.environ | {"CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_HUB_ROLE": "dev"}
     started = time.monotonic()
     done = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
     wall = round(time.monotonic() - started, 2)

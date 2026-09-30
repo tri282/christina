@@ -62,7 +62,7 @@ class FakeEmbedProvider:
 
 @pytest.fixture
 def conn(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     persist(c, record())
     template = doc_template_for(MODEL)
     stale = missing_or_stale(c, MODEL, template)

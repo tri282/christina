@@ -29,7 +29,7 @@ DOC = "Sentence A there. Sentence B here. Sentence C alone."
 
 @pytest.fixture
 def conn(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     yield c
     c.close()
 

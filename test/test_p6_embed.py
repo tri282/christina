@@ -27,7 +27,7 @@ def _vec(text: str) -> list[float]:
 @pytest.fixture
 def built(tmp_path, monkeypatch):
     hub_path = tmp_path / "hub.db"
-    conn = open_hub(hub_path, busy_timeout_ms=5_000)
+    conn = open_hub(hub_path, busy_timeout_ms=5_000, role="dev")
     persist(conn, record())
     conn.close()
     base_hash = hashlib.sha256(hub_path.read_bytes()).hexdigest()

@@ -27,7 +27,7 @@ PDF = Path("data/probe/attention.pdf")
 
 @pytest.fixture
 def conn(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
     yield c
     c.close()
 

@@ -19,6 +19,7 @@ from src import cli
 from src.hub.db import open_hub
 from src.hub.runs import finish_run, get_run, get_steps, set_run_status, start_run
 from src.ingest.consolidate import EVAL_ARM_LABEL
+from src.ingest.state import RunState
 from src.mcp import consult as mcp_consult
 from src.mediation.budget import BudgetLedger, SpendCeiling
 from src.mediation.executor import Executor
@@ -55,10 +56,20 @@ def _reap_children(monkeypatch: pytest.MonkeyPatch):
             proc.wait()
 
 
-def _serve(hub: Path, *calls: tuple[str, dict], extra_env: dict[str, str] | None = None) -> tuple[subprocess.Popen[str], list[dict]]:
-    """Start `serve`, initialize, make each tool call; return the process and the call responses."""
-    env = dict(os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000", CHRISTINA_RETRIEVER_LIMIT="10")
+def _serve(
+    hub: Path, *calls: tuple[str, dict], extra_env: dict[str, str] | None = None, role: str | None = "dev",
+) -> tuple[subprocess.Popen[str], list[dict]]:
+    """Start `serve`, initialize, make each tool call; return the process and the call responses.
+    `role=None` starts it with no `CHRISTINA_HUB_ROLE` at all."""
+    env = dict(
+        os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_HUB_ROLE="dev", CHRISTINA_BUSY_TIMEOUT_MS="5000",
+        CHRISTINA_RETRIEVER_LIMIT="10",
+    )
     env.update(extra_env or {})
+    if role is None:
+        env.pop("CHRISTINA_HUB_ROLE")
+    else:
+        env["CHRISTINA_HUB_ROLE"] = role
     proc = subprocess.Popen(
         [sys.executable, "-m", "src.cli", "serve"], cwd=_ROOT, env=env, text=True,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -85,7 +96,7 @@ def _serve(hub: Path, *calls: tuple[str, dict], extra_env: dict[str, str] | None
 @pytest.mark.parametrize("ending", ["eof", "sigterm"])
 def test_serve_finishes_its_session_run_however_the_client_ends_it(tmp_path: Path, ending: str) -> None:
     hub = tmp_path / "hub.db"
-    open_hub(hub, busy_timeout_ms=5000).close()
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
     proc, _ = _serve(hub, ("search_hub", {"query": "anything"}))
     assert proc.stdin is not None
     if ending == "eof":
@@ -107,7 +118,7 @@ def test_serve_finishes_its_session_run_however_the_client_ends_it(tmp_path: Pat
 
 def test_serve_eval_arm_unknown_value_exits_2(tmp_path: Path) -> None:
     hub = tmp_path / "hub.db"
-    open_hub(hub, busy_timeout_ms=5000).close()
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
     env = dict(
         os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000",
         CHRISTINA_RETRIEVER_LIMIT="10", CHRISTINA_EVAL_ARM="boundary-control",
@@ -119,7 +130,7 @@ def test_serve_eval_arm_unknown_value_exits_2(tmp_path: Path) -> None:
 
 def test_serve_eval_arm_b_requires_all_vars_and_exits_2(tmp_path: Path) -> None:
     hub = tmp_path / "hub.db"
-    open_hub(hub, busy_timeout_ms=5000).close()
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
     env = dict(
         os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000",
         CHRISTINA_RETRIEVER_LIMIT="10", CHRISTINA_EVAL_ARM="B",
@@ -132,7 +143,7 @@ def test_serve_eval_arm_b_requires_all_vars_and_exits_2(tmp_path: Path) -> None:
 
 def test_serve_eval_arm_b_opens_eval_run_with_given_id_and_never_binds_consult_handler(tmp_path: Path) -> None:
     hub = tmp_path / "hub.db"
-    conn = open_hub(hub, busy_timeout_ms=5000)
+    conn = open_hub(hub, busy_timeout_ms=5000, role="dev")
     start_run(
         conn, run_id="p5-batch-1", kind="eval", target="p5:set-v1", config_version="set-v1",
         prompt_set_version="n/a", code_rev="x", eval_arm="p5-batch",
@@ -165,7 +176,7 @@ def test_serve_eval_arm_b_opens_eval_run_with_given_id_and_never_binds_consult_h
 
 def test_serve_refuses_existing_run_id(tmp_path: Path) -> None:
     hub = tmp_path / "hub.db"
-    conn = open_hub(hub, busy_timeout_ms=5000)
+    conn = open_hub(hub, busy_timeout_ms=5000, role="dev")
     start_run(
         conn, run_id="dupe-1", kind="eval", target="t", config_version="c",
         prompt_set_version="n/a", code_rev="x", eval_arm="B",
@@ -173,7 +184,7 @@ def test_serve_refuses_existing_run_id(tmp_path: Path) -> None:
     conn.close()
     env = dict(
         os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000",
-        CHRISTINA_RETRIEVER_LIMIT="10", CHRISTINA_EVAL_ARM="B", CHRISTINA_RUN_ID="dupe-1",
+        CHRISTINA_HUB_ROLE="dev", CHRISTINA_RETRIEVER_LIMIT="10", CHRISTINA_EVAL_ARM="B", CHRISTINA_RUN_ID="dupe-1",
         CHRISTINA_EVAL_TARGET="question:x", CHRISTINA_PARENT_RUN_ID="dupe-1", CHRISTINA_CONFIG_VERSION="c",
     )
     proc = subprocess.Popen([sys.executable, "-m", "src.cli", "serve"], cwd=_ROOT, env=env, text=True,
@@ -203,7 +214,7 @@ def test_serve_without_a_process_ceiling_refuses_consults_and_still_answers_hub_
     config error naming the variable and hub_status still answers."""
     monkeypatch.delenv("CHRISTINA_PROCESS_MAX_USD", raising=False)
     hub = tmp_path / "hub.db"
-    open_hub(hub, busy_timeout_ms=5000).close()
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
     env = {k: v for k, v in SETTINGS_ENV.items() if k != "CHRISTINA_PROCESS_MAX_USD"} | {"CHRISTINA_HUB_PATH": str(hub)}
     proc, (status, consult) = _serve(hub, ("hub_status", {}), ("ask_hub", {"question": "q"}), extra_env=env)
     assert proc.stdin is not None
@@ -215,10 +226,30 @@ def test_serve_without_a_process_ceiling_refuses_consults_and_still_answers_hub_
     assert "CHRISTINA_PROCESS_MAX_USD" in consult["result"]["content"][0]["text"]
 
 
+@pytest.mark.parametrize("role", [None, "main"])
+def test_serve_with_no_or_a_wrong_role_boots_and_serves_hub_status_only(tmp_path: Path, role: str | None) -> None:
+    """D177 (i): a missing or mismatched role is a readiness failure, never a crash or an exit."""
+    hub = tmp_path / "hub.db"
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
+    proc, (status, search) = _serve(hub, ("hub_status", {}), ("search_hub", {"query": "x"}), role=role)
+    assert proc.stdin is not None
+    proc.stdin.close()
+    assert proc.wait(timeout=15) == 0
+
+    record = json.loads(status["result"]["content"][0]["text"])
+    assert record["hub"]["role"] == "dev"
+    assert record["hub"]["role_matches"] is False and record["hub_readable"] is False
+    assert search["result"]["content"][0]["text"].startswith("hub_unavailable")
+    conn = sqlite3.connect(hub)
+    assert conn.execute("SELECT count(*) FROM run").fetchone()[0] == 0
+    conn.close()
+
+
 def test_status_prints_the_readiness_record(tmp_path: Path) -> None:
     hub = tmp_path / "hub.db"
-    open_hub(hub, busy_timeout_ms=5000).close()
-    env = {"PATH": os.environ["PATH"], "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_BUSY_TIMEOUT_MS": "5000"}
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
+    env = {"PATH": os.environ["PATH"], "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_HUB_ROLE": "dev",
+           "CHRISTINA_BUSY_TIMEOUT_MS": "5000"}
     out = subprocess.run(
         [sys.executable, "-m", "src.cli", "status"], cwd=_ROOT, env=env, text=True, capture_output=True, check=True,
     ).stdout
@@ -234,12 +265,13 @@ def test_audit_subcommand_prints_the_report_for_an_existing_paper(tmp_path: Path
     from test.test_write import record
 
     hub = tmp_path / "hub.db"
-    conn = open_hub(hub, busy_timeout_ms=5000)
+    conn = open_hub(hub, busy_timeout_ms=5000, role="dev")
     paper_id = persist(conn, record())
     conn.close()
 
     before = hub.read_bytes()
-    env = {"PATH": os.environ["PATH"], "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_BUSY_TIMEOUT_MS": "5000"}
+    env = {"PATH": os.environ["PATH"], "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_HUB_ROLE": "dev",
+           "CHRISTINA_BUSY_TIMEOUT_MS": "5000"}
     result = subprocess.run(
         [sys.executable, "-m", "src.cli", "audit", str(paper_id)],
         cwd=_ROOT, env=env, text=True, capture_output=True, check=False,
@@ -258,14 +290,29 @@ def test_audit_subcommand_prints_the_report_for_an_existing_paper(tmp_path: Path
 
 def test_audit_subcommand_reports_an_unknown_paper_id(tmp_path: Path) -> None:
     hub = tmp_path / "hub.db"
-    open_hub(hub, busy_timeout_ms=5000).close()
-    env = {"PATH": os.environ["PATH"], "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_BUSY_TIMEOUT_MS": "5000"}
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
+    env = {"PATH": os.environ["PATH"], "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_HUB_ROLE": "dev",
+           "CHRISTINA_BUSY_TIMEOUT_MS": "5000"}
     result = subprocess.run(
         [sys.executable, "-m", "src.cli", "audit", "999"],
         cwd=_ROOT, env=env, text=True, capture_output=True, check=False,
     )
     assert result.returncode == 2
     assert result.stdout.strip() == ""
+
+
+def test_audit_subcommand_refuses_a_mismatched_role(tmp_path: Path) -> None:
+    hub = tmp_path / "hub.db"
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
+    env = {"PATH": os.environ["PATH"], "CHRISTINA_HUB_PATH": str(hub), "CHRISTINA_HUB_ROLE": "main",
+           "CHRISTINA_BUSY_TIMEOUT_MS": "5000"}
+    result = subprocess.run(
+        [sys.executable, "-m", "src.cli", "audit", "1"],
+        cwd=_ROOT, env=env, text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 2
+    assert result.stdout.strip() == ""
+    assert "tagged 'dev', CHRISTINA_HUB_ROLE is 'main'" in result.stderr
 
 
 def test_audit_subcommand_requires_hub_env(tmp_path: Path) -> None:
@@ -305,7 +352,7 @@ def approval(tmp_path, monkeypatch):
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     settings = Settings.from_env()
-    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev")
 
     def fake_build(*, run_id, budget, **_ignored):
         providers = {
@@ -612,7 +659,7 @@ def test_ask_graph_flag_threads_single_pass_and_plan_driven_to_ask_hub(monkeypat
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("CHRISTINA_HUB_PATH", str(tmp_path / "hub.db"))
     monkeypatch.setenv("CHRISTINA_CHECKPOINT_PATH", str(tmp_path / "checkpoints.db"))
-    open_hub(tmp_path / "hub.db", busy_timeout_ms=5000).close()
+    open_hub(tmp_path / "hub.db", busy_timeout_ms=5000, role="dev").close()
 
     calls = []
 
@@ -647,7 +694,7 @@ def _embed_env(monkeypatch, tmp_path, **overrides: str) -> Path:
 
 def test_embed_refuses_unless_the_retriever_is_dense(monkeypatch, tmp_path):
     hub = _embed_env(monkeypatch, tmp_path)
-    open_hub(hub, busy_timeout_ms=5000).close()
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
     assert cli.main(_EMBED_ARGS) == 2
     conn = sqlite3.connect(hub)
     assert conn.execute("SELECT count(*) FROM run").fetchone()[0] == 0
@@ -670,7 +717,7 @@ def test_embed_fills_as_a_stamped_embed_run_and_reports_tokens_and_usd(monkeypat
         CHRISTINA_EMBED_BASE_URL="https://example.invalid/v1", CHRISTINA_EMBED_API_KEY="fake",
         CHRISTINA_EMBED_ROUTING='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}', CHRISTINA_EMBED_RPD="2000",
     )
-    conn = open_hub(hub, busy_timeout_ms=5000)
+    conn = open_hub(hub, busy_timeout_ms=5000, role="dev")
     from src.hub.write import persist
 
     persist(conn, record())
@@ -699,7 +746,7 @@ def test_serve_closes_its_run_even_when_sigterm_lands_during_the_eof_close(tmp_p
     """R12: after a clean EOF the loop is closed and SIGTERM is back to its default; a signal that
     lands inside `close_session`'s `finish_run` must not kill the process mid-write."""
     hub = tmp_path / "hub.db"
-    open_hub(hub, busy_timeout_ms=5000).close()
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
     script = (
         "import os, signal, sys\n"
         "import src.cli as c\n"
@@ -713,7 +760,10 @@ def test_serve_closes_its_run_even_when_sigterm_lands_during_the_eof_close(tmp_p
         "c.finish_run = signalled\n"
         "sys.exit(c.main(['serve']))\n"
     )
-    env = dict(os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_BUSY_TIMEOUT_MS="5000", CHRISTINA_RETRIEVER_LIMIT="10")
+    env = dict(
+        os.environ, CHRISTINA_HUB_PATH=str(hub), CHRISTINA_HUB_ROLE="dev", CHRISTINA_BUSY_TIMEOUT_MS="5000",
+        CHRISTINA_RETRIEVER_LIMIT="10",
+    )
     proc = subprocess.run(
         [sys.executable, "-c", script], cwd=_ROOT, env=env, capture_output=True, text=True, timeout=60, check=False,
     )
@@ -722,3 +772,123 @@ def test_serve_closes_its_run_even_when_sigterm_lands_during_the_eof_close(tmp_p
     status, ended = conn.execute("SELECT status, ended_at IS NOT NULL FROM run WHERE kind = 'session'").fetchone()
     conn.close()
     assert (status, ended) == ("completed", 1)
+
+
+# --- christina migrate: the only migrator and the only tagger (D178) -------------------------------
+
+def _migrate_env(monkeypatch, hub: Path, role: str) -> None:
+    monkeypatch.setenv("CHRISTINA_HUB_PATH", str(hub))
+    monkeypatch.setenv("CHRISTINA_HUB_ROLE", role)
+    monkeypatch.setenv("CHRISTINA_BUSY_TIMEOUT_MS", "5000")
+
+
+def _untagged_v10_with_runs(path: Path) -> tuple[int, int]:
+    """A legacy-shaped hub: current schema, `application_id` 0, one run with one step."""
+    from src.hub.db import SCHEMA_PATH
+
+    raw = sqlite3.connect(path)
+    raw.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    raw.execute(
+        "INSERT INTO run (id, kind, target, started_at, status, config_version, prompt_set_version, code_rev) "
+        "VALUES ('r1', 'ingest', 'x.pdf', '2026-09-15T00:00:00Z', 'running', 'c1', 'p1', 'abc')"
+    )
+    raw.execute(
+        "INSERT INTO run_step (run_id, seq, node, tool, args_hash, decision, decide_version, checks_applied, "
+        "created_at) VALUES ('r1', 1, 'extract', 'model.complete:deep', 'h1', 'allow', 'p0.1', 'capability', "
+        "'2026-09-15T00:00:00Z')"
+    )
+    raw.commit()
+    counts = (raw.execute("SELECT count(*) FROM run").fetchone()[0], raw.execute("SELECT count(*) FROM run_step").fetchone()[0])
+    assert raw.execute("PRAGMA application_id").fetchone()[0] == 0
+    raw.close()
+    return counts
+
+
+def test_migrate_tags_an_untagged_v10_hub_and_keeps_its_counts(monkeypatch, tmp_path, capsys):
+    from src.hub.db import APPLICATION_IDS, EXPECTED_USER_VERSION
+
+    hub, backup = tmp_path / "hub.db", tmp_path / "hub.bak.db"
+    counts = _untagged_v10_with_runs(hub)
+    _migrate_env(monkeypatch, hub, "main")
+
+    assert cli.main(["migrate", str(backup)]) == 0
+
+    assert f"application_id: 0x00000000 -> {APPLICATION_IDS['main']:#010x} (main)" in capsys.readouterr().out
+    conn = open_hub(hub, busy_timeout_ms=5000, role="main")
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == EXPECTED_USER_VERSION
+    assert (conn.execute("SELECT count(*) FROM run").fetchone()[0],
+            conn.execute("SELECT count(*) FROM run_step").fetchone()[0]) == counts
+    conn.close()
+    raw = sqlite3.connect(backup)
+    assert raw.execute("PRAGMA application_id").fetchone()[0] == 0
+    raw.close()
+
+
+def test_migrate_leaves_a_matching_tag_alone(monkeypatch, tmp_path, capsys):
+    from src.hub.db import APPLICATION_IDS
+
+    hub = tmp_path / "hub.db"
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
+    _migrate_env(monkeypatch, hub, "dev")
+    assert cli.main(["migrate", str(tmp_path / "hub.bak.db")]) == 0
+    dev = f"{APPLICATION_IDS['dev']:#010x}"
+    assert f"application_id: {dev} -> {dev} (dev)" in capsys.readouterr().out
+
+
+def test_migrate_refuses_a_tag_that_differs_and_writes_nothing(monkeypatch, tmp_path):
+    hub, backup = tmp_path / "hub.db", tmp_path / "hub.bak.db"
+    open_hub(hub, busy_timeout_ms=5000, role="dev").close()
+    before = hub.read_bytes()
+    _migrate_env(monkeypatch, hub, "main")
+
+    assert cli.main(["migrate", str(backup)]) == 2
+
+    assert hub.read_bytes() == before
+    assert not backup.exists()
+
+
+# --- christina ingest --from-cache (D180 (ii), P9 Gap ruling 4) -------------------------------------
+
+_INGEST_ARGS = ["--max-steps", "1", "--max-wall-s", "1", "--max-tokens", "1"]
+
+
+def _capture_ingest(monkeypatch) -> list[tuple[RunState, Path | None]]:
+    seen: list[tuple[RunState, Path | None]] = []
+
+    async def fake_run_ingest(state, conn, executor, *, path=None, **_kwargs):
+        seen.append((state, path))
+        state.status = "completed"
+        return state
+
+    monkeypatch.setattr(cli, "run_ingest", fake_run_ingest)
+    return seen
+
+
+@pytest.mark.parametrize("cached", [("html", "pdf"), ("pdf",)])
+def test_from_cache_ingests_the_cached_html_else_the_pdf(approval, monkeypatch, tmp_path, cached):
+    seen = _capture_ingest(monkeypatch)
+    monkeypatch.setattr(cli, "CACHE_DIR", tmp_path / "arxiv")
+    (tmp_path / "arxiv").mkdir()
+    for suffix in cached:
+        (tmp_path / "arxiv" / f"2106.09685.{suffix}").write_bytes(b"x")
+
+    assert cli.main(["ingest", "2106.09685", "--from-cache", *_INGEST_ARGS]) == 0
+
+    ((state, path),) = seen
+    assert path == tmp_path / "arxiv" / f"2106.09685.{cached[0]}"
+    assert (state.from_cache, state.source, state.target) == (True, "arxiv", "2106.09685")
+
+
+@pytest.mark.parametrize("target", ["2106.09685", "paper.pdf"])
+def test_from_cache_refuses_a_missing_file_or_a_local_target_before_start_run(approval, monkeypatch, tmp_path, target):
+    conn, _consult_id, _launched, _idle = approval
+    seen = _capture_ingest(monkeypatch)
+    monkeypatch.setattr(cli, "CACHE_DIR", tmp_path / "arxiv")
+    (tmp_path / "paper.pdf").write_bytes(b"x")
+    runs = _run_count(conn)
+
+    assert cli.main(["ingest", target if target != "paper.pdf" else str(tmp_path / target), "--from-cache",
+                     *_INGEST_ARGS]) == 2
+
+    assert seen == []
+    assert _run_count(conn) == runs

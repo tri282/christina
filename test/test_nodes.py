@@ -26,7 +26,7 @@ BUSY_TIMEOUT_MS = 5_000
 
 @pytest.fixture
 def conn(tmp_path):
-    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS)
+    c = open_hub(tmp_path / "hub.db", busy_timeout_ms=BUSY_TIMEOUT_MS, role="dev")
     yield c
     c.close()
 
@@ -85,6 +85,20 @@ def test_an_arxiv_target_is_fetched_through_the_executor_and_cached(tmp_path):
     assert (s.source, s.source_format) == ("arxiv", "pdf")
     assert Path(s.local_path).read_bytes() == b"%PDF-1.4 body"
     assert s.sha256 == hashlib.sha256(b"%PDF-1.4 body").hexdigest()
+
+
+def test_from_cache_reads_the_cached_file_keeps_source_arxiv_and_makes_no_fetch_call(tmp_path):
+    """D180 (ii): the cached bytes, `source='arxiv'`, `source_id` the arXiv id, no `fetch` call."""
+    cached = tmp_path / "2106.09685.pdf"
+    cached.write_bytes(b"%PDF-1.4 cached")
+    tools = _Tools(None)
+    s = asyncio.run(nodes.fetch(
+        state(target="2106.09685", source="arxiv", from_cache=True), path=cached, tools=tools, cache_dir=tmp_path,
+    ))
+    assert tools.calls == []
+    assert (s.source, s.source_format, s.local_path) == ("arxiv", "pdf", str(cached))
+    assert s.sha256 == hashlib.sha256(b"%PDF-1.4 cached").hexdigest()
+    assert s.paper_input().source_id == "2106.09685"
 
 
 def test_an_arxiv_target_without_the_proxy_refuses_rather_than_fetching_itself():

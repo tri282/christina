@@ -20,10 +20,7 @@ export CHRISTINA_MAX_OUTPUT_TOKENS=8000
 export CHRISTINA_SECTION_CHAR_FLOOR=500
 export CHRISTINA_SECTION_CHAR_CEILING=6000
 export CHRISTINA_RETRIEVER_LIMIT=10
-export CHRISTINA_HUB_PATH=data/hub/hub.db
-# One LangGraph checkpoint file: ingest threads and every consult thread (thread_id = run id), shared
-# by serve, christina approve and ingest (D119). Spawned-ingest logs land in data/hub/spawn-logs/.
-export CHRISTINA_CHECKPOINT_PATH=data/hub/checkpoints.db
+# Hub path, role and checkpoint file come from env.hub.main.sh or env.hub.dev.sh (D177); source one.
 export CHRISTINA_FANOUT_LIMIT=4
 # Consolidation (D46-D63). The rules version must match the code's; one arm exists (D60), so there
 # is no arm to select. gpt-oss-120b spends completion tokens on reasoning (P1-F5), and a digest v2
