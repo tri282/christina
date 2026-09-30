@@ -19,7 +19,7 @@ from src.hub.runs import append_steps, start_run
 from src.hub.write import persist, replace_findings
 from src.mcp import server as mcp_server
 from src.mcp.models import GRANULAR_SCHEMAS
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import (
     CAPABILITIES,
     DEFAULT_SCHEMAS,
@@ -61,7 +61,7 @@ def hub(tmp_path):
 
 def executor(conn) -> Executor:
     return Executor(
-        run_id="s1", providers={}, ledger=BudgetLedger(BUDGET),
+        run_id="s1", providers={}, ledger=BudgetLedger(BUDGET, process=SpendCeiling(100.0)),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=conn,
     )
 

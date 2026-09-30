@@ -20,7 +20,7 @@ from src.hub.db import open_hub
 from src.hub.runs import finish_run, get_run, get_steps, set_run_status, start_run
 from src.ingest.consolidate import EVAL_ARM_LABEL
 from src.mcp import consult as mcp_consult
-from src.mediation.budget import BudgetLedger
+from src.mediation.budget import BudgetLedger, SpendCeiling
 from src.mediation.executor import Executor
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import Wiring
@@ -196,6 +196,25 @@ def test_serve_boots_on_a_missing_hub_and_reports_it_without_creating_one(tmp_pa
     assert not hub.exists()
 
 
+def test_serve_without_a_process_ceiling_refuses_consults_and_still_answers_hub_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P9 Gap ruling 1: `serve` reads CHRISTINA_PROCESS_MAX_USD by name; without it ask_hub is a
+    config error naming the variable and hub_status still answers."""
+    monkeypatch.delenv("CHRISTINA_PROCESS_MAX_USD", raising=False)
+    hub = tmp_path / "hub.db"
+    open_hub(hub, busy_timeout_ms=5000).close()
+    env = {k: v for k, v in SETTINGS_ENV.items() if k != "CHRISTINA_PROCESS_MAX_USD"} | {"CHRISTINA_HUB_PATH": str(hub)}
+    proc, (status, consult) = _serve(hub, ("hub_status", {}), ("ask_hub", {"question": "q"}), extra_env=env)
+    assert proc.stdin is not None
+    proc.stdin.close()
+    assert proc.wait(timeout=15) == 0
+
+    assert json.loads(status["result"]["content"][0]["text"])["hub_readable"] is True
+    assert consult["result"]["isError"] is True
+    assert "CHRISTINA_PROCESS_MAX_USD" in consult["result"]["content"][0]["text"]
+
+
 def test_status_prints_the_readiness_record(tmp_path: Path) -> None:
     hub = tmp_path / "hub.db"
     open_hub(hub, busy_timeout_ms=5000).close()
@@ -297,7 +316,7 @@ def approval(tmp_path, monkeypatch):
             ]),
             "deep": ScriptedProvider([_response(parsed={"proposals": PROPOSALS})]),
         }
-        return Wiring(executor=Executor(run_id=run_id, providers=providers, ledger=BudgetLedger(budget)),
+        return Wiring(executor=Executor(run_id=run_id, providers=providers, ledger=BudgetLedger(budget, process=SpendCeiling(100.0))),
                       rate_card="test-rate-card", provider_name="fake")
 
     monkeypatch.setattr(mcp_consult, "build_wiring", fake_build)
@@ -310,7 +329,7 @@ def approval(tmp_path, monkeypatch):
         provider = ScriptedProvider([])
         idle.append(provider)
         return Wiring(executor=Executor(run_id=run_id, providers={"cheap": provider, "deep": provider},
-                                        ledger=BudgetLedger(budget)),
+                                        ledger=BudgetLedger(budget, process=SpendCeiling(100.0))),
                       rate_card="test-rate-card", provider_name="fake")
 
     launched: list[list[str]] = []
@@ -649,7 +668,7 @@ def test_embed_fills_as_a_stamped_embed_run_and_reports_tokens_and_usd(monkeypat
     hub = _embed_env(
         monkeypatch, tmp_path, CHRISTINA_RETRIEVER="dense", CHRISTINA_EMBED_MODEL=MODEL,
         CHRISTINA_EMBED_BASE_URL="https://example.invalid/v1", CHRISTINA_EMBED_API_KEY="fake",
-        CHRISTINA_EMBED_ROUTING='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}',
+        CHRISTINA_EMBED_ROUTING='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}', CHRISTINA_EMBED_RPD="2000",
     )
     conn = open_hub(hub, busy_timeout_ms=5000)
     from src.hub.write import persist

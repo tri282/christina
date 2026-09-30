@@ -22,10 +22,11 @@ from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
 from eval.ab_set import snapshot_hash
 from src.hub.db import EXPECTED_USER_VERSION, connect, open_hub, user_version
 from src.hub.runs import append_steps, finish_run, get_run, start_run
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import DEFAULT_SCHEMAS, CallFailed, Denied, Executor
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import build as build_wiring
+from src.mediation.wiring import spend_ceiling
 from src.prompts.registry import get as get_prompt
 from src.prompts.registry import prompt_set_version
 from src.providers.contract import ModelProvider
@@ -56,14 +57,16 @@ class _SuspectReply(BaseModel):
 EVAL_ARM = "p8-auditor"
 
 
-def build_auditor_executor(provider: ModelProvider, *, run_id: str, budget: TrajectoryBudget) -> Executor:
+def build_auditor_executor(
+    provider: ModelProvider, *, run_id: str, budget: TrajectoryBudget, process: SpendCeiling,
+) -> Executor:
     """One executor per audit run: `providers={"cheap": provider}` only - no `"deep"` binding, so a
     schema bug that ever tried `model.complete:deep` would fail closed rather than silently
     spending on the wrong tier. No `fetcher`, no `hub_conn`: the auditor never touches the hub or
     the network itself (P8-D9's own clause). `budget` has no default: the caller states every
-    ceiling (CLAUDE.md)."""
+    ceiling (CLAUDE.md); `process` is the runner's own ceiling (D176)."""
     return Executor(
-        run_id=run_id, providers={"cheap": provider}, ledger=BudgetLedger(budget),
+        run_id=run_id, providers={"cheap": provider}, ledger=BudgetLedger(budget, process=process),
         schemas=dict(DEFAULT_SCHEMAS),
     )
 
@@ -280,9 +283,13 @@ def main(argv: list[str] | None = None) -> int:
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, budget=budget, dry_run=False,
         provider_routing=settings.provider_routing,
+        rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
     )
     run_id = open_audit_run(trace_conn, audit_copy_sha256=audit_sha, code_rev=code_rev(), rate_card=wiring.rate_card)
-    executor = build_auditor_executor(wiring.executor.providers["cheap"], run_id=run_id, budget=budget)
+    executor = build_auditor_executor(
+        wiring.executor.providers["cheap"], run_id=run_id, budget=budget,
+        process=spend_ceiling(settings.process_max_usd),
+    )
     status, partial = "failed", True
     try:
         report = asyncio.run(run_audit(audit_conn, executor, paper_ids=paper_ids, consult_run_ids=consult_ids))

@@ -14,7 +14,7 @@ from src.hub.retriever import Fts5Retriever
 from src.hub.runs import append_steps, finish_run, get_run, get_steps, start_run
 from src.ingest.graph import run_ingest
 from src.ingest.state import RunState
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.decide import CHECKS_APPLIED
 from src.mediation.executor import CallFailed, Executor
 from src.mediation.trace import totals_from_steps
@@ -44,7 +44,7 @@ def ingest(conn, *, max_tokens: int = 200_000, replace: bool = False, run_id: st
     executor = Executor(
         run_id=run_id,
         providers={"cheap": provider, "deep": provider},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=200, max_wall_s=120.0, max_tokens=max_tokens, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=200, max_wall_s=120.0, max_tokens=max_tokens, max_usd=None), process=SpendCeiling(100.0)),
     )
     state = RunState(run_id=run_id, target=str(PDF), source="local", source_format="pdf",
                      skip_consolidate=skip_consolidate)
@@ -163,7 +163,7 @@ def test_each_step_is_persisted_as_it_happens(conn):
     executor = Executor(
         run_id="run-live",
         providers={"cheap": provider, "deep": provider},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=200, max_wall_s=120.0, max_tokens=200_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=200, max_wall_s=120.0, max_tokens=200_000, max_usd=None), process=SpendCeiling(100.0)),
     )
     start_run(conn, run_id="run-live", kind="ingest", target=str(PDF), config_version="c1",
               prompt_set_version="p1", code_rev="abc")
@@ -247,7 +247,7 @@ def fanout_ingest(
 ) -> RunState:
     tmp_path.mkdir(parents=True, exist_ok=True)
     conn = open_hub(tmp_path / f"{run_id}.db", busy_timeout_ms=5_000)
-    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider}, ledger=BudgetLedger(budget))
+    executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0)))
     path = paper_html(tmp_path)
     start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
               prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15")
@@ -369,7 +369,7 @@ def resume_ingest(tmp_path, conn, *, run_id, thread_id, provider, resumed_from=N
         # see this, not the original bytes `paper_html` just regenerated.
         path.write_text(path.read_text(encoding="utf-8") + "<p>edited after the first run</p>", encoding="utf-8")
     executor = Executor(run_id=run_id, providers={"cheap": provider, "deep": provider},
-                        ledger=BudgetLedger(BUDGET))
+                        ledger=BudgetLedger(BUDGET, process=SpendCeiling(100.0)))
     start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
               prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15",
               resumed_from=resumed_from)
@@ -499,7 +499,7 @@ def test_every_fan_out_call_names_its_section_in_the_trace(tmp_path, resume_hub)
     """
     provider = OrderedFake([0.0] * (2 * SECTIONS), fail=HOLD_SECTION_3)
     executor = Executor(run_id="run-w", providers={"cheap": provider, "deep": provider},
-                        ledger=BudgetLedger(BUDGET))
+                        ledger=BudgetLedger(BUDGET, process=SpendCeiling(100.0)))
     path = paper_html(tmp_path)
     start_run(resume_hub, run_id="run-w", kind="ingest", target=str(path), config_version="c1",
               prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15")

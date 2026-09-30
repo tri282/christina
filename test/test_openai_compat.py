@@ -328,3 +328,23 @@ def test_decide_refuses_answers_that_do_not_match_the_questions():
     p, _ = provider([{"answers": {"other": {"type": "noul", "noul": 0.5}}, "usage": {}}])
     with pytest.raises(TransportError, match="answers"):
         asyncio.run(p.decide("t", {"suspect": {"type": "noul", "instructions": "q?"}}))
+
+
+#: D200: the only keys a chat request may carry; no provider-side tool field (`plugins`,
+#: `web_search_options`, `tool_choice`) can be produced by this adapter.
+PAYLOAD_KEYS = {
+    "model", "messages", "max_tokens", "temperature", "response_format", "tools", "provider",
+    "reasoning_effort",
+}
+
+
+def test_a_request_without_tools_sends_only_known_keys_and_no_tools():
+    p, calls = provider([ok_body()])
+    p._routing = {"order": ["deepinfra"], "allow_fallbacks": False, "zdr": True}
+    req = Request(
+        messages=[Message("user", "hello")], max_output_tokens=512, temperature=0.0,
+        output_schema={"type": "object"}, reasoning_effort="medium",
+    )
+    asyncio.run(p.complete(req))
+    assert set(calls[0]) <= PAYLOAD_KEYS
+    assert "tools" not in calls[0]

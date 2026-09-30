@@ -18,7 +18,7 @@ from src.hub.embed import (
 from src.hub.retriever import DenseRetriever
 from src.hub.write import persist
 from src.mcp.models import GRANULAR_SCHEMAS
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import (
     CAPABILITIES,
     DEFAULT_SCHEMAS,
@@ -77,7 +77,7 @@ def dense_executor(conn, embed_provider: FakeEmbedProvider | None = None, **budg
         **({"max_steps": 10, "max_wall_s": 60.0, "max_tokens": 10_000, "max_usd": None} | budget_overrides)
     )
     ex = Executor(
-        run_id="run-1", providers={"embed": provider}, ledger=BudgetLedger(budget),
+        run_id="run-1", providers={"embed": provider}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0)),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=conn,
         retriever=DenseRetriever(conn, MODEL, doc_template_for(MODEL)),
     )
@@ -86,8 +86,7 @@ def dense_executor(conn, embed_provider: FakeEmbedProvider | None = None, **budg
 
 def test_worker_retrieve_and_granular_are_denied_model_embed():
     ex = Executor(run_id="r", providers={"embed": FakeEmbedProvider()}, ledger=BudgetLedger(
-        TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None)
-    ))
+        TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None), process=SpendCeiling(100.0)))
     for node in ("worker", "retrieve", "mcp.granular"):
         with pytest.raises(Denied) as excinfo:
             asyncio.run(ex.call(node, "model.embed", {"texts": ["q"]}))
@@ -139,7 +138,7 @@ def test_a_memo_hit_skips_the_embed_call_too(conn):
 
 def test_no_embed_provider_bound_is_embed_unavailable(conn):
     ex = Executor(
-        run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None)),
+        run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None), process=SpendCeiling(100.0)),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=conn,
         retriever=DenseRetriever(conn, MODEL, doc_template_for(MODEL)),
     )

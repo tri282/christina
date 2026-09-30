@@ -12,7 +12,7 @@ from typing import Self
 
 import pytest
 
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import CallFailed, Denied, Executor
 from src.providers import arxiv
 from src.providers.arxiv import ArxivFetcher, parse_target
@@ -178,7 +178,7 @@ def executor(operator_target: str) -> Executor:
     return Executor(
         run_id="r1",
         providers={},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=1000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=1000, max_usd=None), process=SpendCeiling(100.0)),
         fetcher=fetcher(),
         operator_target=operator_target,
     )

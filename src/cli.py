@@ -47,7 +47,7 @@ from src.mcp.consult import ConsultDeps, graph_knobs
 from src.mcp.consult import ask_hub as run_ask_hub
 from src.mcp.models import CONSULT_SCHEMAS, GRANULAR_SCHEMAS
 from src.mcp.server import serve as mcp_serve
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import (
     DEFAULT_SCHEMAS,
     CallFailed,
@@ -57,7 +57,7 @@ from src.mediation.executor import (
 )
 from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import build as build_wiring
-from src.mediation.wiring import build_embed_provider, is_arxiv_target
+from src.mediation.wiring import build_embed_provider, is_arxiv_target, spend_ceiling
 from src.prompts.registry import prompt_set_version
 from src.readiness import readiness
 from src.settings import Settings
@@ -112,6 +112,7 @@ def ingest(args: argparse.Namespace) -> int:
         rate_card_path=settings.rate_card_path,
         budget=budget,
         dry_run=args.dry_run,
+        rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
     )
     executor = wiring.executor
     # Written once, before the graph starts, and immutable thereafter: `decide()` allows a fetch
@@ -219,6 +220,7 @@ def consolidate(args: argparse.Namespace) -> int:
         tier_deep_authority_role=settings.tier_deep_authority_role,
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, budget=budget, dry_run=args.dry_run,
+        rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
     )
     executor = wiring.executor
     conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms)
@@ -301,6 +303,7 @@ def embed(args: argparse.Namespace) -> int:
     # Settings._dense_requires_embed_settings already refused a dense Settings missing any of these.
     assert settings.embed_model is not None and settings.embed_base_url is not None
     assert settings.embed_routing is not None and settings.embed_api_key is not None
+    assert settings.embed_rpd is not None
 
     budget = TrajectoryBudget(
         max_steps=args.max_steps, max_wall_s=args.max_wall_s,
@@ -315,13 +318,14 @@ def embed(args: argparse.Namespace) -> int:
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, budget=budget, dry_run=False,
         provider_routing=settings.provider_routing,
+        rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
     )
     executor = wiring.executor
     # The only provider this run ever calls; cheap/deep are wired but never dispatched (D155: no
     # node this run touches holds model.complete*).
     executor.providers["embed"] = build_embed_provider(
         embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,
-        embed_api_key=settings.embed_api_key.get_secret_value(),
+        embed_api_key=settings.embed_api_key.get_secret_value(), rpd=settings.embed_rpd,
         rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
     )
     executor.embed_routing = json.loads(settings.embed_routing)
@@ -463,6 +467,12 @@ def serve(args: argparse.Namespace) -> int:
             consult_missing = [name.strip() for name in str(exc).partition(":")[2].split(",") if name.strip()]
             logger.info("ask_hub unavailable: %s", exc)
 
+    # P9 Gap ruling 1: read by name, as the hub path is. Without it `Settings.from_env` above has
+    # already refused ask_hub naming it, and hub_status still answers.
+    process_max_usd_raw = os.environ.get("CHRISTINA_PROCESS_MAX_USD")
+    # The 0.0 is never charged: SESSION_BUDGET trips on max_steps=0 before any process charge.
+    process = spend_ceiling(float(process_max_usd_raw)) if process_max_usd_raw else SpendCeiling(0.0)
+
     ready = readiness(os.environ)
     conn = None
     if ready.hub.exists and ready.hub.matches:
@@ -476,7 +486,7 @@ def serve(args: argparse.Namespace) -> int:
 
     run_id = eval_run_id if eval_arm_b else new_run_id()
     executor = Executor(
-        run_id=run_id, providers={}, ledger=BudgetLedger(SESSION_BUDGET),
+        run_id=run_id, providers={}, ledger=BudgetLedger(SESSION_BUDGET, process=process),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS) | dict(CONSULT_SCHEMAS),
         hub_conn=conn, retriever=Fts5Retriever(conn) if conn is not None else None,
         retriever_limit=retriever_limit,
@@ -608,6 +618,7 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
         tier_deep_authority_role=settings.tier_deep_authority_role,
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, dry_run=False, budget=budget,
+        rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
     )
     executor = wiring.executor
     log_dir = Path(settings.hub_path).parent / "spawn-logs"
@@ -650,7 +661,7 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
         return 1
     executor.approved_targets = frozenset(approved)
     # The wall clock starts at the resume, not while the operator was reading.
-    executor.ledger = BudgetLedger(budget)
+    executor.ledger = BudgetLedger(budget, process=spend_ceiling(settings.process_max_usd))
 
     status = "failed"
     spawned: list[str] = []

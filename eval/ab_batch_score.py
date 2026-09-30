@@ -23,11 +23,12 @@ from eval.ab_score import (
     mechanical_row,
     score_arm_b,
 )
+from src.mediation.wiring import spend_ceiling
 
 SCORED_CLASSES = {"answer", "is_error", "timeout", "bound:turns", "unparseable_output"}
 
 
-async def main(*, work: Path, attempts_path: Path, set_path: Path, out: Path) -> None:
+async def main(*, work: Path, attempts_path: Path, set_path: Path, out: Path, process_max_usd: float) -> None:
     questions = {q["id"]: q for q in json.loads(set_path.read_text())}
     attempts = [json.loads(line) for line in attempts_path.read_text().splitlines() if line]
     final: dict[tuple[str, str], dict] = {}
@@ -54,7 +55,7 @@ async def main(*, work: Path, attempts_path: Path, set_path: Path, out: Path) ->
             continue
         if column == "B":
             if a["class"] == "answer":
-                scores = await score_arm_b(conn, a["run_id"])
+                scores = await score_arm_b(conn, a["run_id"], process=spend_ceiling(process_max_usd))
                 valid = sum(1 for s in scores if s.valid) if isinstance(scores, list) else 0
                 n_cites = len(scores) if isinstance(scores, list) else 0
             else:
@@ -129,9 +130,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--attempts", required=True, type=Path, help="attempts.jsonl for the batch")
     parser.add_argument("--set", required=True, type=Path, help="frozen question set (questions.json shape)")
     parser.add_argument("--out", required=True, type=Path, help="scores.json output path")
+    parser.add_argument("--process-max-usd", required=True, type=float, help="this process's spend ceiling (D176)")
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = _parse_args()
-    asyncio.run(main(work=args.work, attempts_path=args.attempts, set_path=args.set, out=args.out))
+    asyncio.run(main(work=args.work, attempts_path=args.attempts, set_path=args.set, out=args.out,
+                     process_max_usd=args.process_max_usd))

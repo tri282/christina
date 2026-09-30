@@ -71,3 +71,13 @@ export CHRISTINA_INGEST_MAX_STEPS=65
 export CHRISTINA_INGEST_MAX_WALL_S=1000
 export CHRISTINA_INGEST_MAX_TOKENS=225000
 export CHRISTINA_INGEST_MAX_USD=0.06
+
+# D176 (operator input 3, 2026-09-30, [estimate]): requests/day per quota scope and this process's
+# usd_notional ceiling. Values are for the operator shell (ingest/approve); a spawned ingest inherits
+# the approve shell's value (flagged R1). serve and the runner state their own (phase-9-build.md).
+export CHRISTINA_RPD_CHEAP=2000
+export CHRISTINA_RPD_DEEP=2000
+# Read only when CHRISTINA_RETRIEVER=dense (P9 Gap ruling 2).
+export CHRISTINA_EMBED_RPD=2000
+export CHRISTINA_DECIDE_RPD=2000
+export CHRISTINA_PROCESS_MAX_USD=0.25

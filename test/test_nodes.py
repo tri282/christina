@@ -16,7 +16,7 @@ from src.hub.read import verify_hub
 from src.hub.runs import start_run
 from src.ingest import nodes
 from src.ingest.state import RunState, Section
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import Executor
 from src.providers.fake import FakeProvider
 
@@ -251,7 +251,7 @@ def test_a_worker_records_what_it_proposed_and_anchors_it():
     ex = Executor(
         run_id="r1",
         providers={"cheap": FakeProvider(authority_role="system"), "deep": FakeProvider(authority_role="system")},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=30.0, max_tokens=100_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=30.0, max_tokens=100_000, max_usd=None), process=SpendCeiling(100.0)),
     )
     jobs = nodes.section_jobs(s, temperature=0.0, max_output_tokens=512)
     s.section_results = [asyncio.run(nodes.extract_section(job, ex)) for job in jobs]
@@ -292,7 +292,7 @@ def test_every_ingest_worker_call_is_system_then_fenced_data():
     provider = _RecordingFake()
     ex = Executor(
         run_id="r1", providers={"cheap": provider, "deep": provider},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=30.0, max_tokens=100_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=30.0, max_tokens=100_000, max_usd=None), process=SpendCeiling(100.0)),
     )
     job = nodes.section_jobs(_hostile_state(), temperature=0.0, max_output_tokens=512)[0]
     # What a checkpoint round-trip may hand back: the `(role, content)` tuples as lists.
@@ -317,7 +317,7 @@ def test_an_ingest_step_on_a_binding_without_a_system_role_is_stamped_degraded()
     adapter, calls = provider([ok_body(), ok_body("a summary")], authority_role="user")
     ex = Executor(
         run_id="r1", providers={"cheap": adapter, "deep": adapter},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=30.0, max_tokens=100_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=30.0, max_tokens=100_000, max_usd=None), process=SpendCeiling(100.0)),
     )
     job = nodes.section_jobs(_hostile_state(), temperature=0.0, max_output_tokens=512)[0]
     asyncio.run(nodes.extract_section(job, ex))

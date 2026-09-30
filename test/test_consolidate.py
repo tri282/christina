@@ -16,7 +16,7 @@ import pytest
 
 from src.ingest.consolidate import DigestUnparsed, consolidate
 from src.ingest.state import RunState
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import CallFailed, Denied, Executor
 from src.providers.contract import FREE, Capabilities, Response, TransportError, Usage
 from src.providers.fake import FAKE_CAPS
@@ -65,7 +65,7 @@ class ScriptedProvider:
 
 
 def _executor(provider, *, max_tokens: int = 200_000) -> Executor:
-    ledger = BudgetLedger(TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=max_tokens, max_usd=None))
+    ledger = BudgetLedger(TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=max_tokens, max_usd=None), process=SpendCeiling(100.0))
     return Executor(run_id="r1", providers={"cheap": provider, "deep": provider}, ledger=ledger)
 
 

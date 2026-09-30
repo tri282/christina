@@ -23,7 +23,7 @@ from src.consult.scorer import CITATION_SCORER_VERSION, CitationScore, score_cit
 from src.hub.models import RunStep
 from src.hub.runs import append_steps, get_run, get_steps
 from src.mcp.models import GRANULAR_SCHEMAS
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import DEFAULT_SCHEMAS, Executor
 
 #: D138's axis-definition stamp, written on every scored row. A definition change is a new version
@@ -109,7 +109,9 @@ def score_arm_a_or_single_pass(output: dict[str, Any]) -> list[CitationScore]:
     ]
 
 
-async def score_arm_b(hub_conn: sqlite3.Connection, run_id: str) -> list[CitationScore] | str:
+async def score_arm_b(
+    hub_conn: sqlite3.Connection, run_id: str, *, process: SpendCeiling,
+) -> list[CitationScore] | str:
     """Rebuilds the arm B run's issued set from `run.issued_ids` and scores its citations through a
     fresh `Executor` on the (already-open) snapshot connection, exactly D131's winner: `on_step`
     appends the scorer's own rows onto the arm B run (seq continues after `serve`'s), so `score` rows
@@ -132,7 +134,7 @@ async def score_arm_b(hub_conn: sqlite3.Connection, run_id: str) -> list[Citatio
         append_steps(hub_conn, [replace(step, seq=seq_base + step.seq)])
 
     executor = Executor(
-        run_id=run_id, providers={}, ledger=BudgetLedger(_ZERO_BUDGET),
+        run_id=run_id, providers={}, ledger=BudgetLedger(_ZERO_BUDGET, process=process),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=hub_conn,
         issued_ids=issued,
     )

@@ -71,14 +71,14 @@ def test_run_batch_is_sequential_and_returns_one_run_id_per_question(monkeypatch
     # Two questions need two independent scripted providers - install fresh ones per call by
     # wrapping build_wiring so it re-scripts on every invocation.
     from src.mcp import consult as mcp_consult
-    from src.mediation.budget import BudgetLedger
+    from src.mediation.budget import BudgetLedger, SpendCeiling
     from src.mediation.executor import Executor
     from src.mediation.wiring import Wiring
 
     def fake_build(*, run_id, budget, **_ignored):
         cheap, deep = _cheap_and_deep()
         return Wiring(
-            executor=Executor(run_id=run_id, providers={"cheap": cheap, "deep": deep}, ledger=BudgetLedger(budget)),
+            executor=Executor(run_id=run_id, providers={"cheap": cheap, "deep": deep}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0))),
             rate_card="test-rate-card", provider_name="fake",
         )
 

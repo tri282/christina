@@ -48,6 +48,17 @@ export CHRISTINA_INGEST_MAX_WALL_S=1000
 export CHRISTINA_INGEST_MAX_TOKENS=225000
 export CHRISTINA_INGEST_MAX_USD=0.06
 
+# D176 (operator input 3, 2026-09-30, [estimate]): requests/day per quota scope and this process's
+# usd_notional ceiling. Values are for the operator shell (ingest/approve); a spawned ingest inherits
+# the approve shell's value (flagged R1). serve and the runner state their own (phase-9-build.md).
+# Cheap and deep are one scope here (both Sonnet), so the two rpd values must be equal (D174).
+export CHRISTINA_RPD_CHEAP=2000
+export CHRISTINA_RPD_DEEP=2000
+# Read only when CHRISTINA_RETRIEVER=dense (P9 Gap ruling 2).
+export CHRISTINA_EMBED_RPD=2000
+export CHRISTINA_DECIDE_RPD=2000
+export CHRISTINA_PROCESS_MAX_USD=0.25
+
 # The Sonnet column stays on FTS5 (A1: Sonnet x dense is out of P8). The embed_* fields below are
 # read only when CHRISTINA_RETRIEVER=dense (index Gap 2).
 export CHRISTINA_RETRIEVER=fts5

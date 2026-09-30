@@ -18,7 +18,7 @@ from src.hub.runs import start_run
 from src.ingest import nodes
 from src.ingest.graph import run_ingest
 from src.ingest.state import RunState
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import Executor
 from src.providers.fake import FakeProvider
 
@@ -127,7 +127,7 @@ def test_full_graph_run_at_consolidate_entry_leaves_the_spine_untouched(conn, tm
     provider = FakeProvider(authority_role="system")
     executor = Executor(
         run_id="g1", providers={"cheap": provider, "deep": provider},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=200_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=200_000, max_usd=None), process=SpendCeiling(100.0)),
     )
     start_run(conn, run_id="g1", kind="ingest", target=f"paper:{paper_id}", config_version="c1",
               prompt_set_version="p1", code_rev="abc")

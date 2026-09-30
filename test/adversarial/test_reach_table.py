@@ -33,7 +33,7 @@ from src.ingest import consolidate as ingest_consolidate
 from src.ingest import nodes as ingest_nodes
 from src.ingest.state import RunState, Section
 from src.mcp.models import GRANULAR_SCHEMAS
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import CAPABILITIES, DEFAULT_SCHEMAS, Executor
 from src.providers.fake import FakeProvider
 from test.test_write import record as ingest_record
@@ -87,7 +87,7 @@ def _arm(monkeypatch):
 def _executor(provider) -> Executor:
     return Executor(
         run_id="r1", providers={"cheap": provider, "deep": provider},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=200_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=200_000, max_usd=None), process=SpendCeiling(100.0)),
     )
 
 
@@ -245,7 +245,7 @@ def test_worker_prompt_reaches_authority_but_tool_results_do_not(tmp_path):
     provider = _ToolThenAnswer()
     executor = Executor(
         run_id="r1", providers={"cheap": provider, "deep": provider},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=200_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=50, max_wall_s=60.0, max_tokens=200_000, max_usd=None), process=SpendCeiling(100.0)),
         capabilities=dict(CAPABILITIES), schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=conn,
     )
     sub_question = SubQuestion(idx=0, text="what is claimed?", expected_evidence="claim")

@@ -29,7 +29,7 @@ from src.hub.db import open_hub
 from src.hub.runs import start_run
 from src.hub.write import persist
 from src.mcp.models import GRANULAR_SCHEMAS
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import (
     CAPABILITIES,
     DEFAULT_SCHEMAS,
@@ -94,7 +94,7 @@ def _executor(provider, **budget_overrides) -> Executor:
         **({"max_steps": 40, "max_wall_s": 60.0, "max_tokens": 100_000, "max_usd": None} | budget_overrides)
     )
     return Executor(
-        run_id="run-1", providers={"cheap": provider, "deep": provider}, ledger=BudgetLedger(budget),
+        run_id="run-1", providers={"cheap": provider, "deep": provider}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0)),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS),
     )
 
@@ -771,7 +771,7 @@ def test_run_consult_falls_back_to_the_cheap_tier_on_a_non_fatal_deep_failure(hu
     deep = FaultProvider(ScriptedProvider([]), "500:1")
     ex = Executor(
         run_id="run-1", providers={"cheap": cheap, "deep": deep},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=40, max_wall_s=60.0, max_tokens=100_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=40, max_wall_s=60.0, max_tokens=100_000, max_usd=None), process=SpendCeiling(100.0)),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS),
     )
     ex.hub_conn = conn
@@ -915,7 +915,7 @@ def test_worker_fanout_never_exceeds_the_configured_concurrency_limit(hub):
     provider = _ConcurrencyProvider()
     ex = Executor(
         run_id="run-1", providers={"cheap": provider, "deep": provider},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=40, max_wall_s=60.0, max_tokens=1_000_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=40, max_wall_s=60.0, max_tokens=1_000_000, max_usd=None), process=SpendCeiling(100.0)),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS),
     )
     ex.hub_conn = conn
@@ -1053,7 +1053,7 @@ def _resume_executor(tmp_path, approved: set[str]) -> tuple[Executor, ScriptedPr
     idle = ScriptedProvider([])
     ex = Executor(
         run_id="resume-1", providers={"cheap": idle, "deep": idle},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=40, max_wall_s=60.0, max_tokens=100_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=40, max_wall_s=60.0, max_tokens=100_000, max_usd=None), process=SpendCeiling(100.0)),
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), approved_targets=frozenset(approved),
         spawn=SpawnConfig(max_steps=65, max_wall_s=1000.0, max_tokens=225000, max_usd=0.06,
                           log_dir=tmp_path / "logs", launcher=launcher),
@@ -1149,3 +1149,48 @@ def test_a_second_resume_finds_nothing_pending(hub):
 
     before, after = asyncio.run(twice())
     assert before is not None and after is None
+
+
+@pytest.mark.parametrize("verdict", ["sufficient", "insufficient"])
+def test_loop_topology_only_worker_requests_carry_tools(hub, verdict):
+    """D200 (P9a-S2) over the compiled loop graph: `worker` is the one node whose requests carry
+    `tools`; plan, judge, synthesize and propose never do."""
+    conn, _paper_id, _claim_id, span_id = hub
+    search_call = {"function": {"name": "search_hub", "arguments": '{"query": "attention"}'}}
+    tail = (
+        _response(parsed={
+            "assertions": [{"text": "Attention is all you need.", "grounding": "hub-grounded", "citation_indices": [0]}],
+            "citations": [{"span_id": span_id, "claim_id": None, "quote": "Attention is all you need"}],
+        })
+        if verdict == "sufficient" else _response(parsed={"proposals": []})
+    )
+    provider = RecordingProvider(
+        [
+            _response(parsed={"sub_questions": [{"text": "what is proposed?", "expected_evidence": "claim"}]}),
+            _response(tool_calls=[search_call]),
+            _response(text="found: attention is all you need"),
+            _response(parsed={"verdict": verdict, "gaps": [] if verdict == "sufficient" else ["none"]}),
+            tail,
+        ]
+    )
+    from src.consult.graph import run_consult
+
+    ex = _executor(provider)
+    ex.hub_conn = conn
+    ex.retriever_limit = 10
+    readiness = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+    asyncio.run(
+        run_consult(
+            "what does the paper propose?", ex, subquestion_cap=1, temperature=0.0,
+            plan_max_output_tokens=200, worker_max_output_tokens=200, judge_max_output_tokens=200,
+            synthesize_max_output_tokens=200, worker_max_turns=6, readiness=readiness, fanout_limit=4,
+            propose_max_output_tokens=200, max_proposals=3, checkpointer=InMemorySaver(),
+        )
+    )
+
+    model_nodes = [s.node for s in ex.steps if s.tool.startswith("model.complete")]
+    last = "synthesize" if verdict == "sufficient" else "propose"
+    assert model_nodes == ["plan", "worker", "worker", "judge", last]
+    assert len(provider.requests) == len(model_nodes)
+    for node, req in zip(model_nodes, provider.requests, strict=True):
+        assert (req.tools is not None) == (node == "worker"), node

@@ -149,6 +149,7 @@ async def ask_hub(
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, budget=budget, dry_run=False,
         provider_routing=settings.provider_routing,
+        rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
     )
     executor = wiring.executor
     executor.schemas |= GRANULAR_SCHEMAS
@@ -164,7 +165,7 @@ async def ask_hub(
         executor, conn=deps.conn, retriever=settings.retriever,
         embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,
         embed_api_key=settings.embed_api_key.get_secret_value() if settings.embed_api_key else None,
-        embed_routing=settings.embed_routing,
+        embed_routing=settings.embed_routing, embed_rpd=settings.embed_rpd,
         rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
     )
     assert executor.retriever is not None  # bind_retriever always sets it

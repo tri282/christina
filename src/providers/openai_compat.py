@@ -123,11 +123,11 @@ class OpenAICompatProvider:
             payload["reasoning_effort"] = req.reasoning_effort
 
         estimated_tokens = self._estimate_tokens(messages) + req.max_output_tokens
-        await self._limiter.acquire(estimated_tokens)
+        entry = await self._limiter.acquire(estimated_tokens)
 
         body = await self._post_with_retry("/chat/completions", payload)
         usage = self._usage(body)
-        self._limiter.true_up(usage.total_tokens)
+        self._limiter.true_up(entry, usage.total_tokens)
 
         choice = body["choices"][0]
         text = choice["message"].get("content") or ""
@@ -151,13 +151,13 @@ class OpenAICompatProvider:
     async def embed(self, texts: list[str], *, routing: dict[str, Any] | None = None) -> Embeddings:
         """`/embeddings` for a batch, in input order. Offline index builds only (P6-F2, G23).
         `routing` is a router's upstream-preference object (OpenRouter `provider`), sent as is."""
-        await self._limiter.acquire(sum(len(t) for t in texts) // _CHARS_PER_TOKEN)
+        entry = await self._limiter.acquire(sum(len(t) for t in texts) // _CHARS_PER_TOKEN)
         payload: dict[str, Any] = {"model": self.model, "input": texts}
         if routing is not None:
             payload["provider"] = routing
         body = await self._post_with_retry("/embeddings", payload)
         usage = self._usage(body)
-        self._limiter.true_up(usage.total_tokens)
+        self._limiter.true_up(entry, usage.total_tokens)
         data = sorted(body["data"], key=lambda d: d.get("index", 0))  # stable: no index keeps wire order
         if len(data) != len(texts):
             raise TransportError(f"{self.name} returned {len(data)} embeddings for {len(texts)} inputs")
@@ -167,7 +167,7 @@ class OpenAICompatProvider:
         """OpenRouter's decision endpoint (D173, `jev-auditor.md` step 1): `state` is the data, each
         question carries its own `instructions`; answers are typed values, never text. The
         binding's routing object is sent as `provider`, as `complete()` does."""
-        await self._limiter.acquire(len(state) // _CHARS_PER_TOKEN)
+        entry = await self._limiter.acquire(len(state) // _CHARS_PER_TOKEN)
         payload: dict[str, Any] = {"model": self.model, "state": state, "questions": questions}
         if self._routing is not None:
             payload["provider"] = self._routing
@@ -182,7 +182,7 @@ class OpenAICompatProvider:
             ),
             estimated=not raw,
         )
-        self._limiter.true_up(usage.total_tokens)
+        self._limiter.true_up(entry, usage.total_tokens)
         answers = body.get("answers")
         if not isinstance(answers, dict) or set(answers) != set(questions):
             raise TransportError(f"{self.name} returned answers for {sorted(answers or {})}, asked {sorted(questions)}")

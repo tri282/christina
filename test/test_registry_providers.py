@@ -71,3 +71,31 @@ def test_a_degradation_is_returned_rather_than_raised():
     bound = provider(Binding(**{**CHEAP.__dict__, "authority_role": "user"}))
     found = check_needs({"extract": ("cheap", Needs(authority_turn=True))}, {"cheap": bound})
     assert found == ["extract:no_system_role"]
+
+
+# --- D174: one limiter per quota scope per process -------------------------------------------------
+
+def test_two_builds_of_one_binding_share_one_limiter():
+    assert provider()._limiter is provider()._limiter
+
+
+def test_a_rebind_with_a_different_rpd_raises_naming_the_scope():
+    provider()
+    with pytest.raises(CapabilityMismatch, match=r"quota scope \('groq', 'openai/gpt-oss-20b'\)"):
+        provider(Binding(**{**CHEAP.__dict__, "rpd": 999}))
+
+
+def test_cheap_and_deep_on_one_model_with_different_rpd_raise():
+    """The `env.openrouter.example.sh` Sonnet/Sonnet case: one scope, one number (D174 attack)."""
+    from src.mediation.budget import TrajectoryBudget
+    from src.mediation.wiring import build
+
+    with pytest.raises(CapabilityMismatch, match="claude-sonnet-5"):
+        build(
+            run_id="r1", provider="openrouter", tier_cheap_model="anthropic/claude-sonnet-5",
+            tier_deep_model="anthropic/claude-sonnet-5", tier_cheap_authority_role="system",
+            tier_deep_authority_role="system", base_url="https://openrouter.ai/api/v1", api_key="k",
+            user_agent="christina/0.1", rate_card_path="pricing/2026-09-28.json",
+            budget=TrajectoryBudget(max_steps=1, max_wall_s=1.0, max_tokens=1, max_usd=None), dry_run=False,
+            rpd_cheap=2_000, rpd_deep=1_000, process_max_usd=0.25,
+        )

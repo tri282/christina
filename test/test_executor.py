@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.decide import CHECKS_APPLIED
 from src.mediation.executor import (
     CAPABILITIES,
@@ -76,7 +76,7 @@ def executor(provider: FakeProvider | None = None, **budget_overrides) -> tuple[
     budget = TrajectoryBudget(
         **({"max_steps": 10, "max_wall_s": 60.0, "max_tokens": 10_000, "max_usd": None} | budget_overrides)
     )
-    return Executor(run_id="run-1", providers={"cheap": p, "deep": p}, ledger=BudgetLedger(budget)), p
+    return Executor(run_id="run-1", providers={"cheap": p, "deep": p}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0))), p
 
 
 #: What a node passes: a description of the call, never a provider Request. The executor shapes it,
@@ -153,10 +153,23 @@ def test_a_provider_failure_settles_at_the_reservation_and_marks_the_usage_estim
     assert ex.ledger.tokens > 0
 
 
+class _PricedEstimateUnpricedActual(FakeProvider):
+    def estimate_notional(self, req: Request) -> float | None:
+        return 0.001
+
+
 def test_an_unpriced_call_reports_no_notional_rather_than_zero():
-    ex, _ = executor(FakeProvider(cost=UNPRICED))
+    ex, _ = executor(_PricedEstimateUnpricedActual(cost=UNPRICED))
     call(ex)
     assert ex.steps[0].usd_notional is None
+
+
+def test_an_unpriced_estimate_is_denied_by_the_process_ceiling_without_a_run_ceiling():
+    """D176: the process ceiling is always set, so the ledger's unpriced trip always applies."""
+    ex, provider = executor(FakeProvider(cost=UNPRICED))
+    with pytest.raises(Denied, match="unpriced"):
+        call(ex)
+    assert provider.calls == 0
 
 
 def test_a_priced_call_passes_a_max_usd_ceiling_it_fits_under():
@@ -414,7 +427,7 @@ def _spawn_executor(tmp_path: Path, *, approved, max_usd=0.06, max_steps=40) -> 
     launcher = _FakeLauncher()
     ex = Executor(
         run_id="resume-1", providers={},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=max_steps, max_wall_s=60.0, max_tokens=0, max_usd=0.05)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=max_steps, max_wall_s=60.0, max_tokens=0, max_usd=0.05), process=SpendCeiling(100.0)),
         approved_targets=approved,
         spawn=SpawnConfig(max_steps=65, max_wall_s=1000.0, max_tokens=225000, max_usd=max_usd,
                           log_dir=tmp_path / "logs", launcher=launcher),
@@ -423,7 +436,7 @@ def _spawn_executor(tmp_path: Path, *, approved, max_usd=0.06, max_steps=40) -> 
 
 
 def test_approve_returns_needs_approval_with_a_row_instead_of_raising():
-    ex = Executor(run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(1, 1.0, 1, None)))
+    ex = Executor(run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(1, 1.0, 1, None), process=SpendCeiling(100.0)))
     decision = asyncio.run(ex.call("approve", "approve", {"targets": ["1706.03762"]}))
     assert decision.decision == "needs_approval"
     assert [(s.node, s.tool, s.decision) for s in ex.steps] == [("approve", "approve", "needs_approval")]
@@ -469,7 +482,7 @@ def test_a_spawn_over_the_step_ceiling_is_a_budget_denial(tmp_path):
 
 
 def test_a_spawn_with_no_spawner_bound_fails_with_a_row():
-    ex = Executor(run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(1, 1.0, 1, None)),
+    ex = Executor(run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(1, 1.0, 1, None), process=SpendCeiling(100.0)),
                   approved_targets=frozenset({"1706.03762"}))
     with pytest.raises(CallFailed):
         asyncio.run(ex.call("spawn", "ingest.spawn", {"target": "1706.03762"}))

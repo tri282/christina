@@ -47,7 +47,8 @@ def test_last_attempt_per_qid_column_wins(tmp_path, full_hub):  # noqa: F811
 
     out = tmp_path / "scores.json"
     asyncio.run(
-        main(work=tmp_path / "hub.db", attempts_path=attempts, set_path=_write_set(tmp_path), out=out)
+        main(work=tmp_path / "hub.db", attempts_path=attempts, set_path=_write_set(tmp_path), out=out,
+             process_max_usd=0.25)
     )
 
     rows = json.loads(out.read_text())["rows"]
@@ -85,7 +86,7 @@ def test_non_scored_class_carries_scored_false(tmp_path, full_hub):  # noqa: F81
     asyncio.run(
         main(
             work=tmp_path / "hub.db", attempts_path=attempts,
-            set_path=_write_set(tmp_path, (QUESTION, QUESTION_2)), out=out,
+            set_path=_write_set(tmp_path, (QUESTION, QUESTION_2)), out=out, process_max_usd=0.25,
         )
     )
 

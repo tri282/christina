@@ -14,7 +14,7 @@ from src.hub.write import persist
 from src.ingest.anchor import ANCHOR_RULES_VERSION
 from src.mcp import consult as mcp_consult
 from src.mcp.models import CONSULT_SCHEMAS
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import (
     CAPABILITIES,
     DEFAULT_SCHEMAS,
@@ -39,6 +39,7 @@ ENV = {
     "consult_max_proposals": 3, "checkpoint_path": ":memory:",
     "provider_routing": "", "retriever": "fts5",
     "embed_model": None, "embed_base_url": None, "embed_routing": None, "embed_api_key": None,
+    "embed_rpd": None, "rpd_cheap": 2000, "rpd_deep": 2000, "decide_rpd": 2000, "process_max_usd": 0.25,
 }
 
 
@@ -91,7 +92,7 @@ def _install_fake_wiring(monkeypatch, *, cheap, deep) -> None:
 
     def fake_build(*, run_id, budget, **_ignored):
         return Wiring(
-            executor=Executor(run_id=run_id, providers={"cheap": cheap, "deep": deep}, ledger=BudgetLedger(budget)),
+            executor=Executor(run_id=run_id, providers={"cheap": cheap, "deep": deep}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0))),
             rate_card="test-rate-card", provider_name="fake",
         )
 
@@ -99,7 +100,7 @@ def _install_fake_wiring(monkeypatch, *, cheap, deep) -> None:
 
 
 def _session_executor(consult_handler) -> Executor:
-    ledger = BudgetLedger(TrajectoryBudget(max_steps=0, max_wall_s=0.0, max_tokens=0, max_usd=0.0))
+    ledger = BudgetLedger(TrajectoryBudget(max_steps=0, max_wall_s=0.0, max_tokens=0, max_usd=0.0), process=SpendCeiling(100.0))
     return Executor(
         run_id="session-1", providers={}, ledger=ledger,
         schemas=dict(DEFAULT_SCHEMAS) | dict(CONSULT_SCHEMAS),
@@ -448,3 +449,30 @@ def test_single_pass_and_plan_driven_together_are_refused_before_any_run_opens(m
     with pytest.raises(ValueError, match="mutually exclusive"):
         asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps, single_pass=True, plan_driven=True))
     assert not conn.execute("SELECT 1 FROM run WHERE kind = 'consult'").fetchall()
+
+
+def test_two_ask_hub_calls_in_one_process_share_one_window(monkeypatch, hub):
+    """D174: the second consult's builds reuse the first's limiters, so `requests_today` carries
+    over. The HTTP layer is faked; the adapters, limiters and wiring are the real ones."""
+    from src.providers.openai_compat import OpenAICompatProvider
+    from src.providers.registry import _LIMITERS
+
+    posts: list[str] = []
+
+    def fake_post(self, path, payload):
+        posts.append(path)
+        return {"choices": [{"message": {"content": ""}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
+
+    monkeypatch.setattr(OpenAICompatProvider, "_post", fake_post)
+    settings = _FakeSettings(tier_cheap_model="openai/gpt-oss-20b", tier_deep_model="openai/gpt-oss-120b")
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=hub, session_run_id=None, code_rev="x")
+
+    asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+    first = dict(_LIMITERS)
+    after_first = sum(limiter.requests_today for limiter in first.values())
+    asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+
+    assert 0 < after_first < len(posts)
+    assert _LIMITERS == first and all(_LIMITERS[k] is first[k] for k in first)
+    assert sum(limiter.requests_today for limiter in _LIMITERS.values()) == len(posts)

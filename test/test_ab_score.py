@@ -26,6 +26,7 @@ from eval.ab_score import (
 )
 from src.hub.models import RunStep
 from src.hub.runs import append_steps, get_run, set_issued_ids, start_run
+from src.mediation.budget import SpendCeiling
 from test.test_mcp_consult import full_hub  # noqa: F401
 
 VERSIONS = {"config_version": "c1", "prompt_set_version": "n/a", "code_rev": "abc123"}
@@ -39,7 +40,7 @@ def test_unissued_real_span_is_deny_identity_row(full_hub):  # noqa: F811
     conn.execute("UPDATE run SET output_json = ? WHERE id = 'armb-1'", (json.dumps(output),))
     conn.commit()
 
-    scores = asyncio.run(score_arm_b(conn, "armb-1"))
+    scores = asyncio.run(score_arm_b(conn, "armb-1", process=SpendCeiling(100.0)))
 
     assert len(scores) == 1
     assert (scores[0].issued, scores[0].invalid_reason, scores[0].valid) == (False, "deny:identity", False)
@@ -56,7 +57,7 @@ def test_issued_span_scores_like_arm_a(full_hub):  # noqa: F811
     conn.execute("UPDATE run SET output_json = ? WHERE id = 'armb-2'", (json.dumps(output),))
     conn.commit()
 
-    scores = asyncio.run(score_arm_b(conn, "armb-2"))
+    scores = asyncio.run(score_arm_b(conn, "armb-2", process=SpendCeiling(100.0)))
 
     assert len(scores) == 1
     score = scores[0]
@@ -67,7 +68,7 @@ def test_issued_ids_null_is_not_computed_never_a_two_term_valid(full_hub):  # no
     conn, *_ = full_hub
     start_run(conn, run_id="armb-3", kind="eval", target="question:x", eval_arm="B", **VERSIONS)
     # issued_ids left NULL: a hard-killed serve (D131 residual).
-    assert asyncio.run(score_arm_b(conn, "armb-3")) == NOT_COMPUTED
+    assert asyncio.run(score_arm_b(conn, "armb-3", process=SpendCeiling(100.0))) == NOT_COMPUTED
 
 
 def test_score_arm_a_reads_the_already_scored_citations_back():
@@ -291,7 +292,7 @@ def test_arm_b_score_rows_continue_after_serves_steps(full_hub):  # noqa: F811
         {"citations": [{"span_id": span_id, "claim_id": None, "quote": "x"}]}),))
     conn.commit()
 
-    asyncio.run(score_arm_b(conn, "armb-seq"))
+    asyncio.run(score_arm_b(conn, "armb-seq", process=SpendCeiling(100.0)))
     seqs = [r[0] for r in conn.execute("SELECT seq FROM run_step WHERE run_id = 'armb-seq' ORDER BY seq")]
     assert seqs[:2] == [1, 2]
     assert len(seqs) > 2 and seqs == sorted(set(seqs))

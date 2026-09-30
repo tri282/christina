@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.providers.contract import AuthorityRole, Capabilities, ModelProvider, Needs
-from src.providers.limits import RateLimiter
+from src.providers.limits import RateLimiter, quota_scope
 from src.providers.openai_compat import OpenAICompatProvider
 from src.providers.pricing import RateCard
 
@@ -92,13 +92,12 @@ OPENROUTER_CAPS: dict[str, Capabilities] = {
     "typesafe/jev-1.13": OPENROUTER_DECIDE_CAPS,
 }
 
-#: Per-model (rpm, tpm, rpd), OpenRouter's own published/accepted ceilings (D161, D37) - a model
-#: absent here cannot be bound.
-OPENROUTER_LIMITS: dict[str, tuple[int, int, int]] = {
-    "qwen/qwen3-embedding-8b": (60, 200_000, 200),  # A5 Q11, operator-accepted 2026-09-28
-    "anthropic/claude-sonnet-5": (30, 400_000, 200),  # A5 Q11; id read from the catalogue (P8-F5)
-    # D173 [reasoned]: no published per-model limit; sized for one 208-call audit run per limiter.
-    "typesafe/jev-1.13": (60, 200_000, 1_000),
+#: Per-model (rpm, tpm), OpenRouter's own published/accepted ceilings (D161, D37) - a model absent
+#: here cannot be bound. `rpd` is stated per process in env (D176).
+OPENROUTER_LIMITS: dict[str, tuple[int, int]] = {
+    "qwen/qwen3-embedding-8b": (60, 200_000),  # A5 Q11, operator-accepted 2026-09-28
+    "anthropic/claude-sonnet-5": (30, 400_000),  # A5 Q11; id read from the catalogue (P8-F5)
+    "typesafe/jev-1.13": (60, 200_000),  # D173 [reasoned]: no published per-model limit
 }
 
 
@@ -117,13 +116,13 @@ def baseten_limits(model: str) -> tuple[int, int]:
         ) from None
 
 
-def openrouter_limits(model: str) -> tuple[int, int, int]:
-    """(rpm, tpm, rpd) for an OpenRouter model, or a refusal naming what has to be read first."""
+def openrouter_limits(model: str) -> tuple[int, int]:
+    """(rpm, tpm) for an OpenRouter model, or a refusal naming what has to be read first."""
     try:
         return OPENROUTER_LIMITS[model]
     except KeyError:
         raise CapabilityMismatch(
-            f"no published rpm/tpm/rpd for openrouter model {model!r}; read the OpenRouter catalogue "
+            f"no published rpm/tpm for openrouter model {model!r}; read the OpenRouter catalogue "
             "and add a row to OPENROUTER_LIMITS before binding it"
         ) from None
 
@@ -151,6 +150,29 @@ class Binding:
     routing: dict[str, Any] | None = None
 
 
+#: One limiter per quota scope per process (D174): every build of a scope shares its window.
+_LIMITERS: dict[tuple[str, str], RateLimiter] = {}
+
+
+def _limiter_for(binding: Binding) -> RateLimiter:
+    scope = quota_scope(binding.provider, binding.model)
+    want = (binding.rpm, binding.tpm, binding.rpd, binding.bills_reservation)
+    have = _LIMITERS.get(scope)
+    if have is None:
+        _LIMITERS[scope] = have = RateLimiter(rpm=want[0], tpm=want[1], rpd=want[2], bills_reservation=want[3])
+    elif (have.rpm, have.tpm, have.rpd, have.bills_reservation) != want:
+        raise CapabilityMismatch(
+            f"quota scope {scope} already bound with rpm/tpm/rpd/bills "
+            f"{(have.rpm, have.tpm, have.rpd, have.bills_reservation)}, not {want}"
+        )
+    return have
+
+
+def reset_limiters() -> None:
+    """Tests only: forget every process limiter."""
+    _LIMITERS.clear()
+
+
 def build_provider(
     binding: Binding,
     *,
@@ -167,10 +189,7 @@ def build_provider(
         api_key=api_key,
         caps=binding.caps,
         authority_role=binding.authority_role,
-        limiter=RateLimiter(
-            rpm=binding.rpm, tpm=binding.tpm, rpd=binding.rpd,
-            bills_reservation=binding.bills_reservation,
-        ),
+        limiter=_limiter_for(binding),
         rate_card=rate_card,
         user_agent=user_agent,
         timeout_s=timeout_s,

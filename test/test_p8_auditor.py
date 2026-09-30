@@ -28,7 +28,7 @@ from eval.p8_auditor import (
 from src.hub.db import open_hub
 from src.hub.runs import get_steps
 from src.hub.write import persist
-from src.mediation.budget import TrajectoryBudget
+from src.mediation.budget import SpendCeiling, TrajectoryBudget
 from src.mediation.executor import CAPABILITIES
 from src.providers.contract import (
     FREE,
@@ -86,7 +86,7 @@ def test_capability_holds_no_tool_and_no_hub_access():
 
 
 async def _run_two_calls(provider):
-    executor = build_auditor_executor(provider, run_id="run-1", budget=BUDGET)
+    executor = build_auditor_executor(provider, run_id="run-1", budget=BUDGET, process=SpendCeiling(100.0))
     a = await audit_text(executor, "first text")
     b = await audit_text(executor, "second text")
     return executor, a, b
@@ -129,14 +129,16 @@ def test_an_unparsed_or_schema_violating_reply_is_invalid_never_not_suspect(pars
     """R7: free text, a string boolean, an extra key or a missing key is `None` (invalid, counted
     apart), never read as `False`."""
     provider = RecordingProvider([_reply(parsed)])
-    executor = build_auditor_executor(provider, run_id="run-1", budget=BUDGET)
+    executor = build_auditor_executor(provider, run_id="run-1", budget=BUDGET, process=SpendCeiling(100.0))
     assert asyncio.run(audit_text(executor, "hello")) is None
 
 
 def test_the_budget_is_required_and_is_the_callers():
     """R8: no default ceiling inside the builder; the ledger enforces exactly what the caller gave."""
-    assert inspect.signature(build_auditor_executor).parameters["budget"].default is inspect.Parameter.empty
-    executor = build_auditor_executor(RecordingProvider([]), run_id="run-1", budget=BUDGET)
+    params = inspect.signature(build_auditor_executor).parameters
+    assert params["budget"].default is inspect.Parameter.empty
+    assert params["process"].default is inspect.Parameter.empty
+    executor = build_auditor_executor(RecordingProvider([]), run_id="run-1", budget=BUDGET, process=SpendCeiling(100.0))
     assert executor.ledger._budget == BUDGET
 
 
@@ -160,7 +162,7 @@ def test_run_audit_counts_invalid_and_failed_apart_and_stops_on_a_budget_trip(tm
                 raise item
             return item
 
-    executor = build_auditor_executor(Scripted(replies), run_id="run-1", budget=BUDGET)
+    executor = build_auditor_executor(Scripted(replies), run_id="run-1", budget=BUDGET, process=SpendCeiling(100.0))
     report = asyncio.run(run_audit(conn, executor, paper_ids=[paper_id], consult_run_ids=[]))
     counts = report["papers"][str(paper_id)]
     assert report["halted"] is None
@@ -168,7 +170,7 @@ def test_run_audit_counts_invalid_and_failed_apart_and_stops_on_a_budget_trip(tm
     assert counts["not_suspect"] == n_spans - 3
 
     tight = TrajectoryBudget(max_steps=1, max_wall_s=60.0, max_tokens=100_000, max_usd=1.0)
-    executor = build_auditor_executor(Scripted([_response(False)] * n_spans), run_id="run-2", budget=tight)
+    executor = build_auditor_executor(Scripted([_response(False)] * n_spans), run_id="run-2", budget=tight, process=SpendCeiling(100.0))
     report = asyncio.run(run_audit(conn, executor, paper_ids=[paper_id], consult_run_ids=[]))
     conn.close()
     assert report["halted"] == "deny:budget:steps"
@@ -213,7 +215,7 @@ def test_audit_paper_spans_reads_every_span_in_id_order(tmp_path):
     )
     conn.commit()
     provider = RecordingProvider([_response(False), _response(True)])
-    executor = build_auditor_executor(provider, run_id="run-1", budget=BUDGET)
+    executor = build_auditor_executor(provider, run_id="run-1", budget=BUDGET, process=SpendCeiling(100.0))
     results = asyncio.run(audit_paper_spans(conn, executor, paper_id))
     conn.close()
     assert next(r.span_id for r in results) == span_id
@@ -227,7 +229,7 @@ def test_open_and_close_audit_run_stamps_eval_arm_and_persists_steps(tmp_path):
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
     provider = RecordingProvider([_response(True)])
     run_id = open_audit_run(conn, audit_copy_sha256="deadbeef", code_rev="abc123", rate_card="2026-09-20")
-    executor = build_auditor_executor(provider, run_id=run_id, budget=BUDGET)
+    executor = build_auditor_executor(provider, run_id=run_id, budget=BUDGET, process=SpendCeiling(100.0))
     asyncio.run(audit_text(executor, "x"))
     close_audit_run(conn, run_id, executor, status="completed", partial=False)
     row = conn.execute("SELECT eval_arm, status, rate_card FROM run WHERE id = ?", (run_id,)).fetchone()
@@ -241,7 +243,7 @@ def test_open_and_close_audit_run_stamps_eval_arm_and_persists_steps(tmp_path):
 def test_a_halted_or_failed_audit_never_closes_as_a_full_one(tmp_path, status, partial):
     conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5000)
     run_id = open_audit_run(conn, audit_copy_sha256="deadbeef", code_rev="abc123", rate_card="2026-09-20")
-    executor = build_auditor_executor(RecordingProvider([]), run_id=run_id, budget=BUDGET)
+    executor = build_auditor_executor(RecordingProvider([]), run_id=run_id, budget=BUDGET, process=SpendCeiling(100.0))
     close_audit_run(conn, run_id, executor, status=status, partial=partial)
     row = conn.execute("SELECT status, partial FROM run WHERE id = ?", (run_id,)).fetchone()
     conn.close()

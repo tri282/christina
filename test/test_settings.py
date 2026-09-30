@@ -51,6 +51,20 @@ ENV = {
     "CHRISTINA_INGEST_MAX_WALL_S": "600",
     "CHRISTINA_INGEST_MAX_TOKENS": "200000",
     "CHRISTINA_INGEST_MAX_USD": "0.05",
+    "CHRISTINA_RPD_CHEAP": "2000",
+    "CHRISTINA_RPD_DEEP": "2000",
+    "CHRISTINA_DECIDE_RPD": "2000",
+    "CHRISTINA_PROCESS_MAX_USD": "0.25",
+}
+
+#: Dense-only additions (index Gap 2; `embed_rpd` by P9 Gap ruling 2).
+DENSE_ENV = {
+    "CHRISTINA_RETRIEVER": "dense",
+    "CHRISTINA_EMBED_MODEL": "qwen/qwen3-embedding-8b",
+    "CHRISTINA_EMBED_BASE_URL": "https://openrouter.ai/api/v1",
+    "CHRISTINA_EMBED_ROUTING": '{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}',
+    "CHRISTINA_EMBED_API_KEY": "embed-secret",
+    "CHRISTINA_EMBED_RPD": "2000",
 }
 
 
@@ -237,13 +251,7 @@ def test_retriever_is_consult_only_answer_affecting():
 
 
 def test_config_version_moves_when_retriever_changes():
-    dense_env = ENV | {
-        "CHRISTINA_RETRIEVER": "dense",
-        "CHRISTINA_EMBED_MODEL": "qwen/qwen3-embedding-8b",
-        "CHRISTINA_EMBED_BASE_URL": "https://openrouter.ai/api/v1",
-        "CHRISTINA_EMBED_ROUTING": '{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}',
-        "CHRISTINA_EMBED_API_KEY": "embed-secret",
-    }
+    dense_env = ENV | DENSE_ENV
     dense = Settings.from_env(dense_env)
     assert settings().config_version("consult") != dense.config_version("consult")
     # ingest never reads the retriever, so its config_version is untouched by the switch.
@@ -257,13 +265,7 @@ def test_dense_retriever_requires_every_embed_field():
 
 
 def test_dense_retriever_with_every_embed_field_boots():
-    dense_env = ENV | {
-        "CHRISTINA_RETRIEVER": "dense",
-        "CHRISTINA_EMBED_MODEL": "qwen/qwen3-embedding-8b",
-        "CHRISTINA_EMBED_BASE_URL": "https://openrouter.ai/api/v1",
-        "CHRISTINA_EMBED_ROUTING": '{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}',
-        "CHRISTINA_EMBED_API_KEY": "embed-secret",
-    }
+    dense_env = ENV | DENSE_ENV
     s = Settings.from_env(dense_env)
     assert s.retriever == "dense"
     assert s.embed_api_key.get_secret_value() == "embed-secret"
@@ -272,3 +274,67 @@ def test_dense_retriever_with_every_embed_field_boots():
 def test_an_unknown_retriever_is_refused():
     with pytest.raises(ValueError, match="retriever"):
         settings(CHRISTINA_RETRIEVER="vec")
+
+
+# --- D176: rpd per scope and the process ceiling, all OPERATIONAL, all required -------------------
+
+D176_FIELDS = ("rpd_cheap", "rpd_deep", "embed_rpd", "decide_rpd", "process_max_usd")
+
+
+def test_the_five_d176_fields_are_present_and_operational():
+    for name in D176_FIELDS:
+        assert name in Settings.model_fields
+        assert name in OPERATIONAL
+        assert name not in ANSWER_AFFECTING_INGEST | ANSWER_AFFECTING_CONSULT
+
+
+@pytest.mark.parametrize(
+    "name", ["CHRISTINA_RPD_CHEAP", "CHRISTINA_RPD_DEEP", "CHRISTINA_DECIDE_RPD", "CHRISTINA_PROCESS_MAX_USD"],
+)
+def test_from_env_names_a_missing_d176_variable(name):
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env({k: v for k, v in ENV.items() if k != name})
+
+
+def test_embed_rpd_is_required_only_when_dense():
+    assert settings().embed_rpd is None
+    with pytest.raises(ValueError, match="CHRISTINA_EMBED_RPD"):
+        Settings.from_env(ENV | {k: v for k, v in DENSE_ENV.items() if k != "CHRISTINA_EMBED_RPD"})
+    assert Settings.from_env(ENV | DENSE_ENV).embed_rpd == 2000
+
+
+@pytest.mark.parametrize("graph", ["ingest", "consult"])
+def test_config_version_is_unmoved_by_the_d176_values(graph):
+    """Stamps: all five are OPERATIONAL, so no value of them splits a metric."""
+    moved = settings(
+        CHRISTINA_RPD_CHEAP="10000", CHRISTINA_RPD_DEEP="10000", CHRISTINA_DECIDE_RPD="1",
+        CHRISTINA_PROCESS_MAX_USD="1.25",
+    )
+    assert moved.config_version(graph) == settings().config_version(graph)
+    dense = Settings.from_env(ENV | DENSE_ENV)
+    assert Settings.from_env(ENV | DENSE_ENV | {"CHRISTINA_EMBED_RPD": "5"}).config_version(graph) == dense.config_version(graph)
+
+
+# --- D200: no provider-side tool from config ------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["CHRISTINA_TIER_CHEAP_MODEL", "CHRISTINA_TIER_DEEP_MODEL"])
+def test_an_online_tier_slug_is_refused(name):
+    with pytest.raises(ValueError, match=":online"):
+        settings(**{name: "anthropic/claude-sonnet-5:online"})
+
+
+def test_an_online_embed_slug_is_refused():
+    with pytest.raises(ValueError, match=":online"):
+        Settings.from_env(ENV | DENSE_ENV | {"CHRISTINA_EMBED_MODEL": "qwen/qwen3-embedding-8b:online"})
+
+
+@pytest.mark.parametrize("name", ["CHRISTINA_PROVIDER_ROUTING", "CHRISTINA_EMBED_ROUTING"])
+def test_a_routing_key_outside_the_allowed_set_is_refused(name):
+    routing = '{"order": ["deepinfra"], "zdr": true, "plugins": [{"id": "web"}]}'
+    with pytest.raises(ValueError, match="plugins"):
+        Settings.from_env(ENV | DENSE_ENV | {name: routing})
+
+
+def test_every_allowed_routing_key_is_accepted():
+    routing = '{"order": ["a"], "allow_fallbacks": false, "zdr": true, "only": ["a"]}'
+    assert settings(CHRISTINA_PROVIDER_ROUTING=routing).provider_routing == routing

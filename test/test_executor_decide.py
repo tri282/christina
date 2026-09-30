@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import (
     CAPABILITIES,
     DEFAULT_SCHEMAS,
@@ -46,7 +46,7 @@ class FakeDecideProvider:
 def _executor(provider: FakeDecideProvider | None = None) -> Executor:
     return Executor(
         run_id="r", providers={"decide": provider} if provider else {},
-        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None)),
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None), process=SpendCeiling(100.0)),
         schemas=dict(DEFAULT_SCHEMAS),
     )
 

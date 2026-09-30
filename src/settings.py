@@ -18,8 +18,11 @@ from pydantic import BaseModel, Field, SecretStr, field_validator, model_validat
 from src.ingest.consolidate_rules import CONSOLIDATION_RULES_VERSION
 
 #: Required only when `CHRISTINA_RETRIEVER=dense` (index Gap 2): a keyless FTS5 `Settings` still
-#: boots with none of these set.
-EMBED_FIELDS = frozenset({"embed_model", "embed_base_url", "embed_routing", "embed_api_key"})
+#: boots with none of these set. `embed_rpd` joins them (P9 Gap ruling 2).
+EMBED_FIELDS = frozenset({"embed_model", "embed_base_url", "embed_routing", "embed_api_key", "embed_rpd"})
+
+#: D200: no provider-side tool may be switched on from config.
+ROUTING_KEYS = frozenset({"order", "allow_fallbacks", "zdr", "only"})
 
 #: Fields both graphs' answers depend on (D111): provider, tier models and their authority roles,
 #: base url, temperature, reasoning effort. Appear in both ANSWER_AFFECTING_INGEST and
@@ -108,6 +111,12 @@ OPERATIONAL = frozenset(
         "ingest_max_usd",
         #: Credential only; which retriever/model it authenticates is answer-affecting, not this.
         "embed_api_key",
+        #: D176: rate and the process spend ceiling, per process.
+        "rpd_cheap",
+        "rpd_deep",
+        "embed_rpd",
+        "decide_rpd",
+        "process_max_usd",
     }
 )
 
@@ -148,6 +157,7 @@ class Settings(BaseModel):
     #: The pinned OpenRouter -> DeepInfra route (D169, the P6-F13 pin), a JSON object string.
     embed_routing: str | None = None
     embed_api_key: SecretStr | None = Field(default=None, repr=False)
+    embed_rpd: int | None = None
 
     hub_path: str
     #: The LangGraph checkpointer's own file, separate from `hub.db` (docs/04-data-model.md §IV.3).
@@ -192,11 +202,37 @@ class Settings(BaseModel):
     ingest_max_tokens: int
     ingest_max_usd: str
 
+    #: D176: requests/day per quota scope and this process's `usd_notional` ceiling. No default:
+    #: each process states its own (values in the env example files).
+    rpd_cheap: int
+    rpd_deep: int
+    decide_rpd: int
+    process_max_usd: float
+
     @field_validator("consult_max_usd", "ingest_max_usd")
     @classmethod
     def _max_usd_empty_or_float(cls, value: str) -> str:
         if value != "":
             float(value)  # raises ValueError on anything that is not '' or a number (D108)
+        return value
+
+    @field_validator("tier_cheap_model", "tier_deep_model", "embed_model")
+    @classmethod
+    def _no_online_slug(cls, value: str | None) -> str | None:
+        if value is not None and value.endswith(":online"):
+            raise ValueError(f"{value!r}: an ':online' slug switches on a provider-side tool (D200)")
+        return value
+
+    @field_validator("provider_routing", "embed_routing")
+    @classmethod
+    def _routing_keys_known(cls, value: str | None) -> str | None:
+        if value:
+            routing = json.loads(value)
+            if not isinstance(routing, dict):
+                raise ValueError("routing must be a JSON object")
+            unknown = set(routing) - ROUTING_KEYS
+            if unknown:
+                raise ValueError(f"routing keys {sorted(unknown)} are outside {sorted(ROUTING_KEYS)} (D200)")
         return value
 
     @field_validator("reasoning_effort")

@@ -4,7 +4,8 @@ Wiring lives inside mediation because a provider handle is a way to call a model
 `decide()`. Nothing outside this package may import `src/providers/` (invariant 1), so nothing
 outside it can hold one — the CLI asks for an executor and gets no adapter reference.
 
-Every binding states its own rpm/tpm/rpd, on a free key and a paid one alike (D37).
+Every binding states its own rpm/tpm/rpd, on a free key and a paid one alike (D37); `rpd` for an
+unpublished quota and the process spend ceiling come from the caller's env (D176).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from typing import Any
 
 from src.hub.embed import doc_template_for
 from src.hub.retriever import DenseRetriever, Fts5Retriever
-from src.mediation.budget import BudgetLedger, TrajectoryBudget
+from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import Executor
 from src.providers.arxiv import ArxivFetcher, is_arxiv_target, parse_target
 from src.providers.contract import AuthorityRole, ModelProvider
@@ -26,6 +27,7 @@ from src.providers.registry import (
     GROQ_CAPS,
     OPENROUTER_CAPS,
     Binding,
+    CapabilityMismatch,
     baseten_limits,
     build_provider,
     openrouter_limits,
@@ -35,20 +37,35 @@ from src.providers.registry import (
 #: ceilings (P-1-F20), stated here rather than defaulted anywhere.
 GROQ_RPM, GROQ_TPM, GROQ_RPD = 30, 8000, 1000
 
-#: Baseten publishes no daily cap, so `rpd` is an operator-set spend ceiling wearing a request
-#: count (`limits.py`): 500/day is ~$0.73 on gpt-oss-120b at P0's per-call averages. Operator
-#: ruling 2026-09-20; raise it deliberately, never to make a run fit.
-BASETEN_RPD = 500
-
 #: Re-exported: nothing outside this package may import `src/providers/` (invariant 1), and the CLI
 #: has to tell an arXiv target from a local path.
 __all__ = [
     "Wiring", "bind_retriever", "build", "build_decide_provider", "build_embed_provider", "is_arxiv_target",
-    "parse_target",
+    "parse_target", "reset_spend_ceiling", "spend_ceiling",
 ]
 
 #: Attempts per call, including the first.
 MAX_ATTEMPTS = 3
+
+
+#: One per process (D176), bound by the first caller that states a value.
+_PROCESS: SpendCeiling | None = None
+
+
+def spend_ceiling(max_usd: float) -> SpendCeiling:
+    """This process's `SpendCeiling`; a caller stating a different value raises (D174's rule)."""
+    global _PROCESS
+    if _PROCESS is None:
+        _PROCESS = SpendCeiling(max_usd)
+    elif _PROCESS.max_usd != max_usd:
+        raise CapabilityMismatch(f"process spend ceiling already bound at {_PROCESS.max_usd}, not {max_usd}")
+    return _PROCESS
+
+
+def reset_spend_ceiling() -> None:
+    """Tests only: forget this process's ceiling."""
+    global _PROCESS
+    _PROCESS = None
 
 
 @dataclass(frozen=True)
@@ -60,11 +77,11 @@ class Wiring:
 
 def _binding(
     provider: str, model: str, base_url: str, authority_role: AuthorityRole, *,
-    routing: dict[str, Any] | None = None,
+    rpd: int, routing: dict[str, Any] | None = None,
 ) -> Binding:
     """One tier's binding. Unknown provider is a build-time refusal, never a default.
 
-    `routing` only ever reaches an `openrouter` binding: Groq and Baseten are not routed, so it is
+    `rpd` is the caller's env value (D176); Groq ignores it for its published `GROQ_RPD`. `routing` only ever reaches an `openrouter` binding: Groq and Baseten are not routed, so it is
     accepted here (uniform call shape for `build()`) but dropped on those two branches.
     """
     if provider == "groq":
@@ -79,11 +96,11 @@ def _binding(
         return Binding(
             provider=provider, model=model, base_url=base_url, caps=BASETEN_CAPS,
             authority_role=authority_role,
-            rpm=rpm, tpm=tpm, rpd=BASETEN_RPD, metered=True,
+            rpm=rpm, tpm=tpm, rpd=rpd, metered=True,
             bills_reservation=False,
         )
     if provider == "openrouter":
-        rpm, tpm, rpd = openrouter_limits(model)
+        rpm, tpm = openrouter_limits(model)
         return Binding(
             provider=provider, model=model, base_url=base_url, caps=OPENROUTER_CAPS[model],
             authority_role=authority_role,
@@ -109,13 +126,16 @@ def build(
     rate_card_path: str,
     budget: TrajectoryBudget,
     dry_run: bool,
+    rpd_cheap: int,
+    rpd_deep: int,
+    process_max_usd: float,
     #: D161: '' = send nothing, byte-identical to a non-routed request (`Settings.provider_routing`).
     provider_routing: str = "",
     timeout_s: float = 120.0,
     warn_after_days: int = 90,
 ) -> Wiring:
     card = RateCard.load(rate_card_path, warn_after_days=warn_after_days)
-    ledger = BudgetLedger(budget)
+    ledger = BudgetLedger(budget, process=spend_ceiling(process_max_usd))
     routing = json.loads(provider_routing) if provider_routing else None
 
     if dry_run:
@@ -132,16 +152,16 @@ def build(
 
     providers = {
         tier: build_provider(
-            _binding(provider, model, base_url, role, routing=routing),
+            _binding(provider, model, base_url, role, rpd=rpd, routing=routing),
             api_key=api_key,
             rate_card=card,
             user_agent=user_agent,
             timeout_s=timeout_s,
             max_attempts=MAX_ATTEMPTS,
         )
-        for tier, model, role in (
-            ("cheap", tier_cheap_model, tier_cheap_authority_role),
-            ("deep", tier_deep_model, tier_deep_authority_role),
+        for tier, model, role, rpd in (
+            ("cheap", tier_cheap_model, tier_cheap_authority_role, rpd_cheap),
+            ("deep", tier_deep_model, tier_deep_authority_role, rpd_deep),
         )
     }
     return Wiring(
@@ -165,6 +185,7 @@ def bind_retriever(
     embed_base_url: str | None,
     embed_api_key: str | None,
     embed_routing: str | None,
+    embed_rpd: int | None,
     rate_card_path: str,
     user_agent: str,
 ) -> None:
@@ -174,11 +195,11 @@ def bind_retriever(
     provider construction has to happen on this side of the call."""
     if retriever == "dense":
         assert embed_model is not None and embed_base_url is not None
-        assert embed_api_key is not None and embed_routing is not None
+        assert embed_api_key is not None and embed_routing is not None and embed_rpd is not None
         executor.retriever = DenseRetriever(conn, embed_model, doc_template_for(embed_model))
         executor.providers["embed"] = build_embed_provider(
             embed_model=embed_model, embed_base_url=embed_base_url, embed_api_key=embed_api_key,
-            rate_card_path=rate_card_path, user_agent=user_agent,
+            rpd=embed_rpd, rate_card_path=rate_card_path, user_agent=user_agent,
         )
         executor.embed_routing = json.loads(embed_routing)
     else:
@@ -190,6 +211,7 @@ def build_embed_provider(
     embed_model: str,
     embed_base_url: str,
     embed_api_key: str,
+    rpd: int,
     rate_card_path: str,
     user_agent: str,
     timeout_s: float = 120.0,
@@ -202,7 +224,7 @@ def build_embed_provider(
     shape `provider.embed()` already takes."""
     card = RateCard.load(rate_card_path, warn_after_days=warn_after_days)
     return build_provider(
-        _binding("openrouter", embed_model, embed_base_url, "system"),
+        _binding("openrouter", embed_model, embed_base_url, "system", rpd=rpd),
         api_key=embed_api_key,
         rate_card=card,
         user_agent=user_agent,
@@ -217,6 +239,7 @@ def build_decide_provider(
     base_url: str,
     api_key: str,
     routing: str,
+    rpd: int,
     rate_card_path: str,
     user_agent: str,
     timeout_s: float = 60.0,
@@ -226,7 +249,7 @@ def build_decide_provider(
     `routing` has no default: the ZDR pin is stated by the caller, as `embed_routing` is (D169)."""
     card = RateCard.load(rate_card_path, warn_after_days=warn_after_days)
     return build_provider(
-        _binding("openrouter", model, base_url, "system", routing=json.loads(routing)),
+        _binding("openrouter", model, base_url, "system", rpd=rpd, routing=json.loads(routing)),
         api_key=api_key,
         rate_card=card,
         user_agent=user_agent,

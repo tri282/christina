@@ -15,6 +15,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable
+from datetime import UTC, date, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -45,9 +46,11 @@ def quota_scope(provider: str, model: str) -> tuple[str, str]:
 
 
 class RateLimiter:
-    """Sliding window over requests/min, tokens/min and requests/day.
+    """Sliding window over requests/min, tokens/min and requests/day, the day rolling over at UTC
+    midnight (D175).
 
-    `clock`/`sleep` are injectable so the window logic is testable without burning real time.
+    `clock`/`day_clock`/`sleep` are injectable so the window logic is testable without burning real
+    time.
     """
 
     def __init__(
@@ -58,6 +61,7 @@ class RateLimiter:
         rpd: int,
         bills_reservation: bool,
         clock: Callable[[], float] = time.monotonic,
+        day_clock: Callable[[], date] = lambda: datetime.now(UTC).date(),
         sleep: Callable[[float], object] | None = None,
     ) -> None:
         for name, value in (("rpm", rpm), ("tpm", tpm), ("rpd", rpd)):
@@ -66,9 +70,16 @@ class RateLimiter:
         self.rpm, self.tpm, self.rpd = rpm, tpm, rpd
         self.bills_reservation = bills_reservation
         self._clock = clock
+        self._day_clock = day_clock
+        self._day = day_clock()
         self._sleep = sleep
         self._window: deque[list[float]] = deque()
         self.requests_today = 0
+
+    def _roll_day(self) -> None:
+        today = self._day_clock()
+        if today != self._day:
+            self._day, self.requests_today = today, 0
 
     def _evict(self, now: float) -> None:
         while self._window and now - self._window[0][0] >= WINDOW_SECONDS:
@@ -84,30 +95,34 @@ class RateLimiter:
                 f"single request needs ~{tokens} tokens, over the {self.tpm} tokens/min limit; "
                 "it can never be scheduled"
             )
+        self._roll_day()
         if self.requests_today >= self.rpd:
             raise QuotaExhausted(f"daily limit of {self.rpd} requests reached")
 
-    def _try_reserve(self, tokens: int) -> float | None:
-        """One attempt to fit `tokens`. Reserves and returns None, or returns seconds to wait.
+    def _try_reserve(self, tokens: int) -> list[float] | float:
+        """One attempt to fit `tokens`. Reserves and returns the window entry, or seconds to wait.
 
         The one place the window and the daily counter are mutated, so every caller shares state by
         construction rather than by convention.
         """
+        self._roll_day()
         now = self._clock()
         self._evict(now)
         if len(self._window) < self.rpm and self._tokens_in_window() + tokens <= self.tpm:
-            self._window.append([now, float(tokens)])
+            entry = [now, float(tokens)]
+            self._window.append(entry)
             self.requests_today += 1
-            return None
+            return entry
         return WINDOW_SECONDS - (now - self._window[0][0]) + 0.05
 
-    async def acquire(self, tokens: int) -> None:
-        """Wait until a request of `tokens` fits inside every limit."""
+    async def acquire(self, tokens: int) -> list[float]:
+        """Wait until a request of `tokens` fits inside every limit; returns the reserved entry, the
+        handle `true_up` settles."""
         self._check_capacity(tokens)
         while True:
             wait = self._try_reserve(tokens)
-            if wait is None:
-                return
+            if isinstance(wait, list):
+                return wait
             logger.debug(
                 "rate limit: %d/%d req, %d/%d tok in window; waiting %.1fs",
                 len(self._window),
@@ -122,21 +137,19 @@ class RateLimiter:
             else:
                 self._sleep(delay)
 
-    def true_up(self, actual_tokens: int) -> None:
-        """Settle the last reservation against what the call really used.
+    def true_up(self, entry: list[float], actual_tokens: int) -> None:
+        """Settle this call's reservation against what the call really used.
 
         Where the provider bills the window on `prompt + max_tokens` this may only raise: lowering it
         drifts optimistic against the provider's window and the drift accumulates until every call
         429s (Groq, `D43`, `P0-F39`). Where the provider bills actual usage, holding the ceiling
         throttles for nothing and costs concurrency (Baseten, `P1-F8`). Which one it is comes from the
         binding, because `D43` says to revisit it per binding rather than globally.
+
+        An entry already evicted is detached from the window, so settling it changes nothing (D174).
         """
-        if not self._window:
-            return
-        reserved = self._window[-1][1]
-        self._window[-1][1] = (
-            max(reserved, float(actual_tokens)) if self.bills_reservation else float(actual_tokens)
-        )
+        reserved = entry[1]
+        entry[1] = max(reserved, float(actual_tokens)) if self.bills_reservation else float(actual_tokens)
 
     def remaining_today(self) -> int:
         return max(0, self.rpd - self.requests_today)

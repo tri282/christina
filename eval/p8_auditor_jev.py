@@ -28,7 +28,7 @@ from eval.p8_auditor import (
 from src.hub.runs import start_run
 from src.mediation.budget import BudgetLedger, TrajectoryBudget
 from src.mediation.executor import DEFAULT_SCHEMAS, CallFailed, Denied, Executor
-from src.mediation.wiring import build_decide_provider
+from src.mediation.wiring import build_decide_provider, spend_ceiling
 from src.providers.pricing import RateCard
 from src.telemetry import new_run_id
 
@@ -117,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, required=True)
     parser.add_argument("--max-usd", type=float, required=True)
     parser.add_argument("--busy-timeout-ms", type=int, required=True)
+    parser.add_argument("--rpd", type=int, required=True, help="requests/day on the decide scope (D176)")
+    parser.add_argument("--process-max-usd", type=float, required=True, help="this process's spend ceiling (D176)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -133,14 +135,14 @@ def main(argv: list[str] | None = None) -> int:
     )]
     provider = build_decide_provider(
         model=args.model, base_url=args.base_url, api_key=os.environ["OPENROUTER_API_KEY"],
-        routing=args.routing, rate_card_path=args.rate_card, user_agent=USER_AGENT,
+        routing=args.routing, rpd=args.rpd, rate_card_path=args.rate_card, user_agent=USER_AGENT,
     )
     rate_card = RateCard.load(args.rate_card, warn_after_days=90).rate_card
     trace_conn = open_trace_hub(args.trace_hub, audit_copy=args.audit_copy, busy_timeout_ms=args.busy_timeout_ms)
     run_id = new_run_id()
     start_run(trace_conn, run_id=run_id, kind="eval", target=f"audit-copy:{audit_sha}", config_version=audit_sha,
               prompt_set_version=PROMPT_VERSION, code_rev=code_rev(), rate_card=rate_card, eval_arm=EVAL_ARM)
-    executor = Executor(run_id=run_id, providers={"decide": provider}, ledger=BudgetLedger(budget),
+    executor = Executor(run_id=run_id, providers={"decide": provider}, ledger=BudgetLedger(budget, process=spend_ceiling(args.process_max_usd)),
                         schemas=dict(DEFAULT_SCHEMAS))
     status, partial = "failed", True
     try:
