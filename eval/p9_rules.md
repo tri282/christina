@@ -80,8 +80,8 @@ it. Never raised directly.
 One `rrf_k` / `hybrid_pool` pair for both hybrid columns, chosen on slice R only: maximum claim
 recall@10, ties to the smaller `rrf_k`, then the smaller pool. Values filled at 9j step 9:
 
-* `rrf_k`: (empty until 9j step 9)
-* `hybrid_pool`: (empty until 9j step 9)
+* `rrf_k`: **10** (9j-a step 7, run `6ad3ef48...`, 2026-10-01)
+* `hybrid_pool`: **10** (all six pairs tied at paper recall@10 0.8667, n = 40; picked by the tie-break)
 
 ## Power
 
