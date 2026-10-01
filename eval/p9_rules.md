@@ -96,3 +96,11 @@ column outside `expected_papers` is adjudicated **after** the run by the operato
 column cited it**, from the paper's text alone. An accepted paper is added to that row's
 expectations for **all four columns and both repeats**, rescored mechanically, and recorded in
 `P9-F8` with the row, the paper and the reason. No other label changes after the first G consult.
+
+## Revision 2, 2026-10-01 (before any tuning call)
+
+Reason: slice R carries paper labels only (`expected_findings = []`), so "claim recall@10" above has
+no targets. The hybrid tuning metric is **paper recall@10**: per R answerable row, the fraction of
+its `expected_paper_sha256` present among the papers of the top 10 retrieved rows, averaged over
+rows; ties to the smaller `rrf_k`, then the smaller pool. Nothing else changes. Operator ruling
+2026-10-01.

@@ -7,6 +7,7 @@ run, so arms are never pooled. See docs/02-provider-seam.md.
 from __future__ import annotations
 
 import array
+import dataclasses
 import hashlib
 import json
 import math
@@ -206,7 +207,8 @@ class DenseRetriever:
         self._model = model
         self._doc_template = doc_template
         self._rows = self._load()
-        self.name = f"vec:{model}:claim+method+prose"
+        self.model = model
+        self.name = dense_name(model)
         #: Prepended to every query before it is embedded, as P6 measured it (P6-F13).
         self.query_template = query_template_for(model)
 
@@ -266,6 +268,47 @@ class DenseRetriever:
             )
             for score, r in scored[:limit]
         ]
+
+
+def dense_name(model: str) -> str:
+    """`run.retriever` for a `DenseRetriever` over `model`."""
+    return f"vec:{model}:claim+method+prose"
+
+
+def hybrid_name(rrf_k: int, pool: int, model: str) -> str:
+    """`run.retriever` for a `HybridRetriever` (D183, verbatim)."""
+    return f"hybrid:rrf:k={rrf_k}:pool={pool}:fts5+vec:{model}"
+
+
+class HybridRetriever:
+    """Rank RRF over the FTS5 and dense halves (D183). `Hit.score` is the fused score, larger-better,
+    never comparable to bm25 or cosine. One side empty is fine; the other side's ranks stand. Both
+    halves apply `EXCLUDED_PAPERS` and the filters before fusion; the dense half fails closed."""
+
+    def __init__(self, fts5: Fts5Retriever, dense: DenseRetriever, *, rrf_k: int, pool: int) -> None:
+        self._fts5 = fts5
+        self._dense = dense
+        self._k = rrf_k
+        self._pool = pool
+        self.query_template = dense.query_template
+        self.name = hybrid_name(rrf_k, pool, dense.model)
+
+    def search_fused(
+        self, query: str, vec: array.array, *, kind: str | None, limit: int, paper_id: int | None,
+    ) -> list[Hit]:
+        halves = (
+            self._fts5.search(query, kind=kind, limit=self._pool, paper_id=paper_id),
+            self._dense.search_vector(vec, kind, self._pool, paper_id),
+        )
+        score: dict[tuple[str, str], float] = {}
+        first: dict[tuple[str, str], Hit] = {}
+        for hits in halves:
+            for rank, h in enumerate(hits, start=1):
+                key = (h.kind, h.ref_id)
+                score[key] = score.get(key, 0.0) + 1.0 / (self._k + rank)
+                first.setdefault(key, h)
+        order = sorted(score, key=lambda key: (-score[key], key))
+        return [dataclasses.replace(first[key], score=score[key]) for key in order[:limit]]
 
 
 def _normalise(vec: array.array) -> array.array:

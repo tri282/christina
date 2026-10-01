@@ -283,6 +283,45 @@ def test_an_unknown_retriever_is_refused():
         settings(CHRISTINA_RETRIEVER="vec")
 
 
+# --- D183: the hybrid retriever's two fields ------------------------------------------------------
+
+HYBRID_ENV = DENSE_ENV | {"CHRISTINA_RETRIEVER": "hybrid", "CHRISTINA_RRF_K": "30", "CHRISTINA_HYBRID_POOL": "10"}
+
+
+def test_rrf_k_and_hybrid_pool_are_consult_answer_affecting():
+    for name in ("rrf_k", "hybrid_pool"):
+        assert name in ANSWER_AFFECTING_CONSULT
+        assert name not in ANSWER_AFFECTING_INGEST | OPERATIONAL
+
+
+@pytest.mark.parametrize("name", ["CHRISTINA_RRF_K", "CHRISTINA_HYBRID_POOL", "CHRISTINA_EMBED_MODEL"])
+def test_hybrid_requires_rrf_k_pool_and_embed_fields(name):
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env({k: v for k, v in (ENV | HYBRID_ENV).items() if k != name})
+
+
+def test_hybrid_with_every_field_boots_and_fts5_and_dense_need_neither():
+    s = Settings.from_env(ENV | HYBRID_ENV)
+    assert (s.retriever, s.rrf_k, s.hybrid_pool) == ("hybrid", 30, 10)
+    assert settings().rrf_k is None
+    assert Settings.from_env(ENV | DENSE_ENV).hybrid_pool is None
+
+
+def test_a_hybrid_settings_built_directly_refuses_a_missing_rrf_k():
+    s = Settings.from_env(ENV | HYBRID_ENV)
+    with pytest.raises(ValueError, match="rrf_k"):
+        Settings.model_validate(s.model_dump() | {"rrf_k": None})
+
+
+@pytest.mark.parametrize(("name", "value"), [("CHRISTINA_RRF_K", "60"), ("CHRISTINA_HYBRID_POOL", "30")])
+def test_consult_config_version_moves_with_rrf_k_and_hybrid_pool(name, value):
+    base = Settings.from_env(ENV | HYBRID_ENV)
+    moved = Settings.from_env(ENV | HYBRID_ENV | {name: value})
+    assert moved.config_version("consult") != base.config_version("consult")
+    assert moved.config_version("ingest") == base.config_version("ingest")
+    assert base.config_version("consult") != Settings.from_env(ENV | DENSE_ENV).config_version("consult")
+
+
 # --- D176: rpd per scope and the process ceiling, all OPERATIONAL, all required -------------------
 
 D176_FIELDS = ("rpd_cheap", "rpd_deep", "embed_rpd", "decide_rpd", "process_max_usd")

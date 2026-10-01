@@ -15,7 +15,7 @@ from src.hub.embed import (
     missing_or_stale,
     upsert_embeddings,
 )
-from src.hub.retriever import DenseRetriever
+from src.hub.retriever import DenseRetriever, Fts5Retriever, HybridRetriever
 from src.hub.write import persist
 from src.mcp.models import GRANULAR_SCHEMAS
 from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
@@ -166,3 +166,35 @@ def test_an_embed_budget_denial_still_rows_the_allowed_search_hub(conn):
     ]
     assert ex.steps[1].error == "embed_denied: deny:budget:steps"
     assert ex.steps[1].args_json == '{"query":"attention"}'
+
+
+# --- D183: the hybrid retriever's dense half fails closed like dense ------------------------------
+
+def hybrid_executor(conn, embed_provider: FakeEmbedProvider) -> Executor:
+    dense = DenseRetriever(conn, MODEL, doc_template_for(MODEL))
+    return Executor(
+        run_id="run-1", providers={"embed": embed_provider},
+        ledger=BudgetLedger(TrajectoryBudget(max_steps=10, max_wall_s=60.0, max_tokens=10_000, max_usd=None),
+                            process=SpendCeiling(100.0)),
+        schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=conn,
+        retriever=HybridRetriever(Fts5Retriever(conn), dense, rrf_k=60, pool=10),
+    )
+
+
+def test_a_hybrid_search_hub_embeds_the_templated_query_then_returns_fused_hits(conn):
+    provider = FakeEmbedProvider()
+    ex = hybrid_executor(conn, provider)
+    result = asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}))
+    assert provider.texts == [[TEMPLATES[MODEL][1] + "attention"]]
+    assert [(s.node, s.tool) for s in ex.steps] == [("retrieve.embed", "model.embed"), ("mcp.granular", "search_hub")]
+    assert result["hits"] and all(0 < h["score"] <= 2 / 61 for h in result["hits"])
+
+
+def test_hybrid_embed_failure_is_embed_unavailable_with_no_fts5_fallback(conn):
+    provider = FakeEmbedProvider(fail=ProviderError("boom"))
+    ex = hybrid_executor(conn, provider)
+    with pytest.raises(CallFailed, match="embed_unavailable"):
+        asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}))
+    assert [s.tool for s in ex.steps] == ["model.embed", "search_hub"]
+    assert ex.steps[1].error.startswith("embed_unavailable")
+    assert ex.steps[1].result_refs is None

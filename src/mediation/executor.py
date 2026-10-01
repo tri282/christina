@@ -35,7 +35,12 @@ from src.hub.read import (
     is_suspect,
     list_papers,
 )
-from src.hub.retriever import DenseRetriever, Fts5Retriever, HubUnavailable
+from src.hub.retriever import (
+    DenseRetriever,
+    Fts5Retriever,
+    HubUnavailable,
+    HybridRetriever,
+)
 from src.mediation.budget import BudgetExceeded, BudgetLedger
 from src.mediation.decide import (
     CallContext,
@@ -268,7 +273,7 @@ class Executor:
     schemas: dict[str, type[BaseModel]] = field(default_factory=lambda: dict(DEFAULT_SCHEMAS))
     #: `mcp.granular`'s hub, opened read-write by `serve` (D101). None for every non-session run.
     hub_conn: sqlite3.Connection | None = None
-    retriever: Fts5Retriever | DenseRetriever | None = None
+    retriever: Fts5Retriever | DenseRetriever | HybridRetriever | None = None
     #: Rows per `search_hub`/`list_papers` result (D103). `serve` binds it from
     #: `CHRISTINA_RETRIEVER_LIMIT`; None falls back to `_DEFAULT_PAGE_SIZE`.
     retriever_limit: int | None = None
@@ -456,8 +461,8 @@ class Executor:
         # is written in `call`, before dispatch.
         allow_args_json = canonical_args(args) if verdict.decision == "allow" else None
         try:
-            if tool == "search_hub" and isinstance(self.retriever, DenseRetriever):
-                # D155/D157: no FTS5 call, no fallback - an embed failure raises straight through
+            if tool == "search_hub" and isinstance(self.retriever, DenseRetriever | HybridRetriever):
+                # D155/D157/D183: no FTS5-only fallback - an embed failure raises straight through
                 # (embed_unavailable), caught below like any other granular CallFailed.
                 result, ids = await self._dense_search(args, worker_idx=worker_idx)
             else:
@@ -506,20 +511,25 @@ class Executor:
     async def _dense_search(
         self, args: dict[str, Any], *, worker_idx: int | None,
     ) -> tuple[dict[str, Any], list[tuple[str, int]]]:
-        """`search_hub` under a `DenseRetriever` (D155, D157): the query embedding is issued
-        through `retrieve.embed` - its own leased, priced `run_step` row - never taken from this
-        tool's own argument (D169)."""
+        """`search_hub` under a `DenseRetriever` or `HybridRetriever` (D155, D157, D183): the query
+        embedding is issued through `retrieve.embed` - its own leased, priced `run_step` row - never
+        taken from this tool's own argument (D169)."""
         if self.hub_conn is None:
             raise CallFailed("hub_unavailable: no hub connection bound to this session")
-        assert isinstance(self.retriever, DenseRetriever)
+        retriever = self.retriever
+        assert isinstance(retriever, DenseRetriever | HybridRetriever)
         vectors = await self.call(
-            "retrieve.embed", "model.embed", {"texts": [self.retriever.query_template + args["query"]]},
+            "retrieve.embed", "model.embed", {"texts": [retriever.query_template + args["query"]]},
             worker_idx=worker_idx,
         )
+        vec = array.array("f", vectors[0])
         try:
-            hits = self.retriever.search_vector(
-                array.array("f", vectors[0]), args.get("kind"), self._page_size(), args.get("paper_id"),
-            )
+            if isinstance(retriever, HybridRetriever):
+                hits = retriever.search_fused(
+                    args["query"], vec, kind=args.get("kind"), limit=self._page_size(), paper_id=args.get("paper_id"),
+                )
+            else:
+                hits = retriever.search_vector(vec, args.get("kind"), self._page_size(), args.get("paper_id"))
         except HubUnavailable as exc:
             raise CallFailed(str(exc)) from exc
         details = [
@@ -539,7 +549,7 @@ class Executor:
         conn = self.hub_conn
 
         if tool == "search_hub":
-            # The caller (`_granular`) already routed a DenseRetriever through `_dense_search`, so
+            # The caller (`_granular`) already routed a dense or hybrid retriever through `_dense_search`, so
             # `self.retriever` here is never one; narrowed explicitly rather than asserted.
             fts5 = self.retriever if isinstance(self.retriever, Fts5Retriever) else Fts5Retriever(conn)
             hits = fts5.search(

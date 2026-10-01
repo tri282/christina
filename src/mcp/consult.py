@@ -114,7 +114,7 @@ def _output_json(result: Any, *, partial: bool, out_of_scope_attempts: int) -> d
 
 async def ask_hub(
     args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool = False, plan_driven: bool = False,
-    eval_arm: str | None = None,
+    retriever: str | None = None, eval_arm: str | None = None,
 ) -> dict[str, Any]:
     """Raises `CallFailed` for a keyless (D107) or hub-unreadable session, so the one row this call
     writes on the caller's own run carries the reason - no consult run is opened for either.
@@ -126,7 +126,10 @@ async def ask_hub(
     `eval_arm` (D132) is stamped verbatim onto `run.eval_arm` when given (the arm A driver passes
     `"A"`); it never reaches `config_version`, which stays the plain `consult` id - the label is not
     a graph change. `single_pass=True` still wins the `"single_pass"` label when both are absent of
-    each other's use; a caller does not pass both."""
+    each other's use; a caller does not pass both.
+
+    `retriever` (D213) is the eval driver's third keyword: when given, it is the arm this consult
+    binds and `config_version` hashes, and `settings.retriever` is not read for the run."""
     if single_pass and plan_driven:
         raise ValueError("single_pass and plan_driven are mutually exclusive eval arms")
     if deps.settings is None:
@@ -162,12 +165,14 @@ async def ask_hub(
     # D155: the arm this consult answers over. `serve` never reaches here (it stays FTS5, D101/
     # D107 unaffected); only ask_hub's own executor binds a dense retriever and its embed provider.
     bind_retriever(
-        executor, conn=deps.conn, retriever=settings.retriever,
+        executor, conn=deps.conn, retriever=retriever if retriever is not None else settings.retriever,
         embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,
         embed_api_key=settings.embed_api_key.get_secret_value() if settings.embed_api_key else None,
         embed_routing=settings.embed_routing, embed_rpd=settings.embed_rpd,
+        rrf_k=settings.rrf_k, hybrid_pool=settings.hybrid_pool,
         rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
     )
+    arm: dict[str, Any] = {"retriever": retriever} if retriever is not None else {}
     assert executor.retriever is not None  # bind_retriever always sets it
 
     # Settings.from_env already required provider, both tier models and the key, and deps.conn is
@@ -180,9 +185,9 @@ async def ask_hub(
             deps.conn, run_id=run_id, kind="consult",
             target="question:" + hashlib.sha256(question.encode("utf-8")).hexdigest()[:16],
             config_version=(
-                settings.config_version("consult", single_pass=True) if single_pass
-                else settings.config_version("consult", plan_driven=True) if plan_driven
-                else settings.config_version("consult")
+                settings.config_version("consult", single_pass=True, **arm) if single_pass
+                else settings.config_version("consult", plan_driven=True, **arm) if plan_driven
+                else settings.config_version("consult", **arm)
             ),
             prompt_set_version=prompt_set_version("consult"),
             code_rev=deps.code_rev, rate_card=wiring.rate_card, retriever=executor.retriever.name,

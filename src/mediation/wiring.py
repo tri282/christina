@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.hub.embed import doc_template_for
-from src.hub.retriever import DenseRetriever, Fts5Retriever
+from src.hub.retriever import DenseRetriever, Fts5Retriever, HybridRetriever
 from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import Executor
 from src.providers.arxiv import ArxivFetcher, is_arxiv_target, parse_target
@@ -188,24 +188,36 @@ def bind_retriever(
     embed_api_key: str | None,
     embed_routing: str | None,
     embed_rpd: int | None,
+    rrf_k: int | None,
+    hybrid_pool: int | None,
     rate_card_path: str,
     user_agent: str,
 ) -> None:
-    """D155: binds `executor.retriever` (and, when dense, `providers["embed"]`/`embed_routing`)
-    from `Settings`. Lives here, not in `src/mcp/consult.py`: that package may only reach the spine
+    """D155, D183: binds `executor.retriever` (and, when dense or hybrid, `providers["embed"]`/
+    `embed_routing`). Lives here, not in `src/mcp/consult.py`: that package may only reach the spine
     through the executor (`test_mcp_granular.py`'s import-boundary test), so the retriever and embed
     provider construction has to happen on this side of the call."""
-    if retriever == "dense":
-        assert embed_model is not None and embed_base_url is not None
-        assert embed_api_key is not None and embed_routing is not None and embed_rpd is not None
-        executor.retriever = DenseRetriever(conn, embed_model, doc_template_for(embed_model))
-        executor.providers["embed"] = build_embed_provider(
-            embed_model=embed_model, embed_base_url=embed_base_url, embed_api_key=embed_api_key,
-            rpd=embed_rpd, rate_card_path=rate_card_path, user_agent=user_agent,
-        )
-        executor.embed_routing = json.loads(embed_routing)
-    else:
+    if retriever == "fts5":
         executor.retriever = Fts5Retriever(conn)
+        return
+    if retriever not in ("dense", "hybrid"):
+        raise ValueError(f"unknown retriever {retriever!r}")
+    if None in (embed_model, embed_base_url, embed_api_key, embed_routing, embed_rpd):
+        raise ValueError(f"retriever={retriever} requires every embed_* setting")
+    assert embed_model is not None and embed_base_url is not None
+    assert embed_api_key is not None and embed_routing is not None and embed_rpd is not None
+    dense = DenseRetriever(conn, embed_model, doc_template_for(embed_model))
+    if retriever == "hybrid":
+        if rrf_k is None or hybrid_pool is None:
+            raise ValueError("retriever=hybrid requires rrf_k and hybrid_pool (D183)")
+        executor.retriever = HybridRetriever(Fts5Retriever(conn), dense, rrf_k=rrf_k, pool=hybrid_pool)
+    else:
+        executor.retriever = dense
+    executor.providers["embed"] = build_embed_provider(
+        embed_model=embed_model, embed_base_url=embed_base_url, embed_api_key=embed_api_key,
+        rpd=embed_rpd, rate_card_path=rate_card_path, user_agent=user_agent,
+    )
+    executor.embed_routing = json.loads(embed_routing)
 
 
 def build_embed_provider(

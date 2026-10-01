@@ -97,7 +97,8 @@ def test_bind_retriever_fts5_never_touches_the_embed_slot(tmp_path):
     ex = _executor(conn)
     bind_retriever(
         ex, conn=conn, retriever="fts5", embed_model=None, embed_base_url=None,
-        embed_api_key=None, embed_routing=None, embed_rpd=None, rate_card_path="pricing/2026-09-15.json",
+        embed_api_key=None, embed_routing=None, embed_rpd=None, rrf_k=None, hybrid_pool=None,
+        rate_card_path="pricing/2026-09-15.json",
         user_agent="christina/0.1",
     )
     assert ex.retriever.name == "fts5"
@@ -114,11 +115,32 @@ def test_bind_retriever_dense_binds_the_embed_slot_and_stamps_the_vec_name(tmp_p
         ex, conn=conn, retriever="dense", embed_model="qwen/qwen3-embedding-8b",
         embed_base_url="https://openrouter.ai/api/v1", embed_api_key="k",
         embed_routing='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}', embed_rpd=2_000,
-        rate_card_path="pricing/2026-09-15.json", user_agent="christina/0.1",
+        rrf_k=None, hybrid_pool=None, rate_card_path="pricing/2026-09-15.json", user_agent="christina/0.1",
     )
     assert ex.retriever.name == "vec:qwen/qwen3-embedding-8b:claim+method+prose"
     assert "embed" in ex.providers
     assert ex.embed_routing == {"order": ["deepinfra"], "allow_fallbacks": False, "zdr": True}
+    conn.close()
+
+
+def test_bind_retriever_hybrid_binds_the_embed_slot_and_stamps_the_d183_name(tmp_path):
+    conn = open_hub(tmp_path / "hub.db", busy_timeout_ms=5_000, role="dev")
+    persist(conn, record(), run_id=ingest_run(conn))
+    ex = _executor(conn)
+    bind_retriever(
+        ex, conn=conn, retriever="hybrid", embed_model="qwen/qwen3-embedding-8b",
+        embed_base_url="https://openrouter.ai/api/v1", embed_api_key="k",
+        embed_routing='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}', embed_rpd=2_000,
+        rrf_k=30, hybrid_pool=10, rate_card_path="pricing/2026-09-15.json", user_agent="christina/0.1",
+    )
+    assert ex.retriever.name == "hybrid:rrf:k=30:pool=10:fts5+vec:qwen/qwen3-embedding-8b"
+    assert "embed" in ex.providers
+    with pytest.raises(ValueError, match="rrf_k"):
+        bind_retriever(
+            _executor(conn), conn=conn, retriever="hybrid", embed_model="qwen/qwen3-embedding-8b",
+            embed_base_url="https://openrouter.ai/api/v1", embed_api_key="k", embed_routing="{}", embed_rpd=1,
+            rrf_k=None, hybrid_pool=10, rate_card_path="pricing/2026-09-15.json", user_agent="christina/0.1",
+        )
     conn.close()
 
 

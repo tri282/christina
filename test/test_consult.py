@@ -4,6 +4,7 @@ reachable rungs, and the citation scorer."""
 
 from __future__ import annotations
 
+import array
 import asyncio
 import json
 import re
@@ -26,6 +27,8 @@ from src.consult.nodes import (
 from src.consult.scorer import score_citation
 from src.consult.state import SubQuestion
 from src.hub.db import open_hub
+from src.hub.embed import doc_template_for, missing_or_stale, upsert_embeddings
+from src.hub.retriever import DenseRetriever, Fts5Retriever, HybridRetriever
 from src.hub.runs import dump_issued_ids, start_run
 from src.hub.write import persist
 from src.mcp.models import GRANULAR_SCHEMAS
@@ -697,6 +700,69 @@ def test_capabilities_table_is_not_parameterized_by_retriever():
     )
     assert DECIDE_VERSION
     assert "retriever" not in inspect.getsource(decide_mod)
+
+
+def _bind(ex: Executor, conn, retriever: str):
+    """Binds one of the three retrievers (D183) with a fake embed slot; fills embeddings first."""
+    from test.test_executor_embed import MODEL, FakeEmbedProvider
+
+    template = doc_template_for(MODEL)
+    stale = missing_or_stale(conn, MODEL, template)
+    if stale:
+        upsert_embeddings(conn, MODEL, template, stale, [array.array("f", [1.0, 0.0, 0.0]) for _ in stale])
+    ex.hub_conn = conn
+    ex.retriever_limit = 10
+    if retriever == "fts5":
+        ex.retriever = Fts5Retriever(conn)
+        return
+    dense = DenseRetriever(conn, MODEL, template)
+    ex.retriever = dense if retriever == "dense" else HybridRetriever(Fts5Retriever(conn), dense, rrf_k=60, pool=10)
+    ex.providers["embed"] = FakeEmbedProvider()
+
+
+@pytest.mark.parametrize("plan_driven", [True, False])
+def test_decide_verdicts_and_tool_carriage_are_identical_across_the_three_retrievers(hub, plan_driven):
+    """D183 (P8-F12's structural test over fts5, dense, hybrid): `worker`'s capability set and every
+    `decide()` verdict are the same under each retriever, `retrieve.embed` rows aside; plan-driven
+    sends no `tools` at all and the loop sends them from `worker` only."""
+    conn, _paper_id, _claim_id, span_id = hub
+    worker_caps = CAPABILITIES["worker"]
+    synth = _response(parsed={
+        "assertions": [{"text": "Attention is all you need.", "grounding": "hub-grounded", "citation_indices": [0]}],
+        "citations": [{"span_id": span_id, "claim_id": None, "quote": "Attention is all you need"}],
+    })
+    search_call = {"function": {"name": "search_hub", "arguments": '{"query": "attention"}'}}
+    from src.consult.graph import run_consult
+
+    traces = {}
+    for retriever in ("fts5", "dense", "hybrid"):
+        replies = (
+            [_response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim", "queries": ["attention"]}]}),
+             _response(parsed={"verdict": "sufficient", "gaps": []}), synth]
+            if plan_driven else
+            [_response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
+             _response(tool_calls=[search_call]), _response(text="found"),
+             _response(parsed={"verdict": "sufficient", "gaps": []}), synth]
+        )
+        provider = RecordingProvider(replies)
+        ex = _executor(provider)
+        _bind(ex, conn, retriever)
+        readiness = Readiness(hub_readable=True, deep_available=True, cheap_available=True, budget_remaining=True)
+        asyncio.run(run_consult(
+            "what does the paper propose?", ex, subquestion_cap=1, temperature=0.0,
+            plan_max_output_tokens=200, worker_max_output_tokens=200, judge_max_output_tokens=200,
+            synthesize_max_output_tokens=200, worker_max_turns=6, readiness=readiness, fanout_limit=4,
+            propose_max_output_tokens=200, max_proposals=3, checkpointer=InMemorySaver(),
+            plan_driven=plan_driven, plan_query_cap=3,
+        ))
+        assert CAPABILITIES["worker"] == worker_caps
+        model_nodes = [s.node for s in ex.steps if s.tool.startswith("model.complete")]
+        for node, req in zip(model_nodes, provider.requests, strict=True):
+            assert (req.tools is not None) == (node == "worker"), (retriever, node)
+        if retriever != "fts5":
+            assert any(s.node == "retrieve.embed" for s in ex.steps)
+        traces[retriever] = [(s.node, s.tool, s.decision) for s in ex.steps if s.node != "retrieve.embed"]
+    assert traces["fts5"] == traces["dense"] == traces["hybrid"]
 
 
 def test_run_consult_gaps_on_an_insufficient_judge_with_no_proposals(hub):

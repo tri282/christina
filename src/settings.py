@@ -17,9 +17,11 @@ from pydantic import BaseModel, Field, SecretStr, field_validator, model_validat
 
 from src.ingest.consolidate_rules import CONSOLIDATION_RULES_VERSION
 
-#: Required only when `CHRISTINA_RETRIEVER=dense` (index Gap 2): a keyless FTS5 `Settings` still
-#: boots with none of these set. `embed_rpd` joins them (P9 Gap ruling 2).
+#: Required only when `CHRISTINA_RETRIEVER` is not `fts5` (index Gap 2, D183): a keyless FTS5
+#: `Settings` still boots with none of these set. `embed_rpd` joins them (P9 Gap ruling 2).
 EMBED_FIELDS = frozenset({"embed_model", "embed_base_url", "embed_routing", "embed_api_key", "embed_rpd"})
+#: Required only when `CHRISTINA_RETRIEVER=hybrid` (D183).
+HYBRID_FIELDS = frozenset({"rrf_k", "hybrid_pool"})
 
 #: D200: no provider-side tool may be switched on from config.
 ROUTING_KEYS = frozenset({"order", "allow_fallbacks", "zdr", "only"})
@@ -90,6 +92,9 @@ ANSWER_AFFECTING_CONSULT = _ANSWER_AFFECTING_SHARED | frozenset(
         "embed_base_url",
         #: The pinned OpenRouter -> DeepInfra route (D169, the P6-F13 pin), JSON object string.
         "embed_routing",
+        #: D183: the hybrid retriever's RRF constant and per-half candidate pool.
+        "rrf_k",
+        "hybrid_pool",
     }
 )
 
@@ -156,16 +161,18 @@ class Settings(BaseModel):
     #: D161: '' | a JSON object string (OpenRouter's `provider` routing object). '' sends nothing.
     provider_routing: str
 
-    #: 'fts5' | 'dense' (D155, index Gap 2): which arm `ask_hub` binds. `embed_*` below are
-    #: required only when this is 'dense' - `from_env` enforces that conditionally so a keyless
-    #: `Settings` (no embed key) still boots when the answer stays FTS5.
-    retriever: Literal["fts5", "dense"]
+    #: Which arm `ask_hub` binds (D155, D183). `embed_*` below are required only when this is not
+    #: 'fts5', `rrf_k`/`hybrid_pool` only when it is 'hybrid' - `from_env` enforces both
+    #: conditionally so a keyless `Settings` (no embed key) still boots when the answer stays FTS5.
+    retriever: Literal["fts5", "dense", "hybrid"]
     embed_model: str | None = None
     embed_base_url: str | None = None
     #: The pinned OpenRouter -> DeepInfra route (D169, the P6-F13 pin), a JSON object string.
     embed_routing: str | None = None
     embed_api_key: SecretStr | None = Field(default=None, repr=False)
     embed_rpd: int | None = None
+    rrf_k: int | None = None
+    hybrid_pool: int | None = None
 
     hub_path: str
     #: D177: `open_hub` refuses a file not tagged with this role. No default.
@@ -270,21 +277,26 @@ class Settings(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _dense_requires_embed_settings(self) -> Settings:
-        if self.retriever == "dense":
-            missing = [n for n in sorted(EMBED_FIELDS) if getattr(self, n) is None]
+    def _retriever_requires_its_settings(self) -> Settings:
+        if self.retriever != "fts5":
+            required = EMBED_FIELDS | (HYBRID_FIELDS if self.retriever == "hybrid" else frozenset())
+            missing = [n for n in sorted(required) if getattr(self, n) is None]
             if missing:
-                raise ValueError(f"retriever=dense requires {', '.join(missing)} (index Gap 2)")
+                raise ValueError(f"retriever={self.retriever} requires {', '.join(missing)} (index Gap 2, D183)")
         return self
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
         """Build from the environment. Every value is required, except `embed_*` (index Gap 2),
-        which are required only when `CHRISTINA_RETRIEVER=dense` - so a keyless `serve` boot, and
-        every FTS5-only ingest/consult environment, stay unaffected by D155's addition."""
+        required only when `CHRISTINA_RETRIEVER` is not `fts5`, and `rrf_k`/`hybrid_pool` (D183),
+        required only when it is `hybrid` - so a keyless `serve` boot, and every FTS5-only
+        ingest/consult environment, stay unaffected."""
         source = os.environ if env is None else env
-        dense = source.get(_env_name("retriever")) == "dense"
-        required = [name for name in cls.model_fields if dense or name not in EMBED_FIELDS]
+        retriever = source.get(_env_name("retriever"))
+        optional = (frozenset() if retriever == "hybrid" else HYBRID_FIELDS) | (
+            frozenset() if retriever in ("dense", "hybrid") else EMBED_FIELDS
+        )
+        required = [name for name in cls.model_fields if name not in optional]
         missing = [name for name in required if _env_name(name) not in source]
         if missing:
             raise ValueError(f"missing environment variables: {', '.join(_env_name(m) for m in missing)}")

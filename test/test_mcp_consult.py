@@ -39,7 +39,7 @@ ENV = {
     "consult_max_proposals": 3, "checkpoint_path": ":memory:",
     "provider_routing": "", "retriever": "fts5",
     "embed_model": None, "embed_base_url": None, "embed_routing": None, "embed_api_key": None,
-    "embed_rpd": None, "rpd_cheap": 2000, "rpd_deep": 2000, "decide_rpd": 2000, "process_max_usd": 0.25,
+    "embed_rpd": None, "rrf_k": None, "hybrid_pool": None, "rpd_cheap": 2000, "rpd_deep": 2000, "decide_rpd": 2000, "process_max_usd": 0.25,
 }
 
 
@@ -476,3 +476,84 @@ def test_two_ask_hub_calls_in_one_process_share_one_window(monkeypatch, hub):
     assert 0 < after_first < len(posts)
     assert _LIMITERS == first and all(_LIMITERS[k] is first[k] for k in first)
     assert sum(limiter.requests_today for limiter in _LIMITERS.values()) == len(posts)
+
+
+# --- D213: the eval-only `retriever` keyword (9j-a step 2) ---------------------------------------
+
+_EMBED = {
+    "embed_model": "qwen/qwen3-embedding-8b", "embed_base_url": "https://openrouter.ai/api/v1",
+    "embed_routing": '{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}', "embed_rpd": 2000,
+}
+
+
+def _embed_keyed(**overrides) -> _FakeSettings:
+    return _FakeSettings(embed_api_key=_FakeSettings._Key(), **overrides)
+
+
+def _stub_consult(monkeypatch, seen: dict) -> None:
+    from src.consult.state import ConsultResult
+
+    async def stub(question, executor, **kwargs):
+        seen["name"] = executor.retriever.name
+        seen["embed"] = "embed" in executor.providers
+        seen["plan_driven"] = kwargs["plan_driven"]
+        return ConsultResult(rung="GAP", question=question)
+
+    monkeypatch.setattr(mcp_consult, "run_consult", stub)
+
+
+@pytest.mark.parametrize(
+    ("keyword", "name"),
+    [
+        ("fts5", "fts5"),
+        ("dense", "vec:qwen/qwen3-embedding-8b:claim+method+prose"),
+        ("hybrid", "hybrid:rrf:k=30:pool=10:fts5+vec:qwen/qwen3-embedding-8b"),
+    ],
+)
+def test_the_retriever_keyword_binds_and_stamps_each_arm(monkeypatch, hub, keyword, name):
+    seen: dict = {}
+    _stub_consult(monkeypatch, seen)
+    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
+    settings = _embed_keyed(retriever="fts5", rrf_k=30, hybrid_pool=10, **_EMBED)
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=hub, session_run_id=None, code_rev="abc")
+
+    asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps, plan_driven=True, retriever=keyword, eval_arm="p9-x"))
+
+    assert seen == {"name": name, "embed": keyword != "fts5", "plan_driven": True}
+    row = hub.execute("SELECT retriever, config_version, eval_arm, consult_mode FROM run WHERE kind = 'consult'").fetchone()
+    assert (row["retriever"], row["eval_arm"], row["consult_mode"]) == (name, "p9-x", None)
+    assert row["config_version"] == "cv-consult-plan_driven-retriever"
+
+
+def test_a_stale_settings_retriever_does_not_leak_under_the_keyword(monkeypatch, hub):
+    seen: dict = {}
+    _stub_consult(monkeypatch, seen)
+    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
+    settings = _embed_keyed(retriever="dense", **_EMBED)
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=hub, session_run_id=None, code_rev="abc")
+
+    asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps, retriever="fts5"))
+
+    assert seen["name"] == "fts5" and seen["embed"] is False
+    assert hub.execute("SELECT retriever FROM run WHERE kind = 'consult'").fetchone()["retriever"] == "fts5"
+
+
+def test_without_the_keyword_config_version_is_unchanged(monkeypatch, hub):
+    seen: dict = {}
+    _stub_consult(monkeypatch, seen)
+    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=hub, session_run_id=None, code_rev="abc")
+    asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+    assert hub.execute("SELECT config_version FROM run WHERE kind = 'consult'").fetchone()[0] == "cv-consult"
+
+
+def test_an_mcp_mode_or_retriever_argument_is_still_deny_schema():
+    """D213: the keyword is unreachable from MCP; `AskHubArgs` is unchanged and `extra="forbid"`."""
+    async def handler(args):
+        raise AssertionError("never dispatched")
+
+    for extra in ({"mode": "medium"}, {"retriever": "hybrid"}):
+        ex = _session_executor(handler)
+        with pytest.raises(Denied) as exc_info:
+            asyncio.run(ex.call("mcp.consult", "ask_hub", {"question": "q"} | extra))
+        assert exc_info.value.decision.decision.startswith("deny:schema")
