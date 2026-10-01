@@ -28,6 +28,8 @@ REQUIRED_FIELDS: tuple[str, ...] = (
 )
 #: `family` is the answerability label; no separate field (D140).
 FAMILIES: frozenset[str] = frozenset({"single_paper", "cross_paper", "not_in_hub"})
+#: D181 set v2: per-row slice (R regression/tuning, G gate) and expected papers keyed by sha256.
+SLICES: frozenset[str] = frozenset({"R", "G"})
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,9 @@ class QuestionSet:
     #: sha256[:16] of the set file's raw bytes - moves iff the file's bytes move.
     set_version: str
     questions: tuple[dict, ...]
+    #: v2 only (D181): the base the set is bound to; None for a v1 array.
+    hub_base_sha256: str | None = None
+    spine_hash: str | None = None
 
     def ids(self) -> tuple[str, ...]:
         return tuple(q["id"] for q in self.questions)
@@ -55,7 +60,21 @@ def load_set(path: str | Path) -> QuestionSet:
     set with an ambiguous row is not a fixed set."""
     p = Path(path)
     raw = p.read_bytes()
-    rows = json.loads(raw)
+    data = json.loads(raw)
+    base: dict[str, str | None] = {"hub_base_sha256": None, "spine_hash": None}
+    if isinstance(data, dict):  # v2 (D181): rows bound in-file to one base
+        for key in ("hub_base_sha256", "spine_hash", "rows"):
+            if not data.get(key):
+                raise ValueError(f"{p}: a v2 set needs {key!r}")
+        base = {"hub_base_sha256": data["hub_base_sha256"], "spine_hash": data["spine_hash"]}
+        rows = data["rows"]
+        for row in rows:
+            if row.get("slice") not in SLICES:
+                raise ValueError(f"{p}: v2 row {row.get('id')!r} needs slice in {sorted(SLICES)}")
+            if not isinstance(row.get("expected_paper_sha256"), list):
+                raise ValueError(f"{p}: v2 row {row.get('id')!r} needs an expected_paper_sha256 list")  # noqa: TRY004 - format error, not a type-check
+    else:
+        rows = data
     if not isinstance(rows, list):
         raise ValueError(f"{p}: a question set must be a JSON array")  # noqa: TRY004 - format error, not a type-check
     seen: set[str] = set()
@@ -70,7 +89,15 @@ def load_set(path: str | Path) -> QuestionSet:
             raise ValueError(f"{p}: row {row['id']!r} has unknown family {row['family']!r}")
         if row["family"] == "not_in_hub" and (row["expected_papers"] or row["expected_findings"]):
             raise ValueError(f"{p}: not_in_hub row {row['id']!r} must have empty expectations")
-    return QuestionSet(path=p, set_version=hashlib.sha256(raw).hexdigest()[:16], questions=tuple(rows))
+    return QuestionSet(path=p, set_version=hashlib.sha256(raw).hexdigest()[:16], questions=tuple(rows), **base)
+
+
+def assert_set_base(qset: QuestionSet, base_path: str | Path, conn: sqlite3.Connection) -> None:
+    """Refuse a v2 set measured against any base but the one it is bound to (D181); v1 passes."""
+    if qset.hub_base_sha256 is None:
+        return
+    assert_base_hash(base_path, qset.hub_base_sha256)
+    assert_spine_hash(conn, qset.spine_hash or "")
 
 
 @dataclass(frozen=True)

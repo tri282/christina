@@ -11,6 +11,7 @@ import pytest
 from eval.ab_set import (
     FAMILIES,
     assert_base_hash,
+    assert_set_base,
     assert_spine_hash,
     build_mask,
     build_stratified_mask,
@@ -253,3 +254,49 @@ def test_a_paper_hold_row_moves_the_spine_hash(tmp_path):
     )
     assert spine_hash(conn) != before
     conn.close()
+
+
+def _v2(tmp_path, rows, **base):
+    body = {"hub_base_sha256": "a" * 64, "spine_hash": "b" * 64, "rows": rows} | base
+    path = tmp_path / "set-v2.json"
+    path.write_text(json.dumps(body))
+    return path
+
+
+def _v2_row(**over):
+    row = {"id": "g-01", "question": "q?", "family": "single_paper", "expected_papers": [1],
+           "expected_findings": [], "author": "op", "minutes": 1, "slice": "G",
+           "expected_paper_sha256": ["c" * 64]}
+    return row | over
+
+
+def test_a_v2_set_loads_with_its_base_hashes(tmp_path):
+    qset = load_set(_v2(tmp_path, [_v2_row()]))
+    assert (qset.hub_base_sha256, qset.spine_hash) == ("a" * 64, "b" * 64)
+    assert qset.questions[0]["slice"] == "G"
+
+
+@pytest.mark.parametrize("bad", [{"slice": None}, {"slice": "X"}, {"expected_paper_sha256": None}])
+def test_a_v2_row_without_slice_or_sha_list_is_refused(tmp_path, bad):
+    with pytest.raises(ValueError):
+        load_set(_v2(tmp_path, [_v2_row(**bad)]))
+
+
+def test_a_v2_set_without_its_base_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="spine_hash"):
+        load_set(_v2(tmp_path, [_v2_row()], spine_hash=""))
+
+
+def test_the_p8_v1_set_still_loads():
+    qset = load_set("eval/questions-p8.json")
+    assert len(qset.questions) == 50 and qset.hub_base_sha256 is None
+
+
+def test_assert_set_base_refuses_another_base(tmp_path):
+    base = tmp_path / "base.db"
+    conn = open_hub(base, busy_timeout_ms=1000, role="dev")
+    qset = load_set(_v2(tmp_path, [_v2_row()], hub_base_sha256=snapshot_hash(base), spine_hash=spine_hash(conn)))
+    assert_set_base(qset, base, conn)
+    other = load_set(_v2(tmp_path, [_v2_row()], hub_base_sha256="0" * 64, spine_hash=spine_hash(conn)))
+    with pytest.raises(ValueError, match="base hash moved"):
+        assert_set_base(other, base, conn)
