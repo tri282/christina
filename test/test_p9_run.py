@@ -124,8 +124,10 @@ def test_the_smoke_shape_is_r1_only():
 
 def test_hybrid_pair_refuses_the_unfilled_rules_file_and_reads_a_filled_one():
     with pytest.raises(ValueError, match="not done"):
-        hybrid_pair((_ROOT / "eval" / "p9_rules.md").read_text(encoding="utf-8"))
+        hybrid_pair("* `rrf_k`: (empty until 9j step 9)\n* `hybrid_pool`: (empty until 9j step 9)\n")
     assert hybrid_pair(FILLED_RULES) == (30, 10)
+    assert hybrid_pair("* `rrf_k`: **10** (run note)\n* `hybrid_pool`: **10** (tie-break)\n") == (10, 10)
+    assert hybrid_pair((_ROOT / "eval" / "p9_rules.md").read_text(encoding="utf-8")) == (10, 10)
 
 
 def test_the_runner_never_reads_modes():
@@ -326,7 +328,9 @@ def test_dry_run_writes_the_plan_stamps_and_estimate_and_touches_no_hub(tmp_path
 def test_main_refuses_unfilled_rules_and_a_live_run_without_a_process_ceiling(tmp_path, monkeypatch):
     _env(monkeypatch)
     base, set_path = make_base(tmp_path, [row("g1", "G")])
-    assert p9_run.main(_argv(tmp_path, base, set_path, _ROOT / "eval" / "p9_rules.md", "--dry-run")) == 2
+    unfilled = tmp_path / "unfilled.md"
+    unfilled.write_text("* `rrf_k`: (empty until 9j step 9)\n", encoding="utf-8")
+    assert p9_run.main(_argv(tmp_path, base, set_path, unfilled, "--dry-run")) == 2
     rules = tmp_path / "rules.md"
     rules.write_text(FILLED_RULES, encoding="utf-8")
     assert p9_run.main(_argv(tmp_path, base, set_path, rules)) == 2

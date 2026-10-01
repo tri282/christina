@@ -108,7 +108,7 @@ def planned(
     return out
 
 
-_RULE_VALUE = re.compile(r"^\* `(rrf_k|hybrid_pool)`: (\d+)\s*$", re.MULTILINE)
+_RULE_VALUE = re.compile(r"^\* `(rrf_k|hybrid_pool)`: \*{0,2}(\d+)\*{0,2}(?:[ \t].*)?$", re.MULTILINE)
 
 
 def hybrid_pair(rules_text: str) -> tuple[int, int]:
