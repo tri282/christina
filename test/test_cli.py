@@ -1039,3 +1039,19 @@ def test_review_with_no_open_hold_writes_nothing(held_hub, capsys):
     conn.commit()
     assert cli.main(["review"]) == 0
     assert "no open holds" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("reason", "expected"), [
+    ("score", "hold       : HELD (score): hidden until christina review, max p 0.95"),
+    (None, "hold       : pass, max p 0.95"),
+])
+def test_ingest_report_states_the_screen_verdict(capsys, reason, expected):
+    from types import SimpleNamespace
+
+    from src.hub.models import ScreenRecord, ScreenRow
+    from src.ingest.state import RunState
+
+    state = RunState(target="x", run_id="r", source="local", source_format="html")
+    state.screen = ScreenRecord(rows=[ScreenRow(0, "jev", "jev", "0" * 16, "scored", 0.95)], hold_reason=reason)
+    cli._report(state, SimpleNamespace(steps=[]), "r1", "complete")
+    assert expected in capsys.readouterr().out

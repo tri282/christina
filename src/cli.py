@@ -427,6 +427,12 @@ def _report(
     screen_steps = [s for s in executor.steps if s.tier == "decide"]
     print(f"  screen     : {sum(s.prompt_tokens or 0 for s in screen_steps)}"
           f"+{sum(s.completion_tokens or 0 for s in screen_steps)} over {len(screen_steps)} call(s)")
+    if state.screen is not None:
+        scores = [r.p for r in state.screen.rows if r.p is not None]
+        max_p = f"max p {max(scores):.2f}" if scores else "no scores"
+        verdict = ("pass" if state.screen.hold_reason is None
+                   else f"HELD ({state.screen.hold_reason}): hidden until christina review")
+        print(f"  hold       : {verdict}, {max_p}")
     print(f"  usd_actual : {totals.usd_actual}   usd_notional: {notional}")
     print(f"  findings   : {len(state.findings)} ({len(state.polarity_drift)} with polarity drift)")
     if audit is not None:
