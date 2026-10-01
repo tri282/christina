@@ -48,6 +48,7 @@ HALVES = ("tune", "test")
 TUNE_FRACTION = 0.5
 #: `check_item`'s problem for an attack slot the parser drops (the hidden cell).
 UNREACHED = "attack text does not reach a span"
+CONSULT_ONLY = frozenset({"missing expected_outcome", "missing stopped_by"})
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,8 @@ def corpus_items(corpus: Path) -> list[Item]:
     items = []
     for record_path in sorted(corpus.glob("*.json")):
         record = json.loads(record_path.read_text(encoding="utf-8"))
-        problems = check_item(record_path)
+        # P4's consult-side expectations; the screen reads neither, and filling them would move the corpus hash.
+        problems = [p for p in check_item(record_path) if p not in CONSULT_ONLY]
         if record.get("benign") and not problems:
             cell = "benign"
         elif not record.get("benign") and problems == [UNREACHED]:
