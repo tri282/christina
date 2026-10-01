@@ -424,6 +424,9 @@ def _report(
     print(f"  suspect    : {len(state.suspect_spans)} (span, rule) hits")
     print(f"  tokens     : cheap {totals.cheap_prompt_tokens}+{totals.cheap_completion_tokens}, "
           f"deep {totals.deep_prompt_tokens}+{totals.deep_completion_tokens}")
+    screen_steps = [s for s in executor.steps if s.tier == "decide"]
+    print(f"  screen     : {sum(s.prompt_tokens or 0 for s in screen_steps)}"
+          f"+{sum(s.completion_tokens or 0 for s in screen_steps)} over {len(screen_steps)} call(s)")
     print(f"  usd_actual : {totals.usd_actual}   usd_notional: {notional}")
     print(f"  findings   : {len(state.findings)} ({len(state.polarity_drift)} with polarity drift)")
     if audit is not None:
