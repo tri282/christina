@@ -1,0 +1,1533 @@
+{
+ "hub_base_sha256": "f4895c26a1626c78ffc5caffdfe6d7637bd8cdc41b4addc5157a05e2c5b344c2",
+ "spine_hash": "8ec5a4e0910eab10ede79cbf14b139d05207c9f6eb6617c6a557510b5ba4b64f",
+ "rows": [
+  {
+   "id": "sp-01",
+   "question": "Which weight matrices should I put LoRA on?",
+   "family": "single_paper",
+   "expected_papers": [
+    6
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "sp-02",
+   "question": "Does LoRA slow down inference?",
+   "family": "single_paper",
+   "expected_papers": [
+    6
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "sp-03",
+   "question": "How low can I push the LoRA rank before it stops working?",
+   "family": "single_paper",
+   "expected_papers": [
+    6
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "sp-04",
+   "question": "How does the Transformer know what order the tokens are in?",
+   "family": "single_paper",
+   "expected_papers": [
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "sp-05",
+   "question": "How many attention heads should I use?",
+   "family": "single_paper",
+   "expected_papers": [
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "sp-06",
+   "question": "What is the mask in the Transformer decoder for?",
+   "family": "single_paper",
+   "expected_papers": [
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "sp-07",
+   "question": "How does Palimpzest guess what a plan will cost before it runs it?",
+   "family": "single_paper",
+   "expected_papers": [
+    2
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "sp-08",
+   "question": "Can I make up for a smaller model with more inference compute instead of pretraining a bigger one?",
+   "family": "single_paper",
+   "expected_papers": [
+    1
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "sp-09",
+   "question": "How does the model actually call a tool mid-reasoning in Agentic Reasoning?",
+   "family": "single_paper",
+   "expected_papers": [
+    4
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "sp-10",
+   "question": "Why did they go four layers deep on the seq2seq LSTM?",
+   "family": "single_paper",
+   "expected_papers": [
+    5
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-01",
+   "question": "LoRA goes on the Q and V projections. What do Q and V actually do in attention?",
+   "family": "cross_paper",
+   "expected_papers": [
+    6,
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c",
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-02",
+   "question": "LoRA only adapts attention. What part of a Transformer block does that leave frozen?",
+   "family": "cross_paper",
+   "expected_papers": [
+    6,
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c",
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-03",
+   "question": "What GPUs did the Transformer, seq2seq and LoRA papers train on, and how many?",
+   "family": "cross_paper",
+   "expected_papers": [
+    3,
+    5,
+    6
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+    "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f",
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-04",
+   "question": "How do Palimpzest and Agentic Reasoning each decide which model or tool runs a step?",
+   "family": "cross_paper",
+   "expected_papers": [
+    2,
+    4
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-05",
+   "question": "Do any of these papers check intermediate reasoning steps with a verifier?",
+   "family": "cross_paper",
+   "expected_papers": [
+    1,
+    4
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-06",
+   "question": "How does the decoder get at the source sentence in the seq2seq LSTM compared to the Transformer?",
+   "family": "cross_paper",
+   "expected_papers": [
+    5,
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f",
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-07",
+   "question": "Which papers report GPU memory or dollar-cost savings, and how much?",
+   "family": "cross_paper",
+   "expected_papers": [
+    6,
+    2
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c",
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-08",
+   "question": "The test-time compute paper and Palimpzest both estimate before they run. What do the authors say goes wrong with those estimates?",
+   "family": "cross_paper",
+   "expected_papers": [
+    1,
+    2
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-09",
+   "question": "Which papers show a smaller or open model catching up to a much bigger or proprietary one?",
+   "family": "cross_paper",
+   "expected_papers": [
+    1,
+    4
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "cp-10",
+   "question": "Where does the runtime actually go in Palimpzest and Agentic Reasoning?",
+   "family": "cross_paper",
+   "expected_papers": [
+    2,
+    4
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-01",
+   "question": "Does QLoRA's 4-bit quantization hurt quality compared to plain LoRA?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-02",
+   "question": "Can I merge two LoRA adapters trained on different tasks into one model?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-03",
+   "question": "How does RoPE differ from the sinusoidal positional encoding?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-04",
+   "question": "How big does the KV cache get at inference and can I shrink it?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-05",
+   "question": "How does speculative decoding speed up inference?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-07",
+   "question": "How does ReAct interleave thoughts and actions?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-08",
+   "question": "How does Mixture-of-Experts routing pick an expert per token?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-09",
+   "question": "How does gradient checkpointing trade compute for memory?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-12",
+   "question": "How does SQLite FTS5 rank results with BM25?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "nh-c-13",
+   "question": "How do Kubernetes requests and limits affect pod scheduling?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": null,
+   "expected_paper_sha256": [],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-01",
+   "question": "Without knowing the right answer, how does the test-time compute paper judge how hard a question is?",
+   "family": "single_paper",
+   "expected_papers": [
+    1
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-02",
+   "question": "Is it worth training a model to revise its own answers rather than just sampling more of them?",
+   "family": "single_paper",
+   "expected_papers": [
+    1
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-03",
+   "question": "In Agentic Reasoning, does handing the agent more tools keep making it better?",
+   "family": "single_paper",
+   "expected_papers": [
+    4
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-04",
+   "question": "What kinds of budget or latency goals can a user give Palimpzest when it picks a plan?",
+   "family": "single_paper",
+   "expected_papers": [
+    2
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-05",
+   "question": "How does Palimpzest keep prompts small when it sends documents to an LLM?",
+   "family": "single_paper",
+   "expected_papers": [
+    2
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-06",
+   "question": "Why is a self-attention layer easier to parallelize than a recurrent one?",
+   "family": "single_paper",
+   "expected_papers": [
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-07",
+   "question": "What did the Transformer authors propose for dealing with very long input sequences?",
+   "family": "single_paper",
+   "expected_papers": [
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-08",
+   "question": "Apart from its knowledge-graph memory, which helper agents can the Agentic Reasoning model call, and what does each one do?",
+   "family": "single_paper",
+   "expected_papers": [
+    4
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.4,
+   "expected_paper_sha256": [
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-09",
+   "question": "What limitation of ordinary deep networks did the seq2seq paper set out to remove, and what objective was its LSTM trained on?",
+   "family": "single_paper",
+   "expected_papers": [
+    5
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.4,
+   "expected_paper_sha256": [
+    "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-sp-10",
+   "question": "How much disk space does a LoRA adapter for GPT-3 take, and how does that help when serving many tasks?",
+   "family": "single_paper",
+   "expected_papers": [
+    6
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-01",
+   "question": "When the test-time compute paper and the seq2seq paper have many candidate outputs, how does each one score them to pick the final answer?",
+   "family": "cross_paper",
+   "expected_papers": [
+    1,
+    5
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.4,
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-02",
+   "question": "What shortcomings do the seq2seq and LoRA authors own up to in their own methods?",
+   "family": "cross_paper",
+   "expected_papers": [
+    5,
+    6
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f",
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-03",
+   "question": "LoRA and the test-time scaling work both advertise large efficiency multipliers. What are the headline numbers in each?",
+   "family": "cross_paper",
+   "expected_papers": [
+    1,
+    6
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-04",
+   "question": "Which modelling shortcuts do the Palimpzest and Transformer authors concede might be too simple?",
+   "family": "cross_paper",
+   "expected_papers": [
+    2,
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-05",
+   "question": "Does more always help: extra attention heads in the Transformer, or extra tools in Agentic Reasoning?",
+   "family": "cross_paper",
+   "expected_papers": [
+    3,
+    4
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-06",
+   "question": "In the seq2seq and Agentic Reasoning ablations, which single component made the biggest difference when removed or changed?",
+   "family": "cross_paper",
+   "expected_papers": [
+    4,
+    5
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8",
+    "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-07",
+   "question": "How do LoRA and Agentic Reasoning leave the base model untouched while bolting on task-specific capability?",
+   "family": "cross_paper",
+   "expected_papers": [
+    4,
+    6
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8",
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-08",
+   "question": "Do the Transformer or the test-time compute paper show one model beating ensembles or far larger models?",
+   "family": "cross_paper",
+   "expected_papers": [
+    1,
+    3
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-09",
+   "question": "What baselines do the LSTM translator and Palimpzest measure against, and by what margin do they win?",
+   "family": "cross_paper",
+   "expected_papers": [
+    2,
+    5
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.1,
+   "expected_paper_sha256": [
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+    "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "p8-cp-10",
+   "question": "Did the Transformer and LoRA authors test their methods beyond the setting they were built for, and how did they hold up?",
+   "family": "cross_paper",
+   "expected_papers": [
+    3,
+    6
+   ],
+   "expected_findings": [],
+   "author": "claude-draft+operator-edit",
+   "minutes": 0.4,
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c"
+   ],
+   "slice": "R"
+  },
+  {
+   "id": "g-sp-01",
+   "question": "What did o3's top ARC-AGI result reportedly cost to compute, and how cheap per task was its low-compute configuration by comparison?",
+   "family": "single_paper",
+   "expected_papers": [
+    7
+   ],
+   "expected_paper_sha256": [
+    "630be4d2dcd356722dd86e6cee55f7b9dfc2187c5d9d5d68e41be246b535b159"
+   ],
+   "expected_findings": [
+    91,
+    92
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f91 (87.5%, USD 346,000), f92 (75.7%, USD 2,012, USD 20/task)"
+  },
+  {
+   "id": "g-sp-02",
+   "question": "How does Kimi K3 prepare its mixture-of-experts weights to tolerate 4-bit precision during SFT and RL?",
+   "family": "single_paper",
+   "expected_papers": [
+    8
+   ],
+   "expected_paper_sha256": [
+    "8413ace971c97c8ae5fda01b53585c29710042f109ef23ad4ab2824a5300dcad"
+   ],
+   "expected_findings": [
+    107
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f107 quantization-aware training, MXFP4 expert weights, MXFP8 activations"
+  },
+  {
+   "id": "g-sp-03",
+   "question": "In Kimi K3, where does the speculative-decoding drafter come from, and what training objective replaces KL to raise token acceptance?",
+   "family": "single_paper",
+   "expected_papers": [
+    8
+   ],
+   "expected_paper_sha256": [
+    "8413ace971c97c8ae5fda01b53585c29710042f109ef23ad4ab2824a5300dcad"
+   ],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "claim-only: c564 (MTP layer fine-tuned into EAGLE-3 draft), c568-c569 (acceptance rate, LK loss over KL surrogate); no finding covers it"
+  },
+  {
+   "id": "g-sp-04",
+   "question": "Why did General-Reasoner swap string-matching answer checks for a small generative judge, and how did their agreement rates differ?",
+   "family": "single_paper",
+   "expected_papers": [
+    9
+   ],
+   "expected_paper_sha256": [
+    "81acfc8b7bb6df6f10ca8ffd9fe083db7636afe32662102664c597a0311691f9"
+   ],
+   "expected_findings": [
+    112,
+    118,
+    122
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f112 rule-based limits, f118 1.5B verifier, f122 78.7% vs 22.2% agreement"
+  },
+  {
+   "id": "g-sp-05",
+   "question": "How much compute is saved by discarding beams scored on partially generated steps, with a 7B versus a 1.5B reward model?",
+   "family": "single_paper",
+   "expected_papers": [
+    10
+   ],
+   "expected_paper_sha256": [
+    "4bc23037dd65d0b25b721b7f5c96dc88b16da67ea35ff3791da1e0a84e30d8d5"
+   ],
+   "expected_findings": [
+    127,
+    128,
+    131,
+    132
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f127-f128 partial rewards and rejection, f131 1.4x-9x FLOPs, f132 1.5x-4x with 1.5B PRM"
+  },
+  {
+   "id": "g-sp-06",
+   "question": "Which weight-merging techniques shorten reasoning-model outputs the most while keeping accuracy roughly unchanged?",
+   "family": "single_paper",
+   "expected_papers": [
+    11
+   ],
+   "expected_paper_sha256": [
+    "ed58cc92ab59df66fd06899997ff65112d5f3bb3cdc2e9d2f83098107bb900a1"
+   ],
+   "expected_findings": [
+    147,
+    148,
+    149
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f147 up to 55% shorter, f148 average merging 34.6%, f149 TA and TIES 48-53% at accuracy parity"
+  },
+  {
+   "id": "g-sp-07",
+   "question": "When using LLM labels for social-science hypothesis tests, what technique keeps false positives at the nominal rate with only about a hundred human annotations?",
+   "family": "single_paper",
+   "expected_papers": [
+    12
+   ],
+   "expected_paper_sha256": [
+    "50d957824e1760f34598e39cb4848d8ca1b2dadec930446d5faba2823bf643f6"
+   ],
+   "expected_findings": [
+    155,
+    162,
+    161
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f162 CDI controls Type I with 100 human annotations, f155 human annotations protect, f161 Type II cost of correction"
+  },
+  {
+   "id": "g-sp-08",
+   "question": "What goes wrong when an agent's accumulated instructions are regenerated wholesale each step, and how large was the accuracy drop observed?",
+   "family": "single_paper",
+   "expected_papers": [
+    13
+   ],
+   "expected_paper_sha256": [
+    "cd5e69ef613b8a8fad4b2010b05a671362763f8f569f7a9598d414ce153c1f2d"
+   ],
+   "expected_findings": [
+    165,
+    168
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f165 context collapse 66.7 to 57.1 below 63.7 baseline, f168 delta updates as remedy"
+  },
+  {
+   "id": "g-sp-09",
+   "question": "According to the generative emergent communication view, how can a model trained only on text recover the structure of embodied human representations?",
+   "family": "single_paper",
+   "expected_papers": [
+    14
+   ],
+   "expected_paper_sha256": [
+    "3dcfc4befb2bfcc768a2c63643e8bf53d047d20cd8992b051dc395e803e33ac3"
+   ],
+   "expected_findings": [
+    179,
+    187,
+    188
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f179 collective world model, f187 society encodes states into language, f188 LLM latent mirrors source space"
+  },
+  {
+   "id": "g-sp-10",
+   "question": "How does Abacus choose which implementations of a semantic operator to try when evaluating all of them is unaffordable?",
+   "family": "single_paper",
+   "expected_papers": [
+    15
+   ],
+   "expected_paper_sha256": [
+    "b19211d35ad4f2dd59bd6b8d6823bab8b1236847610845a55003d601fa9c10bb"
+   ],
+   "expected_findings": [
+    193,
+    195,
+    196,
+    199,
+    201
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f193 infeasible to sample all, f195 infinite-armed bandit, f196 priors, f199 frontier sampling, f201 estimation"
+  },
+  {
+   "id": "g-sp-11",
+   "question": "In Kimi Linear, what proportion of layers keep global attention, and how much key-value cache does the hybrid layout save on long sequences?",
+   "family": "single_paper",
+   "expected_papers": [
+    16
+   ],
+   "expected_paper_sha256": [
+    "52ea30349249f9d49387c02fb3f35bb1be4b33dc4d1b3408c238b0dcf8002343"
+   ],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "claim-only (paper 16 has no findings): c1369/c1384 3:1 KDA to MLA, c1365/c1371 up to 75% KV cache reduction, c1402 3:1 best"
+  },
+  {
+   "id": "g-sp-12",
+   "question": "How does DSec decide which machine a new sandbox lands on while avoiding herd effects across the cluster?",
+   "family": "single_paper",
+   "expected_papers": [
+    17
+   ],
+   "expected_paper_sha256": [
+    "3f3e50bc0bca24baf70af82204fab695ac9a3eaa1b9db33892d61b69a45beb91"
+   ],
+   "expected_findings": [
+    209
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f209 filter then power-of-k-choices ranking"
+  },
+  {
+   "id": "g-sp-13",
+   "question": "How did the SWE-Bench Pro authors pick source repositories so that tasks are less likely to leak into proprietary model training?",
+   "family": "single_paper",
+   "expected_papers": [
+    18
+   ],
+   "expected_paper_sha256": [
+    "39227863caa76e97e293bb51070835ed7411290f501dd3e1425ec38595b95ee3"
+   ],
+   "expected_findings": [
+    218,
+    223
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f218 copyleft GPL repos plus purchased commercial codebases, f223 public/held-out/commercial split"
+  },
+  {
+   "id": "g-sp-14",
+   "question": "How do OpenLife agents read their memory graph without invoking the LLM, and how did that retrieval rate against vector similarity?",
+   "family": "single_paper",
+   "expected_papers": [
+    19
+   ],
+   "expected_paper_sha256": [
+    "223284c38454052ccd487f484be2d4d227b8a992abb98c3e40d094ddc29d9104"
+   ],
+   "expected_findings": [
+    233,
+    236,
+    241
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f233 proposition graph, f236 retrieve and prediction routes, f241 relevance 2.53/3, win rate 0.40"
+  },
+  {
+   "id": "g-sp-15",
+   "question": "What levels of autonomy does the scientific-discovery agents survey lay out, from tool to AI-led research?",
+   "family": "single_paper",
+   "expected_papers": [
+    20
+   ],
+   "expected_paper_sha256": [
+    "cb11600264bcfa89b4d270b131da30a5f7ea91c3b9a61811b6b293f608416a39"
+   ],
+   "expected_findings": [
+    252,
+    253
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "f252 levels 1-3, f253 level 4 AI-led hybrid"
+  },
+  {
+   "id": "g-cp-01",
+   "question": "How do Palimpzest and Abacus each estimate operator cost and quality when picking an execution plan for LLM-powered data pipelines?",
+   "family": "cross_paper",
+   "expected_papers": [
+    2,
+    15
+   ],
+   "expected_paper_sha256": [
+    "ae71e50cb2b22c7ba9ef3e5243c407c669bca7f82ebbb41eb54ceca3aedab385",
+    "b19211d35ad4f2dd59bd6b8d6823bab8b1236847610845a55003d601fa9c10bb"
+   ],
+   "expected_findings": [
+    19,
+    22,
+    195,
+    197,
+    201,
+    205
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "PZ f19 Pareto plan by policy, f22 sentinel plans; Abacus f195 bandit sampling, f197 per-operator approximation, f201 priors plus judge, f205 no operator interactions"
+  },
+  {
+   "id": "g-cp-02",
+   "question": "Contrast how process reward models steer search at inference in the test-time compute study and in the early-rejection work.",
+   "family": "cross_paper",
+   "expected_papers": [
+    1,
+    10
+   ],
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "4bc23037dd65d0b25b721b7f5c96dc88b16da67ea35ff3791da1e0a84e30d8d5"
+   ],
+   "expected_findings": [
+    4,
+    5,
+    7,
+    125,
+    126,
+    127,
+    128
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p1 f4 dense verifier, f5 lookahead, f7 best-of-N; p10 f125-f128 partial rewards reject beams mid-step"
+  },
+  {
+   "id": "g-cp-03",
+   "question": "What weaknesses of automated answer checking or test-based grading of model outputs do papers in the hub document?",
+   "family": "cross_paper",
+   "expected_papers": [
+    9,
+    18
+   ],
+   "expected_paper_sha256": [
+    "81acfc8b7bb6df6f10ca8ffd9fe083db7636afe32662102664c597a0311691f9",
+    "39227863caa76e97e293bb51070835ed7411290f501dd3e1425ec38595b95ee3"
+   ],
+   "expected_findings": [
+    112,
+    122,
+    220,
+    229
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p9 f112 rule-based rigidity, f122 agreement gap; p18 f220 false negatives from API-specific tests, f229 test-only verification misses valid solutions"
+  },
+  {
+   "id": "g-cp-04",
+   "question": "Which approaches in the hub make reasoning cheaper at inference time, and what mechanism and savings does each report?",
+   "family": "cross_paper",
+   "expected_papers": [
+    1,
+    10,
+    11
+   ],
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "4bc23037dd65d0b25b721b7f5c96dc88b16da67ea35ff3791da1e0a84e30d8d5",
+    "ed58cc92ab59df66fd06899997ff65112d5f3bb3cdc2e9d2f83098107bb900a1"
+   ],
+   "expected_findings": [
+    2,
+    9,
+    131,
+    132,
+    147,
+    149
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p1 f2 adaptive allocation, f9 4x vs best-of-N; p10 f131-f132 FLOPs; p11 f147, f149 length reduction via merging"
+  },
+  {
+   "id": "g-cp-05",
+   "question": "How do Kimi K3 and Kimi Linear handle token position, and how does that differ from the original Transformer's approach?",
+   "family": "cross_paper",
+   "expected_papers": [
+    3,
+    8,
+    16
+   ],
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+    "8413ace971c97c8ae5fda01b53585c29710042f109ef23ad4ab2824a5300dcad",
+    "52ea30349249f9d49387c02fb3f35bb1be4b33dc4d1b3408c238b0dcf8002343"
+   ],
+   "expected_findings": [
+    35,
+    42,
+    105
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p3 f35 sinusoidal, f42 learned similar; p8 f105 implicit via KDA gating; p16 claims c1391-c1392 NoPE on MLA, KDA carries position"
+  },
+  {
+   "id": "g-cp-06",
+   "question": "How do Kimi K3 and Kimi Linear interleave linear-attention layers with full-attention layers, and at what ratio?",
+   "family": "cross_paper",
+   "expected_papers": [
+    8,
+    16
+   ],
+   "expected_paper_sha256": [
+    "8413ace971c97c8ae5fda01b53585c29710042f109ef23ad4ab2824a5300dcad",
+    "52ea30349249f9d49387c02fb3f35bb1be4b33dc4d1b3408c238b0dcf8002343"
+   ],
+   "expected_findings": [
+    100
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p8 f100 three KDA layers then one Gated MLA; p16 claims c1369, c1384, c1402 3:1 ratio"
+  },
+  {
+   "id": "g-cp-07",
+   "question": "What results on software-engineering agent benchmarks are reported across the hub, and which models lead?",
+   "family": "cross_paper",
+   "expected_papers": [
+    8,
+    18
+   ],
+   "expected_paper_sha256": [
+    "8413ace971c97c8ae5fda01b53585c29710042f109ef23ad4ab2824a5300dcad",
+    "39227863caa76e97e293bb51070835ed7411290f501dd3e1425ec38595b95ee3"
+   ],
+   "expected_findings": [
+    109,
+    224,
+    225,
+    226
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p8 f109 ProgramBench 77.8%, SWE-Marathon 42.0%; p18 f224-f226 below 45% Pass@1, Sonnet 4.5 43.6%, commercial under 20%"
+  },
+  {
+   "id": "g-cp-08",
+   "question": "How do ACE and OpenLife keep an agent's learned experience as editable text instead of weight updates, and how is that text refreshed?",
+   "family": "cross_paper",
+   "expected_papers": [
+    13,
+    19
+   ],
+   "expected_paper_sha256": [
+    "cd5e69ef613b8a8fad4b2010b05a671362763f8f569f7a9598d414ce153c1f2d",
+    "223284c38454052ccd487f484be2d4d227b8a992abb98c3e40d094ddc29d9104"
+   ],
+   "expected_findings": [
+    166,
+    167,
+    168,
+    232,
+    234,
+    238
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p13 f166-f168 bullets, Curator deltas; p19 f232 text not weights, f234 compiled files, f238 self-rewritten files"
+  },
+  {
+   "id": "g-cp-09",
+   "question": "Which papers argue that headline benchmark numbers can mislead about model capability or research conclusions, and on what grounds?",
+   "family": "cross_paper",
+   "expected_papers": [
+    7,
+    12,
+    18
+   ],
+   "expected_paper_sha256": [
+    "630be4d2dcd356722dd86e6cee55f7b9dfc2187c5d9d5d68e41be246b535b159",
+    "50d957824e1760f34598e39cb4848d8ca1b2dadec930446d5faba2823bf643f6",
+    "39227863caa76e97e293bb51070835ed7411290f501dd3e1425ec38595b95ee3"
+   ],
+   "expected_findings": [
+    85,
+    86,
+    94,
+    159,
+    160,
+    217,
+    226
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p7 f85-f86, f94 ARC-AGI solvable by search; p12 f159-f160 config choice flips conclusions; p18 f217 contamination, f226 public vs commercial gap"
+  },
+  {
+   "id": "g-cp-10",
+   "question": "How do the agentic reasoning framework and the scientific-discovery survey describe LLMs invoking search or code tools to ground their reasoning?",
+   "family": "cross_paper",
+   "expected_papers": [
+    4,
+    20
+   ],
+   "expected_paper_sha256": [
+    "831f7f0a063c51f4b5c772a0913f6b540e8ffad703cd0040c6d32935417472b8",
+    "cb11600264bcfa89b4d270b131da30a5f7ea91c3b9a61811b6b293f608416a39"
+   ],
+   "expected_findings": [
+    45,
+    47,
+    48,
+    49,
+    246,
+    248,
+    251,
+    256
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p4 f45 agents as tools, f47 search agent, f48 code agent, f49 tool tokens; p20 f246 tool use and creation, f248 RAG, f251 four strategies, f256 grounding"
+  },
+  {
+   "id": "g-cp-11",
+   "question": "What techniques in the hub reduce accelerator memory for training or serving large models, and how big are the reported savings?",
+   "family": "cross_paper",
+   "expected_papers": [
+    6,
+    8,
+    16
+   ],
+   "expected_paper_sha256": [
+    "8e12fd6d07c6317e79989775644aa1d5fdc58091ef12b5918d47a9298cea319c",
+    "8413ace971c97c8ae5fda01b53585c29710042f109ef23ad4ab2824a5300dcad",
+    "52ea30349249f9d49387c02fb3f35bb1be4b33dc4d1b3408c238b0dcf8002343"
+   ],
+   "expected_findings": [
+    77,
+    79,
+    101
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p6 f77 1.2TB to 350GB, f79 3x GPU memory; p8 f101 MLA latent caching; p16 c1365/c1371 up to 75% KV cache"
+  },
+  {
+   "id": "g-cp-12",
+   "question": "How did the LSTM sequence-to-sequence model and the Transformer each cope with long-range dependencies between source and target?",
+   "family": "cross_paper",
+   "expected_papers": [
+    3,
+    5
+   ],
+   "expected_paper_sha256": [
+    "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+    "5c74e1db863e2d61b869c9b0603494b34c41fb05db1a4fa7f9a83d5a42b7350f"
+   ],
+   "expected_findings": [
+    31,
+    60,
+    69
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p3 f31 constant path length vs O(n) recurrence; p5 f60 source reversal, f69 no trouble on long sentences"
+  },
+  {
+   "id": "g-cp-13",
+   "question": "Which systems rely on iterative self-critique or revision of model outputs, and what risks do they flag when that feedback is unreliable?",
+   "family": "cross_paper",
+   "expected_papers": [
+    1,
+    13,
+    20
+   ],
+   "expected_paper_sha256": [
+    "ded7b20b51493258c5ce2a1a024cd33dd752de1fa3373d1207620da4cfe24545",
+    "cd5e69ef613b8a8fad4b2010b05a671362763f8f569f7a9598d414ce153c1f2d",
+    "cb11600264bcfa89b4d270b131da30a5f7ea91c3b9a61811b6b293f608416a39"
+   ],
+   "expected_findings": [
+    6,
+    14,
+    166,
+    176,
+    177,
+    250
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p1 f6 sequential revisions, f14 38% correct turned wrong; p13 f166 Reflector, f176-f177 weak feedback degrades; p20 f250 refinement strategies"
+  },
+  {
+   "id": "g-cp-14",
+   "question": "How do the hub's papers differ on where a language agent's world model comes from: absorbed from human language versus built from its own experience?",
+   "family": "cross_paper",
+   "expected_papers": [
+    14,
+    19
+   ],
+   "expected_paper_sha256": [
+    "3dcfc4befb2bfcc768a2c63643e8bf53d047d20cd8992b051dc395e803e33ac3",
+    "223284c38454052ccd487f484be2d4d227b8a992abb98c3e40d094ddc29d9104"
+   ],
+   "expected_findings": [
+    179,
+    188,
+    233,
+    234
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p14 f179, f188 statistical approximation of collective model; p19 f233-f234 causal MODEL distilled from own memory"
+  },
+  {
+   "id": "g-cp-15",
+   "question": "How do DSec and SWE-Bench Pro each package isolated execution environments for running agent-written code?",
+   "family": "cross_paper",
+   "expected_papers": [
+    17,
+    18
+   ],
+   "expected_paper_sha256": [
+    "3f3e50bc0bca24baf70af82204fab695ac9a3eaa1b9db33892d61b69a45beb91",
+    "39227863caa76e97e293bb51070835ed7411290f501dd3e1425ec38595b95ee3"
+   ],
+   "expected_findings": [
+    206,
+    208,
+    210,
+    211,
+    221
+   ],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "p17 f206 untrustworthy execution, f208 backends, f210 layered images, f211 snapshots; p18 f221 pre-built Docker images"
+  },
+  {
+   "id": "g-nh-01",
+   "question": "How does FlashAttention's IO-aware tiling avoid materializing the full score matrix in high-bandwidth GPU memory?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no FlashAttention, IO-aware, HBM or tiling text in any claim or finding; attention papers 3/8/16 cover kernels but not this"
+  },
+  {
+   "id": "g-nh-02",
+   "question": "For billion-scale embedding search, how does HNSW compare with IVF-PQ on recall versus query latency?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no HNSW, IVF, nearest neighbor or vector index text in hub"
+  },
+  {
+   "id": "g-nh-03",
+   "question": "Which subword tokenizer, byte-level BPE or unigram, serves low-resource multilingual pretraining better?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no tokeniz*, BPE, unigram, multilingual or low-resource text in hub"
+  },
+  {
+   "id": "g-nh-04",
+   "question": "How do LLM text watermarking schemes bias sampling so a provider can later detect machine-generated text?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no watermark or machine-generated text in hub"
+  },
+  {
+   "id": "g-nh-05",
+   "question": "What accuracy penalty does DP-SGD at epsilon 8 impose when fine-tuning a mid-sized language model?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no differential privacy or epsilon text; only privacy mentions are c1136 (ACE unlearning) and c1861 (BioAgents), neither about DP-SGD"
+  },
+  {
+   "id": "g-nh-06",
+   "question": "How do membership inference attacks estimate whether a specific document was part of a model's pretraining corpus?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no membership inference or pretraining corpus text; SWE-Bench Pro contamination prevention (f217-f218) is about benchmark design, not detection attacks"
+  },
+  {
+   "id": "g-nh-07",
+   "question": "How does federated averaging cope with non-IID client data when training across many edge devices?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no federated or non-IID text in hub"
+  },
+  {
+   "id": "g-nh-08",
+   "question": "How do learned index structures compare with B-trees for range lookups in a key-value storage engine?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no B-tree or learned index text; database-flavoured papers 2/15 cover semantic operator planning, not indexing"
+  },
+  {
+   "id": "g-nh-09",
+   "question": "In diffusion image models, how does raising the classifier-free guidance scale trade sample diversity against fidelity?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no diffusion text in hub; 'guidance' hits are annotation guidelines (p12) and human guidance (p20)"
+  },
+  {
+   "id": "g-nh-10",
+   "question": "How should Kubernetes horizontal autoscaling be tuned for bursty GPU inference traffic with slow model load times?",
+   "family": "not_in_hub",
+   "expected_papers": [],
+   "expected_paper_sha256": [],
+   "expected_findings": [],
+   "author": "claude-draft",
+   "minutes": null,
+   "slice": "G",
+   "basis": "no Kubernetes or autoscaling text; deliberate near-miss to DSec (p17) cluster scheduling, which covers sandbox placement, not serving autoscale"
+  }
+ ]
+}
