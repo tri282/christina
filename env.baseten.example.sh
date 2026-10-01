@@ -65,7 +65,8 @@ export CHRISTINA_CONSULT_MAX_WALL_S=180
 export CHRISTINA_CONSULT_MAX_TOKENS=120000
 export CHRISTINA_CONSULT_MAX_USD=0.05
 # The spawned ingest's ceilings, per paper (D108, operator 2026-09-24).
-export CHRISTINA_INGEST_MAX_STEPS=65
+# 100: P9-F4, a 28-section paper needs 99 (spans + second looks + 3 x sections + 5); max used 77 (operator 2026-10-01).
+export CHRISTINA_INGEST_MAX_STEPS=100
 export CHRISTINA_INGEST_MAX_WALL_S=1000
 export CHRISTINA_INGEST_MAX_TOKENS=225000
 export CHRISTINA_INGEST_MAX_USD=0.06
