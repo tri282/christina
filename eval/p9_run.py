@@ -433,10 +433,17 @@ def main(argv: list[str] | None = None) -> int:
             f.write(json.dumps(entry) + "\n")
 
     wall_start = _now()
-    report = asyncio.run(run_grid(
-        conn, plan=plan, settings_by_column=settings_by_column, parent_run_id=parent,
-        ceilings=Ceilings(args.max_transport), arm=arm, log=log, prior_attempts=prior,
-    ))
+    try:
+        report = asyncio.run(run_grid(
+            conn, plan=plan, settings_by_column=settings_by_column, parent_run_id=parent,
+            ceilings=Ceilings(args.max_transport), arm=arm, log=log, prior_attempts=prior,
+        ))
+    except KeyboardInterrupt:
+        # A session ends by Ctrl-C (operator ruling 2026-10-01); its wall segment still counts.
+        close_batch_segment(conn, parent, wall_start, _now())
+        conn.close()
+        logger.warning("interrupted: segment recorded; continue with the same command plus --resume")
+        return 130
     close_batch_segment(conn, parent, wall_start, _now())
     conn.close()
     usage_end = key_usage()

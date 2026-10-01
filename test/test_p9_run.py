@@ -345,3 +345,21 @@ def test_main_refuses_a_set_bound_to_another_base(tmp_path, monkeypatch):
     rules = tmp_path / "rules.md"
     rules.write_text(FILLED_RULES, encoding="utf-8")
     assert p9_run.main(_argv(tmp_path, base, set_path, rules, "--dry-run")) == 2
+
+
+def test_ctrl_c_records_the_session_segment_and_exits_for_resume(tmp_path, monkeypatch):
+    _env(monkeypatch)
+    base, set_path = make_base(tmp_path, [row("g1", "G")])
+    rules = tmp_path / "rules.md"
+    rules.write_text(FILLED_RULES, encoding="utf-8")
+    monkeypatch.setattr(p9_run, "openrouter_key_usage", lambda *_a, **_k: 1.0)
+
+    async def interrupted(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(p9_run, "run_grid", interrupted)
+    assert p9_run.main(_argv(tmp_path, base, set_path, rules, "--process-max-usd", "1")) == 130
+    parent = json.loads((tmp_path / "out" / "parent.json").read_text(encoding="utf-8"))["parent_run_id"]
+    conn = open_hub(tmp_path / "work.db", busy_timeout_ms=5_000, role="dev")
+    assert len(json.loads(get_run(conn, parent)["output_json"])["batch_wall"]) == 1
+    conn.close()
