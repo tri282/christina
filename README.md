@@ -123,9 +123,10 @@ Two rules keep this from being decorative:
 * **Hub env files.** Every command needs an explicit hub env file (`env.hub.main.sh` or `env.hub.dev.sh`,
   `CHRISTINA_HUB_PATH` + `CHRISTINA_HUB_ROLE`); there is no default hub (`D177`). `christina migrate` is the
   only command that migrates a hub (`D178`).
-* **Proposals verified by lookup.** A gap's proposals come from a metadata lookup against one fixed host
-  (`paper_lookup`), not from model memory; the operator can search further inside `christina approve`
-  (`D191`-`D196`). Fetching still needs your approval or your own `christina ingest`.
+* **Proposals verified by lookup.** A gap's proposals come from a metadata lookup (`paper_lookup`), not from
+  model memory: free-text search on the configured engine (OpenAlex, arXiv search on its transport or quota
+  failure), id checks on arXiv; the operator can search further inside `christina approve`
+  (`D191`-`D196`, `D204`-`D209`; designed, not built). Fetching still needs your approval or your own `christina ingest`.
 * **`christina review`.** A `screen` step at ingest scores spans; a flagged paper is held and excluded from
   search until you release or drop it in `christina review` (TTY-only, `D185`-`D188`).
 
