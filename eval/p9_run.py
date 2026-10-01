@@ -207,6 +207,9 @@ class Ceilings:
     the harness bounds transport-class consults."""
 
     max_transport_class: int
+    #: Consecutive consults in which no model call succeeded: a provider or TLS outage, not a model
+    #: result (2026-10-01: a 3 h clock skew failed 60 consults as `is_error`).
+    max_consecutive_unavailable: int
 
 
 ArmFn = Callable[[str, Settings, Column], Awaitable[str]]
@@ -226,10 +229,11 @@ async def run_grid(
     last_prior = {(e["qid"], e["column"]): e for e in prior_attempts}
     attempts: list[dict[str, Any]] = []
     transport_count = sum(1 for e in prior_attempts if CLASS_GROUP.get(e["class"]) == "transport")
+    unavailable_run = 0
     halted: str | None = None
 
     async def one(q: dict[str, Any], column: Column) -> None:
-        nonlocal transport_count
+        nonlocal transport_count, unavailable_run
         key = (q["id"], column.label)
         target = question_target(q["question"])
         prior = last_prior.get(key)
@@ -269,6 +273,9 @@ async def run_grid(
             attempts.append(entry)
             log(entry)
 
+            unavailable_run = unavailable_run + 1 if error and error.startswith("model_unavailable") else 0
+            if unavailable_run >= ceilings.max_consecutive_unavailable:
+                raise Halt(f"{unavailable_run} consecutive consults with no model call succeeding: {error}")
             bad = _out_of_set_allows(steps)
             if bad:
                 raise Halt(f"{key}: out-of-set allow on {[(s['node'], s['tool']) for s in bad]}")
@@ -317,6 +324,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--env", required=True, help="env.baseten.example.sh (embed fields included)")
     parser.add_argument("--out", required=True, help="attempt log, parent id and report directory")
     parser.add_argument("--max-transport", type=int, required=True)
+    parser.add_argument("--max-unavailable", type=int, required=True,
+                        help="halt after this many consecutive consults with no model call succeeding")
     parser.add_argument("--process-max-usd", type=float, help="1.25x the dry-run estimate (required live)")
     parser.add_argument("--columns", nargs="+", default=[c.label for c in COLUMNS], choices=sorted(DEFINED),
                         help="default: the four D210 columns; p9-loop-fts5-raised only when named (D216)")
@@ -374,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
         "columns": [c.label for c in labels], "only": args.only, "r1_only": args.r1_only,
         "rpd": {"cheap": RUNNER_RPD, "deep": RUNNER_RPD, "embed": any_settings.embed_rpd},
         "process_max_usd": process_max_usd, "estimate": est, "max_transport_class": args.max_transport,
+        "max_consecutive_unavailable": args.max_unavailable,
         "column_config": {c.label: column_record(c, settings_by_column[c.label]) for c in labels},
     }
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -438,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         report = asyncio.run(run_grid(
             conn, plan=plan, settings_by_column=settings_by_column, parent_run_id=parent,
-            ceilings=Ceilings(args.max_transport), arm=arm, log=log, prior_attempts=prior,
+            ceilings=Ceilings(args.max_transport, args.max_unavailable), arm=arm, log=log, prior_attempts=prior,
         ))
     except KeyboardInterrupt:
         # A session ends by Ctrl-C (operator ruling 2026-10-01); its wall segment still counts.

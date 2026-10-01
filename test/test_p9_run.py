@@ -210,7 +210,7 @@ def test_every_grid_row_has_eval_arm_set_consult_mode_null_and_its_column_retrie
 
     plan = planned([row("g1", "G")], columns)
     report = asyncio.run(run_grid(conn, plan=plan, settings_by_column=settings, parent_run_id=parent,
-                                  ceilings=Ceilings(0), arm=arm, log=lambda e: None, prior_attempts=[]))
+                                  ceilings=Ceilings(0, 3), arm=arm, log=lambda e: None, prior_attempts=[]))
     assert report["halted"] is None and len(report["attempts"]) == 10
     assert all(a["wall_s"] is not None for a in report["attempts"])
     rows = conn.execute("SELECT eval_arm, consult_mode, retriever, config_version FROM run WHERE kind = 'consult'").fetchall()
@@ -237,7 +237,7 @@ def _run(conn, parent, arm, *, prior=(), max_transport=10, log=None):
     plan = planned([row("g1", "G")], COLUMNS)
     settings = {c.label: None for _q, c in plan}
     return asyncio.run(run_grid(conn, plan=plan, settings_by_column=settings, parent_run_id=parent,  # type: ignore[arg-type]
-                                ceilings=Ceilings(max_transport), arm=arm, log=log or (lambda e: None),
+                                ceilings=Ceilings(max_transport, 3), arm=arm, log=log or (lambda e: None),
                                 prior_attempts=list(prior)))
 
 
@@ -304,7 +304,7 @@ def test_resume_skips_done_pairs_and_keeps_the_interleave(grid):
 def _argv(tmp_path, base, set_path, rules, *extra):
     return ["--set", str(set_path), "--rules", str(rules), "--base", str(base), "--work", str(tmp_path / "work.db"),
             "--checkpoints", str(tmp_path / "cp.db"), "--rate-card", "pricing/2026-09-30.json",
-            "--env", str(_ROOT / "env.baseten.example.sh"), "--out", str(tmp_path / "out"), "--max-transport", "3",
+            "--env", str(_ROOT / "env.baseten.example.sh"), "--out", str(tmp_path / "out"), "--max-transport", "3", "--max-unavailable", "3",
             *extra]
 
 
@@ -386,3 +386,16 @@ def test_resume_after_an_interrupt_before_any_finished_consult(tmp_path, monkeyp
     monkeypatch.setattr(p9_run, "run_grid", finishes)
     assert p9_run.main(_argv(tmp_path, base, set_path, rules, "--process-max-usd", "1", "--resume")) == 0
     assert seen == [[]]
+
+
+def test_consecutive_model_unavailable_consults_halt_the_grid(grid):
+    """A provider or TLS outage fails every call; it is a halt, not a column of model failures."""
+    conn, _, parent = grid
+
+    async def arm(question, settings, column):
+        _consult(conn, parent, question, column.label, status="failed")
+        raise p9_run.CallFailed("model_unavailable: no model call succeeded")
+
+    report = _run(conn, parent, arm)
+    assert "3 consecutive consults with no model call succeeding" in report["halted"]
+    assert len(report["attempts"]) == 3
