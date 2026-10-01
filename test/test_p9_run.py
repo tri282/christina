@@ -363,3 +363,26 @@ def test_ctrl_c_records_the_session_segment_and_exits_for_resume(tmp_path, monke
     conn = open_hub(tmp_path / "work.db", busy_timeout_ms=5_000, role="dev")
     assert len(json.loads(get_run(conn, parent)["output_json"])["batch_wall"]) == 1
     conn.close()
+
+
+def test_resume_after_an_interrupt_before_any_finished_consult(tmp_path, monkeypatch):
+    _env(monkeypatch)
+    base, set_path = make_base(tmp_path, [row("g1", "G")])
+    rules = tmp_path / "rules.md"
+    rules.write_text(FILLED_RULES, encoding="utf-8")
+    monkeypatch.setattr(p9_run, "openrouter_key_usage", lambda *_a, **_k: 1.0)
+    seen: list[list] = []
+
+    async def interrupted(*_a, **_k):
+        raise KeyboardInterrupt
+
+    async def finishes(*_a, prior_attempts, **_k):
+        seen.append(prior_attempts)
+        return {"attempts": [], "halted": None, "spend": {"usd_actual": 0.0, "usd_notional": 0.0, "columns": {}}}
+
+    monkeypatch.setattr(p9_run, "run_grid", interrupted)
+    assert p9_run.main(_argv(tmp_path, base, set_path, rules, "--process-max-usd", "1")) == 130
+    assert not (tmp_path / "out" / "attempts.jsonl").exists()
+    monkeypatch.setattr(p9_run, "run_grid", finishes)
+    assert p9_run.main(_argv(tmp_path, base, set_path, rules, "--process-max-usd", "1", "--resume")) == 0
+    assert seen == [[]]

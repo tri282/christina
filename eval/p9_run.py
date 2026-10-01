@@ -410,7 +410,9 @@ def main(argv: list[str] | None = None) -> int:
     log_path, parent_path = out_dir / "attempts.jsonl", out_dir / "parent.json"
     prior: list[dict[str, Any]] = []
     if args.resume:
-        prior = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line]
+        # An interrupt before the first finished consult leaves no log yet: nothing is done.
+        lines = log_path.read_text(encoding="utf-8").splitlines() if log_path.exists() else []
+        prior = [json.loads(line) for line in lines if line]
         parent = json.loads(parent_path.read_text(encoding="utf-8"))["parent_run_id"]
         parent_row = get_run(conn, parent)
         if parent_row is None:
