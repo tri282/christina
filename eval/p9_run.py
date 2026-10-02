@@ -40,7 +40,7 @@ from src.hub.retriever import dense_name, hybrid_name
 from src.hub.runs import finish_run, get_run, get_steps, set_run_output, start_run
 from src.mediation.executor import CallFailed
 from src.mediation.trace import totals_from_steps
-from src.settings import Settings
+from src.settings import EMBED_FIELDS, Settings
 from src.telemetry import new_run_id
 
 logger = logging.getLogger(__name__)
@@ -142,6 +142,9 @@ def build_column_settings(
     }
     if column.retriever == "hybrid":
         e |= {"CHRISTINA_RRF_K": str(rrf_k), "CHRISTINA_HYBRID_POOL": str(hybrid_pool)}
+    elif column.retriever == "fts5":
+        # `from_env` reads present optional fields (D211); an fts5 column stays as the grid measured it.
+        e = {k: v for k, v in e.items() if k.removeprefix("CHRISTINA_").lower() not in EMBED_FIELDS}
     return Settings.from_env(e)
 
 

@@ -114,8 +114,9 @@ def test_a_dense_search_hub_writes_an_embed_row_then_a_search_row(conn):
 
 def test_embed_failure_is_embed_unavailable_and_makes_no_fts5_call(conn):
     ex, provider = dense_executor(conn, FakeEmbedProvider(fail=ProviderError("boom")))
-    with pytest.raises(CallFailed, match="embed_unavailable"):
+    with pytest.raises(CallFailed, match="embed_unavailable") as exc_info:
         asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}))
+    assert 'retry with mode="medium"' in str(exc_info.value)  # D183 (amended)
     assert provider.calls == 1
     # Two rows: the failed embed call, and the search_hub row that failed because of it - neither
     # is an FTS5 hit (no third row, no fallback).
@@ -142,7 +143,7 @@ def test_no_embed_provider_bound_is_embed_unavailable(conn):
         schemas=dict(DEFAULT_SCHEMAS) | dict(GRANULAR_SCHEMAS), hub_conn=conn,
         retriever=DenseRetriever(conn, MODEL, doc_template_for(MODEL)),
     )
-    with pytest.raises(CallFailed, match="embed_unavailable"):
+    with pytest.raises(CallFailed, match='embed_unavailable: .*retry with mode="medium"'):
         asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}))
 
 

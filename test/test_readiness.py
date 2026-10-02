@@ -119,3 +119,19 @@ def test_held_counts_open_holds_only_and_is_none_when_not_readable(tmp_path):
     raw.close()
     assert readiness(_env(hub)).hub.held == 2
     assert readiness(_env(hub, CHRISTINA_HUB_ROLE="main")).hub.held is None
+
+
+_EMBED_ENV = {
+    "CHRISTINA_EMBED_MODEL": "qwen/qwen3-embedding-8b", "CHRISTINA_EMBED_BASE_URL": "https://openrouter.ai/api/v1",
+    "CHRISTINA_EMBED_ROUTING": "{}", "CHRISTINA_EMBED_API_KEY": "k", "CHRISTINA_EMBED_RPD": "2000",
+}
+
+
+def test_modes_available_in_table_order_shrink_with_missing_embed_fields(tmp_path):
+    """D211: report only; `low` needs every embed field, `medium` only the hub and the tiers."""
+    hub = _hub(tmp_path)
+    assert readiness(_env(hub, **_EMBED_ENV)).modes_available == ["low", "medium"]
+    no_key = {k: v for k, v in _EMBED_ENV.items() if k != "CHRISTINA_EMBED_API_KEY"}
+    assert readiness(_env(hub, **no_key)).modes_available == ["medium"]
+    assert readiness(_env(tmp_path / "gone.db", **_EMBED_ENV)).modes_available == []
+    assert readiness({k: v for k, v in _env(hub).items() if k != "CHRISTINA_API_KEY"}).modes_available == []

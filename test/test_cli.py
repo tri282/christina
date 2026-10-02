@@ -432,6 +432,7 @@ def test_approve_resumes_once_with_the_operator_subset(approval, monkeypatch, ca
     original = get_run(conn, consult_id)
     assert (resume["kind"], resume["parent_run_id"], resume["target"]) == ("consult", None, original["target"])
     assert resume["status"] == "completed" and resume["output_json"] is None
+    assert (resume["retriever"], resume["consult_mode"]) == ("fts5", "medium")
     assert resume["cheap_prompt_tokens"] == resume["deep_prompt_tokens"] == 0
     rows = [(s["node"], s["tool"], s["decision"], s["decide_version"]) for s in get_steps(conn, resume["id"])]
     assert rows == [
@@ -500,7 +501,7 @@ def test_approve_of_an_unknown_run_is_no_such_run(approval, caplog):
 def test_a_suspended_row_with_no_interrupt_is_nothing_pending_and_ends_rejected(approval, caplog):
     conn, _consult_id, _launched, _idle = approval
     start_run(conn, run_id="e" * 32, kind="consult", target="question:x", config_version="c",
-              prompt_set_version="p", code_rev="abc")
+              prompt_set_version="p", code_rev="abc", consult_mode="medium")
     finish_run(conn, "e" * 32, status="suspended", totals=totals_from_steps([]), partial=False)
     runs = _run_count(conn)
 
@@ -647,14 +648,69 @@ def test_ask_graph_flag_lists_all_three_arms_and_defaults_to_loop(capsys):
     assert "{loop,single_pass,plan_driven}" in out
 
 
+@pytest.mark.parametrize("mode", [None, "thorough", "high"])
+def test_approve_refuses_a_null_or_unknown_mode_with_no_resume_row(approval, caplog, mode):
+    """D213: only the suspended consult's own `MODES` row can rebuild it."""
+    conn, consult_id, launched, _idle = approval
+    conn.execute("UPDATE run SET consult_mode = ? WHERE id = ?", (mode, consult_id))
+    conn.commit()
+    runs = _run_count(conn)
+
+    assert cli.main(["approve", consult_id]) == 2
+    assert f"nothing_pending: {consult_id} has consult_mode {mode!r}" in caplog.text
+    assert _run_count(conn) == runs and launched == []
+    assert get_run(conn, consult_id)["status"] == "suspended"
+
+
+def test_approve_of_a_low_consult_rebuilds_the_plan_graph_and_its_dense_retriever(approval, monkeypatch):
+    """D182 (i), D213: graph and retriever come from `MODES[run.consult_mode]`, not from settings."""
+    from src.mcp.consult import mode_config_version
+    from test.test_settings import DENSE_ENV
+
+    conn, consult_id, launched, _idle = approval
+    for name, value in DENSE_ENV.items():
+        if name != "CHRISTINA_RETRIEVER":
+            monkeypatch.setenv(name, value)
+    conn.execute("UPDATE run SET consult_mode = 'low' WHERE id = ?", (consult_id,))
+    conn.commit()
+    seen: list[tuple[bool, str]] = []
+
+    async def fake_graph(settings, executor, plan_driven, use):
+        seen.append((plan_driven, executor.retriever.name))
+        return PROPOSALS if len(seen) == 1 else []
+
+    monkeypatch.setattr(cli, "_with_consult_graph", fake_graph)
+    _answer(monkeypatch, "n", "n")
+
+    assert cli.main(["approve", consult_id]) == 0
+
+    name = "vec:qwen/qwen3-embedding-8b:claim+method+prose"
+    assert seen == [(True, name), (True, name)]
+    resume = conn.execute("SELECT * FROM run WHERE resumed_from = ?", (consult_id,)).fetchone()
+    assert (resume["retriever"], resume["consult_mode"]) == (name, "low")
+    assert resume["config_version"] == mode_config_version(Settings.from_env(), "low")
+    assert launched == []
+
+
+def test_approve_of_a_low_consult_without_embed_settings_is_mode_unavailable(approval, caplog):
+    conn, consult_id, _launched, _idle = approval
+    conn.execute("UPDATE run SET consult_mode = 'low' WHERE id = ?", (consult_id,))
+    conn.commit()
+    runs = _run_count(conn)
+
+    assert cli.main(["approve", consult_id]) == 2
+    assert "mode_unavailable" in caplog.text
+    assert _run_count(conn) == runs and get_run(conn, consult_id)["status"] == "suspended"
+
+
 def test_ask_graph_flag_rejects_an_unknown_arm():
     with pytest.raises(SystemExit):
         cli.main(["ask", "q", "--graph", "walking_skeleton"])
 
 
 def test_ask_graph_flag_threads_single_pass_and_plan_driven_to_ask_hub(monkeypatch, tmp_path):
-    """D171 step 6: `--graph` selects the eval-only arm kwarg `ask_hub` reads; default `loop` passes
-    neither."""
+    """D171 step 6, D211: `--graph` selects the eval-only arm kwarg `ask_hub` reads; without it
+    `--mode` (or none) goes to the mode table and passes no eval keyword."""
     for name, value in SETTINGS_ENV.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("CHRISTINA_HUB_PATH", str(tmp_path / "hub.db"))
@@ -664,18 +720,27 @@ def test_ask_graph_flag_threads_single_pass_and_plan_driven_to_ask_hub(monkeypat
     calls = []
 
     async def fake_ask_hub(args, deps, **kwargs):
-        calls.append(kwargs)
+        calls.append((args, kwargs))
         return {"answer": "", "trace": {}}
 
     monkeypatch.setattr(cli, "run_ask_hub", fake_ask_hub)
 
     assert cli.main(["ask", "q"]) == 0
+    assert cli.main(["ask", "q", "--mode", "low"]) == 0
     assert cli.main(["ask", "q", "--graph", "single_pass"]) == 0
     assert cli.main(["ask", "q", "--graph", "plan_driven"]) == 0
+    assert cli.main(["ask", "q", "--mode", "low", "--eval-arm", "x"]) == 2
 
-    assert [(c["single_pass"], c["plan_driven"]) for c in calls] == [
-        (False, False), (True, False), (False, True),
+    assert calls[:2] == [({"question": "q", "mode": None}, {}), ({"question": "q", "mode": "low"}, {})]
+    assert [(a, k["single_pass"], k["plan_driven"]) for a, k in calls[2:]] == [
+        ({"question": "q"}, True, False), ({"question": "q"}, False, True),
     ]
+
+
+@pytest.mark.parametrize("extra", [["--mode", "high"], ["--mode", "thorough"], ["--mode", "low", "--graph", "loop"]])
+def test_ask_mode_takes_only_shipped_names_and_excludes_graph(extra):
+    with pytest.raises(SystemExit):
+        cli.main(["ask", "q", *extra])
 
 
 # --- christina embed (8b step 7, D158) ------------------------------------------------------------

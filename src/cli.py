@@ -54,7 +54,12 @@ from src.ingest.consolidate import EVAL_ARM_LABEL
 from src.ingest.graph import run_ingest
 from src.ingest.nodes import load_consolidate_entry
 from src.ingest.state import RunState
-from src.mcp.consult import ConsultDeps, graph_knobs
+from src.mcp.consult import (
+    ConsultDeps,
+    graph_knobs,
+    mode_config_version,
+    mode_unbindable,
+)
 from src.mcp.consult import ask_hub as run_ask_hub
 from src.mcp.models import CONSULT_SCHEMAS, GRANULAR_SCHEMAS
 from src.mcp.server import serve as mcp_serve
@@ -67,17 +72,18 @@ from src.mediation.executor import (
     launch_detached,
 )
 from src.mediation.trace import totals_from_steps
-from src.mediation.wiring import build as build_wiring
 from src.mediation.wiring import (
+    bind_retriever,
     build_decide_provider,
     build_embed_provider,
     is_arxiv_target,
     parse_target,
     spend_ceiling,
 )
+from src.mediation.wiring import build as build_wiring
 from src.prompts.registry import prompt_set_version
 from src.readiness import readiness
-from src.settings import Settings
+from src.settings import MODES, Settings
 from src.telemetry import configure_logging, new_run_id, scope
 
 logger = logging.getLogger(__name__)
@@ -688,12 +694,33 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
     if row["kind"] != "consult" or row["status"] != "suspended":
         logger.error("nothing_pending: %s is %s/%s", run_id, row["kind"], row["status"])
         return 2
+    # D213: a suspended consult is rebuilt only by its own mode's row; none other restores it.
+    mode = row["consult_mode"]
+    if mode not in MODES:
+        logger.error("nothing_pending: %s has consult_mode %r, which this code cannot rebuild", run_id, mode)
+        return 2
+    missing = mode_unbindable(settings, mode)
+    if missing:
+        logger.error("mode_unavailable: %s needs mode=%r, which needs %s", run_id, mode, ", ".join(missing))
+        return 2
+    plan_driven = MODES[mode]["plan_driven"]
+    bind_retriever(
+        executor, conn=conn, retriever=MODES[mode]["retriever"],
+        embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,
+        embed_api_key=settings.embed_api_key.get_secret_value() if settings.embed_api_key else None,
+        embed_routing=settings.embed_routing, embed_rpd=settings.embed_rpd,
+        rrf_k=settings.rrf_k, hybrid_pool=settings.hybrid_pool,
+        rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
+    )
+    assert executor.retriever is not None
     if not set_run_status(conn, run_id, "approving", expect="suspended"):
         logger.error("nothing_pending: %s was taken by another approval", run_id)
         return 2
 
     try:
-        proposals = asyncio.run(_with_consult_graph(settings, executor, lambda app: pending_proposals(app, run_id)))
+        proposals = asyncio.run(
+            _with_consult_graph(settings, executor, plan_driven, lambda app: pending_proposals(app, run_id))
+        )
     except Exception:
         # D118: a checkpoint the current graph cannot restore is refused, not repaired.
         logger.exception("nothing_pending: the checkpoint of %s cannot be restored by this code", run_id)
@@ -719,8 +746,9 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
     with scope(run_id=resume_id):
         start_run(
             conn, run_id=resume_id, kind="consult", target=row["target"],
-            config_version=settings.config_version("consult"), prompt_set_version=prompt_set_version("consult"),
-            code_rev=code_rev(), rate_card=wiring.rate_card, retriever="fts5", resumed_from=run_id,
+            config_version=mode_config_version(settings, mode), prompt_set_version=prompt_set_version("consult"),
+            code_rev=code_rev(), rate_card=wiring.rate_card, retriever=executor.retriever.name, resumed_from=run_id,
+            consult_mode=mode,
         )
 
         def persist_step(step: RunStep) -> None:
@@ -729,7 +757,9 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
         executor.on_step = persist_step
         try:
             spawned = asyncio.run(
-                _with_consult_graph(settings, executor, lambda app: resume_consult(app, run_id, approved))
+                _with_consult_graph(
+                    settings, executor, plan_driven, lambda app: resume_consult(app, run_id, approved),
+                )
             )
             status = "completed"
         except Exception:
@@ -747,9 +777,9 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
     return 0
 
 
-async def _with_consult_graph(settings: Settings, executor: Executor, use: Any) -> Any:
+async def _with_consult_graph(settings: Settings, executor: Executor, plan_driven: bool, use: Any) -> Any:
     async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_path) as saver:
-        app = build_graph(executor, checkpointer=saver, **graph_knobs(settings))
+        app = build_graph(executor, checkpointer=saver, plan_driven=plan_driven, **graph_knobs(settings))
         return await use(app)
 
 
@@ -897,15 +927,20 @@ def _choose(prompt: str) -> str | None:
 def ask(args: argparse.Namespace) -> int:
     """`christina ask "<question>"`: one consult through `ask_hub`'s own handler, response printed as
     JSON (control characters in model text arrive escaped). No session run; `--eval-arm` is stamped
-    on `run.eval_arm` only (D132). `--graph` selects the eval-only arm (D171); default `loop` is the
-    production graph. A suspended consult prints its `approval.command`, never runs it."""
+    on `run.eval_arm` only (D132). `--mode` picks a production mode (D211; absent, the configured
+    default); `--graph` instead selects an eval arm (D171), bypassing `MODES`. A suspended consult
+    prints its `approval.command`, never runs it."""
     configure_logging(logging.INFO)
+    if args.mode is not None and args.eval_arm is not None:
+        logger.error("--mode is a production consult; --eval-arm labels an eval one (D213)")
+        return 2
     settings = Settings.from_env()
     conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms, role=settings.hub_role)
     deps = ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev=code_rev())
+    production = args.graph is None and args.eval_arm is None
     try:
         response = asyncio.run(
-            run_ask_hub(
+            run_ask_hub({"question": args.question, "mode": args.mode}, deps) if production else run_ask_hub(
                 {"question": args.question}, deps, eval_arm=args.eval_arm,
                 single_pass=args.graph == "single_pass", plan_driven=args.graph == "plan_driven",
             )
@@ -1061,9 +1096,12 @@ def main(argv: list[str] | None = None) -> int:
     ask_p = sub.add_parser("ask", help="one consult over the hub, printed as JSON (spends model tokens)")
     ask_p.add_argument("question")
     ask_p.add_argument("--eval-arm", default=None, help="label stamped on run.eval_arm")
-    ask_p.add_argument(
-        "--graph", choices=("loop", "single_pass", "plan_driven"), default="loop",
-        help="which consult arm to run (D171); default is the production loop graph",
+    picks = ask_p.add_mutually_exclusive_group()
+    picks.add_argument("--mode", choices=tuple(MODES), default=None,
+                       help="production consult mode (D211); default CHRISTINA_CONSULT_MODE")
+    picks.add_argument(
+        "--graph", choices=("loop", "single_pass", "plan_driven"), default=None,
+        help="eval-only consult arm (D171), bypassing the mode table",
     )
     ask_p.set_defaults(func=ask)
 

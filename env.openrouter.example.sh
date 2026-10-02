@@ -37,9 +37,13 @@ export CHRISTINA_CONSULT_LOOP_N=3
 export CHRISTINA_CONSULT_WORKER_MAX_TURNS=6
 export CHRISTINA_CONSULT_MAX_PROPOSALS=3
 export CHRISTINA_CONSULT_FANOUT_LIMIT=4
+# D211: the mode an ask_hub call without `mode` resolves to; shipped low | medium (P9-F9).
+export CHRISTINA_CONSULT_MODE=medium
 export CHRISTINA_CONSULT_MAX_STEPS=72
-export CHRISTINA_CONSULT_MAX_WALL_S=180
-export CHRISTINA_CONSULT_MAX_TOKENS=120000
+# 360 (was 180): D216 re-ruled from the loop-fts5-raised row (P9-F9, operator 2026-10-02).
+export CHRISTINA_CONSULT_MAX_WALL_S=360
+# 240000 (was 120000): D216 re-ruled from the loop-fts5-raised row (P9-F9, operator 2026-10-02).
+export CHRISTINA_CONSULT_MAX_TOKENS=240000
 # D162 (overturned on the value, kept on the shape): 0.50 on every column, so the token ceiling
 # trips first here too.
 export CHRISTINA_CONSULT_MAX_USD=0.50

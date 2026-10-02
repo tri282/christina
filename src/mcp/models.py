@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.settings import ConsultMode
+
 
 class SearchHubArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -59,6 +61,8 @@ class AskHubArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: str
+    #: D211: only shipped modes are in the `Literal`, so any other name is `deny:schema` at step 2.
+    mode: ConsultMode | None = None
 
 
 #: Registered onto `Executor.schemas` at wiring (D95); `src/mediation/` never imports this module.

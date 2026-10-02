@@ -11,17 +11,33 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 
 from src.ingest.consolidate_rules import CONSOLIDATION_RULES_VERSION
 
-#: Required only when `CHRISTINA_RETRIEVER` is not `fts5` (index Gap 2, D183): a keyless FTS5
+#: Required only when `CHRISTINA_RETRIEVER` or the default mode binds a non-fts5 retriever (D183, D211): a keyless FTS5
 #: `Settings` still boots with none of these set. `embed_rpd` joins them (P9 Gap ruling 2).
 EMBED_FIELDS = frozenset({"embed_model", "embed_base_url", "embed_routing", "embed_api_key", "embed_rpd"})
 #: Required only when `CHRISTINA_RETRIEVER=hybrid` (D183).
 HYBRID_FIELDS = frozenset({"rrf_k", "hybrid_pool"})
+
+
+
+class ModeRow(TypedDict):
+    plan_driven: bool
+    retriever: Literal["fts5", "dense", "hybrid"]
+
+
+#: The consult modes shipped by the P9-F9 ruling (D211); `ConsultMode` and these keys are one set.
+ConsultMode = Literal["low", "medium"]
+#: The only map from a caller's mode to a graph and a retriever (D182, D211). No per-mode ceilings:
+#: every mode uses the shared consult ceilings (P9-F9).
+MODES: dict[str, ModeRow] = {
+    "low": {"plan_driven": True, "retriever": "dense"},
+    "medium": {"plan_driven": False, "retriever": "fts5"},
+}
 
 #: D200: no provider-side tool may be switched on from config.
 ROUTING_KEYS = frozenset({"order", "allow_fallbacks", "zdr", "only"})
@@ -95,6 +111,8 @@ ANSWER_AFFECTING_CONSULT = _ANSWER_AFFECTING_SHARED | frozenset(
         #: D183: the hybrid retriever's RRF constant and per-half candidate pool.
         "rrf_k",
         "hybrid_pool",
+        #: D182, D211: the default mode an `ask_hub` call without `mode` resolves to.
+        "consult_mode",
     }
 )
 
@@ -173,6 +191,8 @@ class Settings(BaseModel):
     embed_rpd: int | None = None
     rrf_k: int | None = None
     hybrid_pool: int | None = None
+    #: D211: the mode `ask_hub` resolves when the caller sends none.
+    consult_mode: ConsultMode
 
     hub_path: str
     #: D177: `open_hub` refuses a file not tagged with this role. No default.
@@ -206,7 +226,8 @@ class Settings(BaseModel):
     consult_fanout_limit: int
 
     #: The four consult ceilings (D108, operator 2026-09-24): consult_max_steps=72,
-    #: consult_max_wall_s=180, consult_max_tokens=120000, consult_max_usd=0.05, per consult run.
+    #: consult_max_wall_s=180, consult_max_tokens=120000, consult_max_usd=0.05, per consult run;
+    #: wall and tokens re-ruled 360 / 240000 by D216 (P9-F9).
     consult_max_steps: int
     consult_max_wall_s: float
     consult_max_tokens: int
@@ -278,29 +299,32 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def _retriever_requires_its_settings(self) -> Settings:
-        if self.retriever != "fts5":
-            required = EMBED_FIELDS | (HYBRID_FIELDS if self.retriever == "hybrid" else frozenset())
-            missing = [n for n in sorted(required) if getattr(self, n) is None]
-            if missing:
-                raise ValueError(f"retriever={self.retriever} requires {', '.join(missing)} (index Gap 2, D183)")
+        for label, bound in (("retriever", self.retriever), ("consult_mode", MODES[self.consult_mode]["retriever"])):
+            if bound != "fts5":
+                required = EMBED_FIELDS | (HYBRID_FIELDS if bound == "hybrid" else frozenset())
+                missing = [n for n in sorted(required) if getattr(self, n) is None]
+                if missing:
+                    raise ValueError(f"{label} binds {bound}, which requires {', '.join(missing)} (D183, D211)")
         return self
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
         """Build from the environment. Every value is required, except `embed_*` (index Gap 2),
-        required only when `CHRISTINA_RETRIEVER` is not `fts5`, and `rrf_k`/`hybrid_pool` (D183),
-        required only when it is `hybrid` - so a keyless `serve` boot, and every FTS5-only
-        ingest/consult environment, stay unaffected."""
+        required only when `CHRISTINA_RETRIEVER` or the default mode's row binds a non-FTS5
+        retriever, and `rrf_k`/`hybrid_pool` (D183), required only when either binds `hybrid`
+        (D211) - so a keyless `serve` boot, and every FTS5-only environment, stay unaffected."""
         source = os.environ if env is None else env
-        retriever = source.get(_env_name("retriever"))
-        optional = (frozenset() if retriever == "hybrid" else HYBRID_FIELDS) | (
-            frozenset() if retriever in ("dense", "hybrid") else EMBED_FIELDS
+        mode = MODES.get(source.get(_env_name("consult_mode"), ""))
+        bound = {source.get(_env_name("retriever")), mode["retriever"] if mode else None}
+        optional = (frozenset() if "hybrid" in bound else HYBRID_FIELDS) | (
+            frozenset() if bound & {"dense", "hybrid"} else EMBED_FIELDS
         )
         required = [name for name in cls.model_fields if name not in optional]
         missing = [name for name in required if _env_name(name) not in source]
         if missing:
             raise ValueError(f"missing environment variables: {', '.join(_env_name(m) for m in missing)}")
-        return cls.model_validate({name: source[_env_name(name)] for name in required})
+        # Optional fields are still read when present: a per-call `mode` may bind them (D211).
+        return cls.model_validate({n: source[_env_name(n)] for n in cls.model_fields if _env_name(n) in source})
 
     def answer_affecting(self, graph: str) -> dict[str, Any]:
         fields = ANSWER_AFFECTING_INGEST if graph == "ingest" else ANSWER_AFFECTING_CONSULT

@@ -16,6 +16,7 @@ from mcp.server.stdio import stdio_server
 
 from src.mcp.models import GRANULAR_SCHEMAS
 from src.mediation.executor import CAPABILITIES, CallFailed, Denied, Executor
+from src.settings import MODES
 
 logger = logging.getLogger(__name__)
 
@@ -79,12 +80,15 @@ _TOOLS = [
             "model-knowledge, citations, and a trace. The answer and assertions are model prose over "
             "paper text (answer_untrusted: true), same as proposals. A GAP result means the hub cannot "
             "answer, not an error. Refused with is_error model_unavailable when a required setting is "
-            "missing."
+            "missing. mode: 'medium' (tool loop over full-text search) or 'low' (a planned pass over "
+            "dense search, about 1/5 of medium's tokens, answers GAP more often); omitted, the "
+            "server's configured default. hub_status lists the modes this server can run."
         ),
         input_schema={
             "type": "object",
             "properties": {
                 "question": {"type": "string"},
+                "mode": {"type": "string", "enum": list(MODES)},
             },
             "required": ["question"],
             "additionalProperties": False,

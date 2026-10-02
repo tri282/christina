@@ -1,0 +1,147 @@
+{
+  "source": "batch parents output_json.column_config, read with sqlite3 -readonly 2026-10-02 (9k step 5, index Q4)",
+  "grid": {
+    "hub": "data/hub/p9/hub.p9-grid.db",
+    "parent_run_id": "484ed04f65474ff884d937415dd3c203",
+    "code_rev": "d4947ed-dirty",
+    "column_config": {
+      "p9-plan-dense": {
+        "eval_arm": "p9-plan-dense",
+        "plan_driven": true,
+        "retriever": "dense",
+        "retriever_name": "vec:qwen/qwen3-embedding-8b:claim+method+prose",
+        "rrf_k": null,
+        "hybrid_pool": null,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 180.0,
+        "consult_max_tokens": 120000,
+        "consult_max_usd": "0.05",
+        "config_version": "926d76bebc0073fe"
+      },
+      "p9-plan-hybrid": {
+        "eval_arm": "p9-plan-hybrid",
+        "plan_driven": true,
+        "retriever": "hybrid",
+        "retriever_name": "hybrid:rrf:k=10:pool=10:fts5+vec:qwen/qwen3-embedding-8b",
+        "rrf_k": 10,
+        "hybrid_pool": 10,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 180.0,
+        "consult_max_tokens": 120000,
+        "consult_max_usd": "0.05",
+        "config_version": "98f5112e1b4d5afc"
+      },
+      "p9-loop-fts5": {
+        "eval_arm": "p9-loop-fts5",
+        "plan_driven": false,
+        "retriever": "fts5",
+        "retriever_name": "fts5",
+        "rrf_k": null,
+        "hybrid_pool": null,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 180.0,
+        "consult_max_tokens": 120000,
+        "consult_max_usd": "0.05",
+        "config_version": "98a5379e2ecf772f"
+      },
+      "p9-loop-hybrid-raised": {
+        "eval_arm": "p9-loop-hybrid-raised",
+        "plan_driven": false,
+        "retriever": "hybrid",
+        "retriever_name": "hybrid:rrf:k=10:pool=10:fts5+vec:qwen/qwen3-embedding-8b",
+        "rrf_k": 10,
+        "hybrid_pool": 10,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 360.0,
+        "consult_max_tokens": 240000,
+        "consult_max_usd": "0.05",
+        "config_version": "bba1ff7d09c0c61d"
+      },
+      "p9-plan-dense-r2": {
+        "eval_arm": "p9-plan-dense-r2",
+        "plan_driven": true,
+        "retriever": "dense",
+        "retriever_name": "vec:qwen/qwen3-embedding-8b:claim+method+prose",
+        "rrf_k": null,
+        "hybrid_pool": null,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 180.0,
+        "consult_max_tokens": 120000,
+        "consult_max_usd": "0.05",
+        "config_version": "926d76bebc0073fe"
+      },
+      "p9-plan-hybrid-r2": {
+        "eval_arm": "p9-plan-hybrid-r2",
+        "plan_driven": true,
+        "retriever": "hybrid",
+        "retriever_name": "hybrid:rrf:k=10:pool=10:fts5+vec:qwen/qwen3-embedding-8b",
+        "rrf_k": 10,
+        "hybrid_pool": 10,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 180.0,
+        "consult_max_tokens": 120000,
+        "consult_max_usd": "0.05",
+        "config_version": "98f5112e1b4d5afc"
+      },
+      "p9-loop-fts5-r2": {
+        "eval_arm": "p9-loop-fts5-r2",
+        "plan_driven": false,
+        "retriever": "fts5",
+        "retriever_name": "fts5",
+        "rrf_k": null,
+        "hybrid_pool": null,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 180.0,
+        "consult_max_tokens": 120000,
+        "consult_max_usd": "0.05",
+        "config_version": "98a5379e2ecf772f"
+      },
+      "p9-loop-hybrid-raised-r2": {
+        "eval_arm": "p9-loop-hybrid-raised-r2",
+        "plan_driven": false,
+        "retriever": "hybrid",
+        "retriever_name": "hybrid:rrf:k=10:pool=10:fts5+vec:qwen/qwen3-embedding-8b",
+        "rrf_k": 10,
+        "hybrid_pool": 10,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 360.0,
+        "consult_max_tokens": 240000,
+        "consult_max_usd": "0.05",
+        "config_version": "bba1ff7d09c0c61d"
+      }
+    }
+  },
+  "d216_follow_up": {
+    "hub": "data/hub/p9/hub.p9-raised.db",
+    "parent_run_id": "c1f87df3f4614303ad40d5ef4c8024d0",
+    "code_rev": "d4947ed-dirty",
+    "column_config": {
+      "p9-loop-fts5-raised": {
+        "eval_arm": "p9-loop-fts5-raised",
+        "plan_driven": false,
+        "retriever": "fts5",
+        "retriever_name": "fts5",
+        "rrf_k": null,
+        "hybrid_pool": null,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 360.0,
+        "consult_max_tokens": 240000,
+        "consult_max_usd": "0.05",
+        "config_version": "98a5379e2ecf772f"
+      },
+      "p9-loop-fts5-raised-r2": {
+        "eval_arm": "p9-loop-fts5-raised-r2",
+        "plan_driven": false,
+        "retriever": "fts5",
+        "retriever_name": "fts5",
+        "rrf_k": null,
+        "hybrid_pool": null,
+        "consult_max_steps": 72,
+        "consult_max_wall_s": 360.0,
+        "consult_max_tokens": 240000,
+        "consult_max_usd": "0.05",
+        "config_version": "98a5379e2ecf772f"
+      }
+    }
+  }
+}

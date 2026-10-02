@@ -18,7 +18,7 @@ from src.hub.db import (
     hub_role,
     user_version,
 )
-from src.settings import Settings
+from src.settings import EMBED_FIELDS, MODES, Settings
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,9 @@ class Readiness:
     hub_readable: bool
     cheap_available: bool
     deep_available: bool
+    #: D211: `MODES` keys in table order that this process can bind; report only, `ask_hub` is not
+    #: gated on it.
+    modes_available: list[str]
 
 
 def readiness(env: Mapping[str, str]) -> Readiness:
@@ -80,10 +83,14 @@ def readiness(env: Mapping[str, str]) -> Readiness:
     provider = env.get("CHRISTINA_PROVIDER") or None
     cheap = _tier(provider, env.get("CHRISTINA_TIER_CHEAP_MODEL"), api_key_present)
     deep = _tier(provider, env.get("CHRISTINA_TIER_DEEP_MODEL"), api_key_present)
+    hub_readable = hub.openable and hub.matches and hub.fts5 and hub.role_matches
+    embed_bound = all(env.get(f"CHRISTINA_{f.upper()}") for f in EMBED_FIELDS)
+    modes = [
+        name for name, row in MODES.items() if row["retriever"] == "fts5" or embed_bound
+    ] if hub_readable and cheap.configured and deep.configured else []
     return Readiness(
-        settings=settings, hub=hub, cheap=cheap, deep=deep,
-        hub_readable=hub.openable and hub.matches and hub.fts5 and hub.role_matches,
-        cheap_available=cheap.configured, deep_available=deep.configured,
+        settings=settings, hub=hub, cheap=cheap, deep=deep, hub_readable=hub_readable,
+        cheap_available=cheap.configured, deep_available=deep.configured, modes_available=modes,
     )
 
 

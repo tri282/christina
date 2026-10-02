@@ -37,8 +37,8 @@ export CHRISTINA_PROVIDER_ROUTING=
 # D155: this column stays FTS5; `serve` never reads this field, and the embed_* fields below are
 # not required at fts5 (index Gap 2).
 export CHRISTINA_RETRIEVER=fts5
-# Dense retrieval (P8-D4, D155, D169): read only when CHRISTINA_RETRIEVER=dense (the grid's dense
-# Baseten columns set it per column). The query embedding goes to OpenRouter, pinned to DeepInfra,
+# Dense retrieval (P8-D4, D155, D169): read when CHRISTINA_RETRIEVER=dense (the grid's dense
+# Baseten columns set it per column) and by every mode="low" consult (D211). The query embedding goes to OpenRouter, pinned to DeepInfra,
 # ZDR, no fallback; OPENROUTER_API_KEY stays in the shell/.env.
 export CHRISTINA_EMBED_MODEL=qwen/qwen3-embedding-8b
 export CHRISTINA_EMBED_BASE_URL=https://openrouter.ai/api/v1
@@ -59,10 +59,14 @@ export CHRISTINA_CONSULT_LOOP_N=3
 export CHRISTINA_CONSULT_WORKER_MAX_TURNS=6
 export CHRISTINA_CONSULT_MAX_PROPOSALS=3
 export CHRISTINA_CONSULT_FANOUT_LIMIT=4
+# D211: the mode an ask_hub call without `mode` resolves to; shipped low | medium (P9-F9).
+export CHRISTINA_CONSULT_MODE=medium
 # The four consult ceilings, operator-ruled (D108, 2026-09-24), per consult run.
 export CHRISTINA_CONSULT_MAX_STEPS=72
-export CHRISTINA_CONSULT_MAX_WALL_S=180
-export CHRISTINA_CONSULT_MAX_TOKENS=120000
+# 360 (was 180): D216 re-ruled from the loop-fts5-raised row (P9-F9, operator 2026-10-02).
+export CHRISTINA_CONSULT_MAX_WALL_S=360
+# 240000 (was 120000): D216 re-ruled from the loop-fts5-raised row (P9-F9, operator 2026-10-02).
+export CHRISTINA_CONSULT_MAX_TOKENS=240000
 export CHRISTINA_CONSULT_MAX_USD=0.05
 # The spawned ingest's ceilings, per paper (D108, operator 2026-09-24).
 # 100: P9-F4, a 28-section paper needs 99 (spans + second looks + 3 x sections + 5); max used 77 (operator 2026-10-01).

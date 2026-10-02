@@ -123,6 +123,9 @@ _GRANULAR_TOOLS = frozenset(
     {"search_hub", "list_papers", "get_paper", "get_claim", "get_span", "get_digest"}
 )
 
+#: D183 (amended): fail closed, and name the FTS5 mode as the caller's fallback.
+EMBED_DOWN_FALLBACK = 'retry with mode="medium" (full-text search, no embedding)'
+
 #: `(node, tool)` pairs that never write a `run_step` row, allowed or denied: the session's
 #: `hub_status` is the probe that says whether a row can be written at all, so a row that exists in one
 #: failure mode and not another would move the denominator with the failure (D101 item 3). A denial on
@@ -724,7 +727,7 @@ class Executor:
         is the executor's own `embed` slot, never resolved through `_model_call`'s tier lookup - an
         embed row is `tier='embed'`, priced from the rate card like any other, never unpriced."""
         if "embed" not in self.providers:
-            raise CallFailed("embed_unavailable: no embed provider bound to this executor")
+            raise CallFailed(f"embed_unavailable: no embed provider bound to this executor; {EMBED_DOWN_FALLBACK}")
         provider = self.providers["embed"]
         texts = args["texts"]
 
@@ -750,7 +753,7 @@ class Executor:
                 latency_ms=_elapsed_ms(started), error=f"embed_unavailable: {exc}",
                 usage_estimated=True, worker_idx=worker_idx,
             )
-            failure = CallFailed(f"embed_unavailable: {exc}", status=getattr(exc, "status", None))
+            failure = CallFailed(f"embed_unavailable: {exc}; {EMBED_DOWN_FALLBACK}", status=getattr(exc, "status", None))
             failure.unschedulable = isinstance(exc, LimitError | QuotaExhausted)
             raise failure from exc
 

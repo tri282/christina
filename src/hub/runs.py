@@ -33,18 +33,19 @@ def start_run(
     eval_arm: str | None = None,
     resumed_from: str | None = None,
     parent_run_id: str | None = None,
+    consult_mode: str | None = None,
 ) -> None:
     """Open a run. The four version ids are required: a row without them is not comparable.
 
     `parent_run_id` is the run that opened this one (session -> consult, resume run -> spawned
-    ingest), migration 008 (D106).
+    ingest), migration 008 (D106). `consult_mode` is set on production consults only (D213).
     """
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
             "INSERT INTO run (id, kind, target, started_at, status, config_version, prompt_set_version, "
-            "code_rev, retriever, rate_card, eval_arm, resumed_from, parent_run_id) "
-            "VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?)",
+            "code_rev, retriever, rate_card, eval_arm, resumed_from, parent_run_id, consult_mode) "
+            "VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run_id,
                 kind,
@@ -58,6 +59,7 @@ def start_run(
                 eval_arm,
                 resumed_from,
                 parent_run_id,
+                consult_mode,
             ),
         )
         conn.commit()

@@ -44,6 +44,7 @@ ENV = {
     "CHRISTINA_CONSULT_WORKER_MAX_TURNS": "6",
     "CHRISTINA_CONSULT_MAX_PROPOSALS": "3",
     "CHRISTINA_CONSULT_FANOUT_LIMIT": "4",
+    "CHRISTINA_CONSULT_MODE": "medium",
     "CHRISTINA_CONSULT_MAX_STEPS": "40",
     "CHRISTINA_CONSULT_MAX_WALL_S": "600",
     "CHRISTINA_CONSULT_MAX_TOKENS": "150000",
@@ -436,3 +437,67 @@ def test_an_online_screen_slug_and_an_unknown_screen_routing_key_are_refused():
         settings(CHRISTINA_SCREEN_MODEL="typesafe/jev-1.13:online")
     with pytest.raises(ValueError, match="plugins"):
         settings(CHRISTINA_SCREEN_ROUTING='{"zdr": true, "plugins": []}')
+
+
+# --- D211: the default consult mode (9j-b) --------------------------------------------------------
+
+def test_consult_mode_is_consult_answer_affecting():
+    assert "consult_mode" in ANSWER_AFFECTING_CONSULT
+    assert "consult_mode" not in ANSWER_AFFECTING_INGEST | OPERATIONAL
+
+
+@pytest.mark.parametrize("name", ["thorough", "fast", "high", ""])
+def test_an_unshipped_consult_mode_is_refused(name):
+    with pytest.raises(ValueError, match="consult_mode"):
+        settings(CHRISTINA_CONSULT_MODE=name)
+
+
+def test_consult_mode_is_required():
+    with pytest.raises(ValueError, match="CHRISTINA_CONSULT_MODE"):
+        Settings.from_env({k: v for k, v in ENV.items() if k != "CHRISTINA_CONSULT_MODE"})
+
+
+def test_a_low_default_requires_the_embed_fields_even_at_fts5():
+    with pytest.raises(ValueError, match="CHRISTINA_EMBED_MODEL"):
+        settings(CHRISTINA_CONSULT_MODE="low")
+    s = Settings.from_env(ENV | DENSE_ENV | {"CHRISTINA_RETRIEVER": "fts5", "CHRISTINA_CONSULT_MODE": "low"})
+    assert (s.retriever, s.consult_mode) == ("fts5", "low")
+
+
+def test_config_version_moves_with_consult_mode():
+    low = Settings.from_env(ENV | DENSE_ENV | {"CHRISTINA_RETRIEVER": "fts5", "CHRISTINA_CONSULT_MODE": "low"})
+    medium = Settings.from_env(ENV | DENSE_ENV | {"CHRISTINA_RETRIEVER": "fts5"})
+    assert low.config_version("consult") != medium.config_version("consult")
+    assert low.config_version("ingest") == medium.config_version("ingest")
+
+
+def test_each_shipped_mode_equals_the_9k_column_it_was_ruled_from():
+    """Build-order guard (P9-F9, index Q4): graph, retriever and ceilings of each `MODES` row against
+    the batch parent's column record. `serve` sources `env.baseten.example.sh` (D211 G5)."""
+    import json
+    from pathlib import Path
+
+    from eval.p8_run import parse_env_file
+    from src.settings import MODES
+
+    root = Path(__file__).resolve().parents[1]
+    record = json.loads((root / "test" / "fixtures" / "p9_grid_columns.json").read_text(encoding="utf-8"))
+    assert record["grid"]["parent_run_id"] == "484ed04f65474ff884d937415dd3c203"
+    assert record["d216_follow_up"]["parent_run_id"] == "c1f87df3f4614303ad40d5ef4c8024d0"
+    ruled = {
+        "low": record["grid"]["column_config"]["p9-plan-dense"],
+        "medium": record["d216_follow_up"]["column_config"]["p9-loop-fts5-raised"],
+    }
+    assert set(ruled) == set(MODES)
+    shipped = Settings.from_env(ENV | parse_env_file(root / "env.baseten.example.sh") | {"CHRISTINA_API_KEY": "k"})
+    assert shipped.consult_mode == "medium"
+    ceilings = ("consult_max_steps", "consult_max_usd", "consult_max_tokens", "consult_max_wall_s")
+    # `low` was measured at 120,000 / 180 s; the shared ceilings are 240,000 / 360 s by P9-F9 (open,
+    # reported to the operator), so only steps and USD are compared for it.
+    compared = {"low": ceilings[:2], "medium": ceilings}
+    for mode, column in ruled.items():
+        row = MODES[mode]
+        assert (row["plan_driven"], row["retriever"]) == (column["plan_driven"], column["retriever"])
+        assert (shipped.rrf_k, shipped.hybrid_pool) == (column["rrf_k"], column["hybrid_pool"]) == (None, None)
+        for name in compared[mode]:
+            assert getattr(shipped, name) == column[name], (mode, name)

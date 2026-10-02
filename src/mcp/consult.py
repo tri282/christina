@@ -33,7 +33,7 @@ from src.mediation.trace import totals_from_steps
 from src.mediation.wiring import bind_retriever
 from src.mediation.wiring import build as build_wiring
 from src.prompts.registry import prompt_set_version
-from src.settings import Settings
+from src.settings import EMBED_FIELDS, MODES, Settings
 from src.telemetry import new_run_id, scope
 
 
@@ -65,6 +65,30 @@ def graph_knobs(settings: Settings) -> dict[str, Any]:
         "max_proposals": settings.consult_max_proposals,
         "plan_query_cap": settings.consult_plan_query_cap,
     }
+
+
+#: P9-F9 override 1: `low` answers GAP on ~1 in 5 answerable questions where `medium` does not.
+LOW_GAP_HINT = (
+    'GAP under mode="low" (plan-driven, dense retrieval); retry with mode="medium" before concluding '
+    "the hub cannot answer."
+)
+
+
+def mode_unbindable(settings: Settings, mode: str) -> list[str]:
+    """The env names `mode`'s retriever needs and this process lacks (D211 `mode_unavailable`)."""
+    if MODES[mode]["retriever"] == "fts5":
+        return []
+    return [f"CHRISTINA_{n.upper()}" for n in sorted(EMBED_FIELDS) if getattr(settings, n) is None]
+
+
+def mode_config_version(settings: Settings, mode: str) -> str:
+    """`config_version` of a production consult (D182, D211): the resolved mode and its row replace
+    the defaults, so one mode hashes the same whatever `CHRISTINA_CONSULT_MODE` or
+    `CHRISTINA_RETRIEVER` say."""
+    row = MODES[mode]
+    return settings.config_version(
+        "consult", consult_mode=mode, plan_driven=row["plan_driven"], retriever=row["retriever"],
+    )
 
 
 def _labelled_proposals(proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -113,7 +137,7 @@ def _output_json(result: Any, *, partial: bool, out_of_scope_attempts: int) -> d
 
 
 async def ask_hub(
-    args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool = False, plan_driven: bool = False,
+    args: dict[str, Any], deps: ConsultDeps, *, single_pass: bool = False, plan_driven: bool | None = None,
     retriever: str | None = None, eval_arm: str | None = None,
 ) -> dict[str, Any]:
     """Raises `CallFailed` for a keyless (D107) or hub-unreadable session, so the one row this call
@@ -129,7 +153,11 @@ async def ask_hub(
     each other's use; a caller does not pass both.
 
     `retriever` (D213) is the eval driver's third keyword: when given, it is the arm this consult
-    binds and `config_version` hashes, and `settings.retriever` is not read for the run."""
+    binds and `config_version` hashes, and `settings.retriever` is not read for the run.
+
+    With none of the eval keywords (`eval_arm` included), the consult is a production one:
+    `args["mode"]` or `settings.consult_mode` picks the `MODES` row, which alone decides graph and
+    retriever (D182, D211), and the mode is stamped on `run.consult_mode`."""
     if single_pass and plan_driven:
         raise ValueError("single_pass and plan_driven are mutually exclusive eval arms")
     if deps.settings is None:
@@ -139,6 +167,22 @@ async def ask_hub(
 
     question = args["question"]
     settings = deps.settings
+    mode: str | None = None
+    if single_pass or plan_driven is not None or retriever is not None or eval_arm is not None:
+        bound = retriever if retriever is not None else settings.retriever
+        arm: dict[str, Any] = {"retriever": retriever} if retriever is not None else {}
+        config_version = (
+            settings.config_version("consult", single_pass=True, **arm) if single_pass
+            else settings.config_version("consult", plan_driven=True, **arm) if plan_driven
+            else settings.config_version("consult", **arm)
+        )
+    else:
+        mode = args.get("mode") or settings.consult_mode
+        missing = mode_unbindable(settings, mode)
+        if missing:
+            raise CallFailed(f"mode_unavailable: mode={mode!r} needs {', '.join(missing)}")
+        plan_driven, bound = MODES[mode]["plan_driven"], MODES[mode]["retriever"]
+        config_version = mode_config_version(settings, mode)
     run_id = new_run_id()
     budget = TrajectoryBudget(
         max_steps=settings.consult_max_steps, max_wall_s=settings.consult_max_wall_s,
@@ -165,14 +209,13 @@ async def ask_hub(
     # D155: the arm this consult answers over. `serve` never reaches here (it stays FTS5, D101/
     # D107 unaffected); only ask_hub's own executor binds a dense retriever and its embed provider.
     bind_retriever(
-        executor, conn=deps.conn, retriever=retriever if retriever is not None else settings.retriever,
+        executor, conn=deps.conn, retriever=bound,
         embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,
         embed_api_key=settings.embed_api_key.get_secret_value() if settings.embed_api_key else None,
         embed_routing=settings.embed_routing, embed_rpd=settings.embed_rpd,
         rrf_k=settings.rrf_k, hybrid_pool=settings.hybrid_pool,
         rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
     )
-    arm: dict[str, Any] = {"retriever": retriever} if retriever is not None else {}
     assert executor.retriever is not None  # bind_retriever always sets it
 
     # Settings.from_env already required provider, both tier models and the key, and deps.conn is
@@ -184,17 +227,14 @@ async def ask_hub(
         start_run(
             deps.conn, run_id=run_id, kind="consult",
             target="question:" + hashlib.sha256(question.encode("utf-8")).hexdigest()[:16],
-            config_version=(
-                settings.config_version("consult", single_pass=True, **arm) if single_pass
-                else settings.config_version("consult", plan_driven=True, **arm) if plan_driven
-                else settings.config_version("consult", **arm)
-            ),
+            config_version=config_version,
             prompt_set_version=prompt_set_version("consult"),
             code_rev=deps.code_rev, rate_card=wiring.rate_card, retriever=executor.retriever.name,
             parent_run_id=deps.session_run_id,
             eval_arm=eval_arm if eval_arm is not None else (
-                "single_pass" if single_pass else "plan_driven" if plan_driven else None
+                "single_pass" if single_pass else "plan_driven" if plan_driven and mode is None else None
             ),
+            consult_mode=mode,
         )
 
         def persist_step(row: RunStep) -> None:
@@ -208,7 +248,7 @@ async def ask_hub(
             async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_path) as saver:
                 result = await run_consult(
                     question, executor, readiness=snapshot, checkpointer=saver, single_pass=single_pass,
-                    plan_driven=plan_driven,
+                    plan_driven=bool(plan_driven),
                     **graph_knobs(settings),
                 )
         except ConsultAborted as exc:
@@ -267,6 +307,8 @@ async def ask_hub(
             "out_of_scope_attempts": out_of_scope,
         },
     }
+    if mode == "low" and result.rung == "GAP":
+        response["hint"] = LOW_GAP_HINT
     if result.suspended:
         # D115: composed from the minted id and a literal only, never from model or paper text.
         response["approval"] = {"pending": True, "run_id": run_id, "command": f"christina approve {run_id}"}

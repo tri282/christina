@@ -37,7 +37,7 @@ ENV = {
     "consult_max_tokens": 150_000, "consult_max_usd": "0.05", "retriever_limit": 10,
     "consult_loop_n": 3, "consult_worker_max_turns": 6, "consult_fanout_limit": 4,
     "consult_max_proposals": 3, "checkpoint_path": ":memory:",
-    "provider_routing": "", "retriever": "fts5",
+    "provider_routing": "", "retriever": "fts5", "consult_mode": "medium",
     "embed_model": None, "embed_base_url": None, "embed_routing": None, "embed_api_key": None,
     "embed_rpd": None, "rrf_k": None, "hybrid_pool": None, "rpd_cheap": 2000, "rpd_deep": 2000, "decide_rpd": 2000, "process_max_usd": 0.25,
 }
@@ -538,22 +538,82 @@ def test_a_stale_settings_retriever_does_not_leak_under_the_keyword(monkeypatch,
     assert hub.execute("SELECT retriever FROM run WHERE kind = 'consult'").fetchone()["retriever"] == "fts5"
 
 
-def test_without_the_keyword_config_version_is_unchanged(monkeypatch, hub):
-    seen: dict = {}
-    _stub_consult(monkeypatch, seen)
-    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
-    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=hub, session_run_id=None, code_rev="abc")
-    asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
-    assert hub.execute("SELECT config_version FROM run WHERE kind = 'consult'").fetchone()[0] == "cv-consult"
-
-
-def test_an_mcp_mode_or_retriever_argument_is_still_deny_schema():
-    """D213: the keyword is unreachable from MCP; `AskHubArgs` is unchanged and `extra="forbid"`."""
+def test_an_mcp_unshipped_mode_or_retriever_argument_is_deny_schema():
+    """D211, D213: an unshipped mode name and the eval-only keyword are unreachable from MCP."""
     async def handler(args):
         raise AssertionError("never dispatched")
 
-    for extra in ({"mode": "medium"}, {"retriever": "hybrid"}):
+    for extra in ({"mode": "high"}, {"mode": "fast"}, {"mode": "thorough"}, {"mode": "max"}, {"retriever": "hybrid"}):
         ex = _session_executor(handler)
         with pytest.raises(Denied) as exc_info:
             asyncio.run(ex.call("mcp.consult", "ask_hub", {"question": "q"} | extra))
         assert exc_info.value.decision.decision.startswith("deny:schema")
+
+
+# --- D211: production modes (9j-b) ------------------------------------------------------------
+
+def test_the_mode_literal_the_table_and_the_tool_schema_are_one_set():
+    from typing import get_args
+
+    from src.mcp.server import _TOOLS
+    from src.settings import MODES, ConsultMode
+
+    assert set(get_args(ConsultMode)) == set(MODES) == {"low", "medium"}
+    ask = next(t for t in _TOOLS if t.name == "ask_hub")
+    assert ask.input_schema["properties"]["mode"]["enum"] == list(MODES)
+
+
+@pytest.mark.parametrize(
+    ("args", "default", "mode", "name", "plan_driven"),
+    [
+        ({}, "medium", "medium", "fts5", False),
+        ({"mode": "low"}, "medium", "low", "vec:qwen/qwen3-embedding-8b:claim+method+prose", True),
+        ({}, "low", "low", "vec:qwen/qwen3-embedding-8b:claim+method+prose", True),
+        ({"mode": "medium"}, "low", "medium", "fts5", False),
+        ({"mode": None}, "medium", "medium", "fts5", False),
+    ],
+)
+def test_a_production_consult_resolves_binds_and_stamps_its_mode(monkeypatch, hub, args, default, mode, name, plan_driven):
+    seen: dict = {}
+    _stub_consult(monkeypatch, seen)
+    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
+    # A stale CHRISTINA_RETRIEVER is never read once a mode resolves (D182 (ii)).
+    settings = _embed_keyed(retriever="hybrid", rrf_k=30, hybrid_pool=10, consult_mode=default, **_EMBED)
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=hub, session_run_id=None, code_rev="abc")
+
+    asyncio.run(mcp_consult.ask_hub({"question": "q"} | args, deps))
+
+    assert seen == {"name": name, "embed": mode == "low", "plan_driven": plan_driven}
+    row = hub.execute("SELECT retriever, consult_mode, eval_arm, config_version FROM run WHERE kind = 'consult'").fetchone()
+    assert (row["retriever"], row["consult_mode"], row["eval_arm"]) == (name, mode, None)
+    assert row["config_version"] == "cv-consult-consult_mode-plan_driven-retriever"
+
+
+def test_mode_config_version_differs_per_mode_and_ignores_the_defaults():
+    from src.settings import Settings
+    from test.test_settings import DENSE_ENV
+    from test.test_settings import ENV as SETTINGS_ENV
+
+    medium_default = Settings.from_env(SETTINGS_ENV | DENSE_ENV | {"CHRISTINA_RETRIEVER": "fts5"})
+    low_default = Settings.from_env(SETTINGS_ENV | DENSE_ENV | {"CHRISTINA_CONSULT_MODE": "low"})
+    assert mcp_consult.mode_config_version(medium_default, "low") != mcp_consult.mode_config_version(medium_default, "medium")
+    for mode in ("low", "medium"):
+        assert mcp_consult.mode_config_version(medium_default, mode) == mcp_consult.mode_config_version(low_default, mode)
+
+
+def test_low_without_embed_settings_is_mode_unavailable_and_opens_no_run(monkeypatch, hub):
+    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=hub, session_run_id=None, code_rev="abc")
+    with pytest.raises(CallFailed, match="mode_unavailable: mode='low' needs CHRISTINA_EMBED_API_KEY"):
+        asyncio.run(mcp_consult.ask_hub({"question": "q", "mode": "low"}, deps))
+    assert hub.execute("SELECT count(*) FROM run WHERE kind = 'consult'").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(("mode", "hinted"), [("low", True), ("medium", False)])
+def test_only_a_low_gap_carries_the_retry_with_medium_hint(monkeypatch, hub, mode, hinted):
+    """P9-F9 override 1."""
+    _stub_consult(monkeypatch, {})
+    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
+    deps = mcp_consult.ConsultDeps(settings=_embed_keyed(**_EMBED), missing=[], conn=hub, session_run_id=None, code_rev="abc")
+    response = asyncio.run(mcp_consult.ask_hub({"question": "q", "mode": mode}, deps))
+    assert ('mode="medium"' in response.get("hint", "")) is hinted
