@@ -75,7 +75,7 @@ class Readiness:
 def readiness(env: Mapping[str, str]) -> Readiness:
     """Probe every dependency separately. Never calls `Settings.from_env` (it raises on a missing key),
     never creates, opens for write, or migrates a hub."""
-    missing = [name for name in (f"CHRISTINA_{f.upper()}" for f in Settings.model_fields) if name not in env]
+    missing = Settings.missing_env(env)
     api_key_present = bool(env.get("CHRISTINA_API_KEY"))
     settings = SettingsStatus(ok=not missing, missing=missing, api_key_present=api_key_present)
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Mapping
 from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
@@ -315,21 +316,25 @@ class Settings(BaseModel):
         return self
 
     @classmethod
+    def missing_env(cls, source: Mapping[str, str]) -> list[str]:
+        """The env names `from_env` requires and `source` lacks; `readiness` reports the same list."""
+        mode = MODES.get(source.get(_env_name("consult_mode"), ""))
+        bound = {source.get(_env_name("retriever")), mode["retriever"] if mode else None}
+        optional = (frozenset() if "hybrid" in bound else HYBRID_FIELDS) | (
+            frozenset() if bound & {"dense", "hybrid"} else EMBED_FIELDS
+        )
+        return [_env_name(n) for n in cls.model_fields if n not in optional and _env_name(n) not in source]
+
+    @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
         """Build from the environment. Every value is required, except `embed_*` (index Gap 2),
         required only when `CHRISTINA_RETRIEVER` or the default mode's row binds a non-FTS5
         retriever, and `rrf_k`/`hybrid_pool` (D183), required only when either binds `hybrid`
         (D211) - so a keyless `serve` boot, and every FTS5-only environment, stay unaffected."""
         source = os.environ if env is None else env
-        mode = MODES.get(source.get(_env_name("consult_mode"), ""))
-        bound = {source.get(_env_name("retriever")), mode["retriever"] if mode else None}
-        optional = (frozenset() if "hybrid" in bound else HYBRID_FIELDS) | (
-            frozenset() if bound & {"dense", "hybrid"} else EMBED_FIELDS
-        )
-        required = [name for name in cls.model_fields if name not in optional]
-        missing = [name for name in required if _env_name(name) not in source]
+        missing = cls.missing_env(source)
         if missing:
-            raise ValueError(f"missing environment variables: {', '.join(_env_name(m) for m in missing)}")
+            raise ValueError(f"missing environment variables: {', '.join(missing)}")
         # Optional fields are still read when present: a per-call `mode` may bind them (D211).
         return cls.model_validate({n: source[_env_name(n)] for n in cls.model_fields if _env_name(n) in source})
 

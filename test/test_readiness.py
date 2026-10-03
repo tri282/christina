@@ -135,3 +135,15 @@ def test_modes_available_in_table_order_shrink_with_missing_embed_fields(tmp_pat
     assert readiness(_env(hub, **no_key)).modes_available == ["medium"]
     assert readiness(_env(tmp_path / "gone.db", **_EMBED_ENV)).modes_available == []
     assert readiness({k: v for k, v in _env(hub).items() if k != "CHRISTINA_API_KEY"}).modes_available == []
+
+
+def test_settings_missing_matches_from_env_and_skips_unbound_hybrid_fields():
+    """readiness reports exactly what `Settings.from_env` would refuse; hybrid-only fields are not
+    missing when nothing binds hybrid."""
+    from src.settings import Settings
+    from test.test_settings import ENV
+
+    env = {k: v for k, v in ENV.items() if k not in ("CHRISTINA_RRF_K", "CHRISTINA_HYBRID_POOL")}
+    assert Settings.missing_env(env) == []
+    assert readiness(env).settings.missing == []
+    assert readiness({k: v for k, v in env.items() if k != "CHRISTINA_CONSULT_MODE"}).settings.missing == ["CHRISTINA_CONSULT_MODE"]
