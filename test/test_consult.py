@@ -1158,6 +1158,16 @@ def test_propose_v3_returns_queries_truncated_to_the_lookup_cap_in_code():
     assert out == [{"query": "attention transformer", "why": "w"}, {"query": "1706.03762", "why": "w"}]
 
 
+def test_propose_v3_folds_queries_to_the_ascii_the_lookup_schema_accepts():
+    provider = ScriptedProvider([_response(parsed={"lookups": [
+        {"query": "\u201cverifier\u201d rewards \u2013 na\u00efve RL\u2019s", "why": "w"},
+        {"query": "\u4e2d\u6587", "why": "w"},  # nothing left: the lookup schema denies it, on the record
+        {"query": "x" * 130, "why": "w"},
+    ]})])
+    out = asyncio.run(propose("q", ["gap"], _executor(provider), temperature=0.0, max_output_tokens=200, cap=3))
+    assert [o["query"] for o in out] == ['"verifier" rewards - naive RL\'s', "", "x" * 120]
+
+
 def test_propose_memory_truncates_nulls_non_arxiv_ids_and_normalizes_the_rest():
     provider = ScriptedProvider([_response(parsed={"proposals": [
         {"title": "a", "why": "w", "arxiv_id": "arxiv:1706.03762"},

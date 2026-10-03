@@ -575,8 +575,22 @@ async def propose(
     out: list[dict[str, Any]] = []
     for item in (parsed.get("lookups") or [])[:cap]:
         if isinstance(item, dict) and isinstance(item.get("query"), str) and isinstance(item.get("why"), str):
-            out.append({"query": item["query"], "why": item["why"]})
+            out.append({"query": _ascii_query(item["query"]), "why": item["why"]})
     return out
+
+
+#: Typographic punctuation models emit that NFKD leaves non-ASCII.
+_PUNCT_TO_ASCII = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-", "\u2212": "-",
+})
+
+
+def _ascii_query(text: str) -> str:
+    """Folds a query into the printable-ASCII form `paper.lookup` accepts: accents stripped, typographic
+    punctuation mapped, anything left dropped, whitespace folded, cut to 120."""
+    folded = unicodedata.normalize("NFKD", _clip(text, 10_000).translate(_PUNCT_TO_ASCII))
+    return " ".join("".join(ch for ch in folded if " " <= ch <= "~").split())[:120].strip()
 
 
 async def propose_memory(
