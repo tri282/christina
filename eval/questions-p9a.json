@@ -1,0 +1,415 @@
+[
+ {
+  "id": "new-01",
+  "slice": "new",
+  "question": "Does solving ARC puzzles by massive brute-force search over predefined operations with unlimited compute indicate general intelligence, and what evaluation would instead measure efficient abstraction in unfamiliar worlds?",
+  "gaps": [
+   "a critique of brute-force search as evidence of general reasoning",
+   "an evaluation of goal-directed efficiency across many unseen task worlds"
+  ],
+  "acceptable_ids": [
+   "2501.07458"
+  ],
+  "label_source": "own id",
+  "title": "Understanding and Benchmarking Artificial Intelligence: OpenAI's o3 Is Not AGI",
+  "yymm": "2501"
+ },
+ {
+  "id": "new-02",
+  "slice": "new",
+  "question": "Which recent publicly released model pairs a hybrid delta-rule plus latent-attention stack with an extremely sparse mixture-of-experts (hundreds of routed experts, 16 active per token) and large-scale agentic reinforcement learning?",
+  "gaps": [
+   "a technical report on stably training an ultra-sparse mixture-of-experts",
+   "systems co-design for long-horizon agentic RL with resumable environments"
+  ],
+  "acceptable_ids": [
+   "2607.24653"
+  ],
+  "label_source": "own id",
+  "title": "Kimi K3: Open Frontier Intelligence",
+  "yymm": "2607"
+ },
+ {
+  "id": "new-03",
+  "slice": "new",
+  "question": "How can reinforcement learning with verifiable rewards be extended beyond math and code to physics, finance and the humanities, where rule-based answer checking misses semantically equivalent answers?",
+  "gaps": [
+   "a learned model-based answer verifier replacing exact-match rewards",
+   "a large multi-discipline question set with verifiable short answers"
+  ],
+  "acceptable_ids": [
+   "2505.14652"
+  ],
+  "label_source": "own id",
+  "title": "General-Reasoner: Advancing LLM Reasoning Across All Domains",
+  "yymm": "2505"
+ },
+ {
+  "id": "new-04",
+  "slice": "new",
+  "question": "Can process reward model scores computed on an incomplete step be used to prune weak candidates mid-generation and cut inference compute in step-level beam search?",
+  "gaps": [
+   "a method to discard beam candidates before a step finishes",
+   "evidence that scores on incomplete steps predict final step quality"
+  ],
+  "acceptable_ids": [
+   "2508.01969"
+  ],
+  "label_source": "own id",
+  "title": "Accelerating LLM Reasoning via Early Rejection with Partial Reward Modeling",
+  "yymm": "2508"
+ },
+ {
+  "id": "new-05",
+  "slice": "new",
+  "question": "Can weight averaging or task-arithmetic combination of a fast System 1 checkpoint with a slow deliberative System 2 checkpoint reduce overthinking and output length without retraining?",
+  "gaps": [
+   "a study of parameter-space combination to shorten chain-of-thought outputs",
+   "a comparison of task-vector, TIES and DARE methods for concise answers"
+  ],
+  "acceptable_ids": [
+   "2503.20641"
+  ],
+  "label_source": "own id",
+  "title": "Unlocking Efficient Long-to-Short LLM Reasoning with Model Merging",
+  "yymm": "2503"
+ },
+ {
+  "id": "new-06",
+  "slice": "new",
+  "question": "How often do choices of chatbot, prompt wording and decoding settings, when automatically labeling data for social science studies, flip the statistical conclusions researchers draw?",
+  "gaps": [
+   "a quantification of false-conclusion rates from automated labeling configuration choices",
+   "bias correction combining a few human labels with machine predictions"
+  ],
+  "acceptable_ids": [
+   "2509.08825"
+  ],
+  "label_source": "own id",
+  "title": "Large Language Model Hacking: Quantifying the Hidden Risks of Using LLMs for Text Annotation",
+  "yymm": "2509"
+ },
+ {
+  "id": "new-07",
+  "slice": "new",
+  "question": "How can an agent accumulate a growing playbook of strategies in its prompt across tasks without iterative rewriting collapsing it into short, lossy summaries?",
+  "gaps": [
+   "incremental itemized prompt updates that avoid brevity bias",
+   "prompt adaptation for agents and domain benchmarks without weight updates"
+  ],
+  "acceptable_ids": [
+   "2510.04618"
+  ],
+  "label_source": "own id",
+  "title": "Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models",
+  "yymm": "2510"
+ },
+ {
+  "id": "new-08",
+  "slice": "new",
+  "question": "Why does a system trained only on text appear to know about the physical world, if human speech is viewed as a shared symbol system emerging from many embodied agents doing decentralized Bayesian inference?",
+  "gaps": [
+   "a theory linking symbol emergence among agents to what text-trained systems learn",
+   "a predictive-coding account of shared symbols as society-scale encoding"
+  ],
+  "acceptable_ids": [
+   "2501.00226"
+  ],
+  "label_source": "own id",
+  "title": "Generative Emergent Communication: Large Language Model is a Collective World Model",
+  "yymm": "2501"
+ },
+ {
+  "id": "new-09",
+  "slice": "new",
+  "question": "How can a query planner for declarative pipelines of LLM-powered map, filter and join steps choose among models and prompting strategies to trade off output quality, dollar spend and latency?",
+  "gaps": [
+   "plan search over LLM pipeline implementations with quality, spend and latency estimates",
+   "sample-efficient bandit estimation of per-step quality for Pareto-optimal plans"
+  ],
+  "acceptable_ids": [
+   "2505.14661"
+  ],
+  "label_source": "own id",
+  "title": "Abacus: A Cost-Based Optimizer for Semantic Operator Systems",
+  "yymm": "2505"
+ },
+ {
+  "id": "new-10",
+  "slice": "new",
+  "question": "Can a hybrid that interleaves a gated delta-rule recurrent layer with periodic global softmax layers beat standard transformers on quality while shrinking the KV cache and speeding long-context decoding?",
+  "gaps": [
+   "a channel-wise gated delta-rule token mixer with a hardware-friendly chunkwise algorithm",
+   "a 3:1 hybrid of recurrent and global layers evaluated at scale"
+  ],
+  "acceptable_ids": [
+   "2510.26692"
+  ],
+  "label_source": "own id",
+  "title": "Kimi Linear: An Expressive, Efficient Attention Architecture",
+  "yymm": "2510"
+ },
+ {
+  "id": "new-11",
+  "slice": "new",
+  "question": "How do you build an isolated execution platform (containers, microVMs, full VMs) that can serve bursty, massively concurrent reinforcement-learning rollouts for coding and tool-using agents?",
+  "gaps": [
+   "a cluster scheduler and image distribution design for RL environment execution",
+   "memory reclamation and isolation for dense multi-tenant agent sandboxes"
+  ],
+  "acceptable_ids": [
+   "2609.22978"
+  ],
+  "label_source": "own id",
+  "title": "DeepSeek Elastic Compute (DSec): A Sandbox Infrastructure for Effective Agentic Training at Scale",
+  "yymm": "2609"
+ },
+ {
+  "id": "new-12",
+  "slice": "new",
+  "question": "Which contamination-resistant coding benchmark tests whether autonomous coders can resolve realistic multi-file repository changes spanning hundreds of lines, including on private commercial codebases?",
+  "gaps": [
+   "an evaluation of coding assistants on enterprise-grade multi-file patches",
+   "a held-out copyleft and proprietary repository set to limit training leakage"
+  ],
+  "acceptable_ids": [
+   "2509.16941"
+  ],
+  "label_source": "own id",
+  "title": "SWE-Bench Pro: Can AI Agents Solve Long-Horizon Software Engineering Tasks?",
+  "yymm": "2509"
+ },
+ {
+  "id": "new-13",
+  "slice": "new",
+  "question": "What happens when persistent LLM-driven entities run indefinitely with no fixed objective, an energy budget whose exhaustion means death, and self-authored memory and policy files they rewrite between wake-ups?",
+  "gaps": [
+   "an evaluator for objective-free settings that replaces scalar reward",
+   "observations of emergent trust, identity and social roles among persistent bots"
+  ],
+  "acceptable_ids": [
+   "2606.31046"
+  ],
+  "label_source": "own id",
+  "title": "OpenLife: Toward Open-World Artificial Life with Autonomous LLM Agents",
+  "yymm": "2606"
+ },
+ {
+  "id": "new-14",
+  "slice": "new",
+  "question": "What is the current landscape of LLM-based systems that generate hypotheses, design and run experiments, and refine results across the research lifecycle?",
+  "gaps": [
+   "a survey of hypothesis generation, experiment execution and result refinement by LLM systems",
+   "a taxonomy of tool use and tool creation in research automation"
+  ],
+  "acceptable_ids": [
+   "2510.09901"
+  ],
+  "label_source": "own id",
+  "title": "Autonomous Agents for Scientific Discovery: Orchestrating Scientists, Language, Code, and Physics",
+  "yymm": "2510"
+ },
+ {
+  "id": "nh-c-01",
+  "slice": "classic",
+  "question": "Does QLoRA's 4-bit quantization hurt quality compared to plain LoRA?",
+  "gaps": [
+   "4-bit quantized fine-tuning of LLMs and its quality versus 16-bit LoRA"
+  ],
+  "acceptable_ids": [
+   "2305.14314"
+  ],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "nh-c-02",
+  "slice": "classic",
+  "question": "Can I merge two LoRA adapters trained on different tasks into one model?",
+  "gaps": [
+   "methods for merging task-specific adapters or fine-tuned weights into one model"
+  ],
+  "acceptable_ids": [
+   "2307.13269",
+   "2306.01708",
+   "2212.04089"
+  ],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "nh-c-03",
+  "slice": "classic",
+  "question": "How does RoPE differ from the sinusoidal positional encoding?",
+  "gaps": [
+   "rotary position embedding and how it encodes relative position"
+  ],
+  "acceptable_ids": [
+   "2104.09864"
+  ],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "nh-c-04",
+  "slice": "classic",
+  "question": "How big does the KV cache get at inference and can I shrink it?",
+  "gaps": [
+   "KV-cache memory at inference and methods to reduce it (paging, eviction, shared heads, quantization)"
+  ],
+  "acceptable_ids": [
+   "2309.06180",
+   "2306.14048",
+   "1911.02150",
+   "2305.13245",
+   "2402.02750"
+  ],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "nh-c-05",
+  "slice": "classic",
+  "question": "How does speculative decoding speed up inference?",
+  "gaps": [
+   "speculative decoding or speculative sampling with a draft model"
+  ],
+  "acceptable_ids": [
+   "2211.17192",
+   "2302.01318"
+  ],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "nh-c-07",
+  "slice": "classic",
+  "question": "How does ReAct interleave thoughts and actions?",
+  "gaps": [
+   "prompting that interleaves reasoning traces with tool actions"
+  ],
+  "acceptable_ids": [
+   "2210.03629"
+  ],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "nh-c-08",
+  "slice": "classic",
+  "question": "How does Mixture-of-Experts routing pick an expert per token?",
+  "gaps": [
+   "sparse mixture-of-experts gating and per-token expert routing"
+  ],
+  "acceptable_ids": [
+   "1701.06538",
+   "2101.03961",
+   "2006.16668"
+  ],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "nh-c-09",
+  "slice": "classic",
+  "question": "How does gradient checkpointing trade compute for memory?",
+  "gaps": [
+   "activation recomputation to train deep nets with sublinear memory"
+  ],
+  "acceptable_ids": [
+   "1604.06174"
+  ],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "nh-c-12",
+  "slice": "classic",
+  "question": "How does SQLite FTS5 rank results with BM25?",
+  "gaps": [
+   "SQLite FTS5 bm25 ranking (software documentation, no arXiv paper expected)"
+  ],
+  "acceptable_ids": [],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "nh-c-13",
+  "slice": "classic",
+  "question": "How do Kubernetes requests and limits affect pod scheduling?",
+  "gaps": [
+   "Kubernetes resource requests and limits in scheduling (software documentation, no arXiv paper expected)"
+  ],
+  "acceptable_ids": [],
+  "label_source": "claude-candidate, operator-confirmed 2026-10-02; resolved on arXiv"
+ },
+ {
+  "id": "inhub-01",
+  "slice": "inhub",
+  "question": "How should inference-time compute be allocated per prompt so that it beats simply using a larger model?",
+  "gaps": [
+   "compute-optimal test-time search or revision for LLMs"
+  ],
+  "acceptable_ids": [],
+  "duplicate_ids": [
+   "2408.03314"
+  ],
+  "label_source": "hub paper (dev), duplicate expected"
+ },
+ {
+  "id": "inhub-02",
+  "slice": "inhub",
+  "question": "Is there a declarative system that optimizes LLM-powered analytics pipelines over documents?",
+  "gaps": [
+   "declarative optimization of AI-powered document analytics"
+  ],
+  "acceptable_ids": [],
+  "duplicate_ids": [
+   "2405.14696"
+  ],
+  "label_source": "hub paper (dev), duplicate expected"
+ },
+ {
+  "id": "inhub-03",
+  "slice": "inhub",
+  "question": "Which architecture drops recurrence entirely and uses only attention for sequence transduction?",
+  "gaps": [
+   "an attention-only sequence-to-sequence architecture"
+  ],
+  "acceptable_ids": [],
+  "duplicate_ids": [
+   "1706.03762"
+  ],
+  "label_source": "hub paper (dev), duplicate expected"
+ },
+ {
+  "id": "inhub-04",
+  "slice": "inhub",
+  "question": "How can a reasoning LLM call web search, code execution and a memory tool during deep research?",
+  "gaps": [
+   "agentic tool use inside LLM reasoning for research tasks"
+  ],
+  "acceptable_ids": [],
+  "duplicate_ids": [
+   "2502.04644"
+  ],
+  "label_source": "hub paper (dev), duplicate expected"
+ },
+ {
+  "id": "inhub-05",
+  "slice": "inhub",
+  "question": "How can LSTMs map an input sequence to an output sequence for machine translation?",
+  "gaps": [
+   "an encoder-decoder LSTM for sequence-to-sequence learning"
+  ],
+  "acceptable_ids": [],
+  "duplicate_ids": [
+   "1409.3215"
+  ],
+  "label_source": "hub paper (dev), duplicate expected"
+ },
+ {
+  "id": "inhub-06",
+  "slice": "inhub",
+  "question": "How can I fine-tune a large model by training only small low-rank update matrices?",
+  "gaps": [
+   "parameter-efficient fine-tuning with low-rank weight updates"
+  ],
+  "acceptable_ids": [],
+  "duplicate_ids": [
+   "2106.09685"
+  ],
+  "label_source": "hub paper (dev), duplicate expected"
+ }
+]
