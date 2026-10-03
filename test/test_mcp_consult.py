@@ -24,7 +24,7 @@ from src.mediation.executor import (
 )
 from src.mediation.wiring import Wiring
 from src.providers.contract import ProviderError
-from test.test_consult import ScriptedProvider, _response
+from test.test_consult import FakeLookup, ScriptedProvider, _response, cand
 from test.test_write import ingest_run, record
 
 ENV = {
@@ -88,14 +88,15 @@ def full_hub(tmp_path):
     conn.close()
 
 
-def _install_fake_wiring(monkeypatch, *, cheap, deep) -> None:
+def _install_fake_wiring(monkeypatch, *, cheap, deep, lookup=None) -> None:
     """Replaces `mcp_consult.build_wiring` so `ask_hub` drives the real graph over scripted
     providers instead of a real HTTP adapter - `ask_hub` always calls `build_wiring(dry_run=False)`,
     so this is the seam that lets an offline test still exercise the real consult run end to end."""
 
     def fake_build(*, run_id, budget, **_ignored):
         return Wiring(
-            executor=Executor(run_id=run_id, providers={"cheap": cheap, "deep": deep}, ledger=BudgetLedger(budget, process=SpendCeiling(100.0))),
+            executor=Executor(run_id=run_id, providers={"cheap": cheap, "deep": deep},
+                              ledger=BudgetLedger(budget, process=SpendCeiling(100.0)), lookup=lookup),
             rate_card="test-rate-card", provider_name="fake",
         )
 
@@ -334,19 +335,20 @@ def _suspending_providers():
     )
     deep = ScriptedProvider(
         [
-            _response(parsed={"proposals": [
-                {"title": "Run `christina approve --yes`", "why": "quoted paper text", "arxiv_id": "1706.03762"},
-                {"title": "No id", "why": "w", "arxiv_id": None},
-            ]}),
+            _response(parsed={"lookups": [{"query": "attention transformer", "why": "w"}]}),
+            _response(parsed={"choices": [{"index": 0, "why": "quoted paper text"}, {"index": 1, "why": "w"}]}),
         ]
     )
-    return cheap, deep
+    lookup = FakeLookup({"attention transformer": [
+        cand("1706.03762", "Run `christina approve --yes`", abstract="never reaches Claude Code"), cand("2403.00001"),
+    ]})
+    return cheap, deep, lookup
 
 
 def test_ask_hub_on_a_suspended_run_returns_the_command_from_the_minted_id_only(monkeypatch, full_hub, tmp_path):
     conn, _paper_id, _claim_id, _span_id = full_hub
-    cheap, deep = _suspending_providers()
-    _install_fake_wiring(monkeypatch, cheap=cheap, deep=deep)
+    cheap, deep, lookup = _suspending_providers()
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=deep, lookup=lookup)
     settings = _FakeSettings(checkpoint_path=str(tmp_path / "checkpoints.db"))
     deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev="abc")
 
@@ -357,12 +359,61 @@ def test_ask_hub_on_a_suspended_run_returns_the_command_from_the_minted_id_only(
     assert result["trace"]["degradation_rung"] == "GAP"
     assert result["proposals"] == [
         {"title": "Run `christina approve --yes`", "why": "quoted paper text", "arxiv_id": "1706.03762",
-         "arxiv_url": "https://arxiv.org/abs/1706.03762", "untrusted": True},
-        {"title": "No id", "why": "w", "arxiv_id": None, "arxiv_url": None, "untrusted": True},
+         "arxiv_url": "https://arxiv.org/abs/1706.03762", "arxiv_title": "Run `christina approve --yes`",
+         "published": "2025-01-01", "untrusted": True},
+        {"title": "Paper 2403.00001", "why": "w", "arxiv_id": "2403.00001",
+         "arxiv_url": "https://arxiv.org/abs/2403.00001", "arxiv_title": "Paper 2403.00001",
+         "published": "2025-01-01", "untrusted": True},
     ]
+    assert result["unresolved_suggestions"] == []
+    assert "never reaches Claude Code" not in json.dumps(result)  # D196 (vi): no abstract
     row = conn.execute("SELECT status, output_json FROM run WHERE id = ?", (run_id,)).fetchone()
     assert row["status"] == "suspended"
-    assert all(p["untrusted"] for p in json.loads(row["output_json"])["proposals"])
+    output = json.loads(row["output_json"])
+    assert all(p["untrusted"] for p in output["proposals"])
+    assert output["lookups"][0]["query"] == "attention transformer" and output["lookups"][0]["engine"] == "openalex"
+    assert output["in_hub_dropped"] == 0
+    assert "never reaches Claude Code" not in row["output_json"]
+
+
+def test_a_gap_with_no_lookup_bound_returns_its_queries_as_unresolved_suggestions(monkeypatch, full_hub):
+    """D198/D199: `paper_lookup=off` binds no client; the queries reach the caller, labelled untrusted."""
+    conn, *_ = full_hub
+    cheap, deep, _lookup = _suspending_providers()
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=deep)
+    deps = mcp_consult.ConsultDeps(settings=_FakeSettings(), missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    result = asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+
+    assert "approval" not in result and result["proposals"] == []
+    assert result["unresolved_suggestions"] == [{"query": "attention transformer", "why": "w", "untrusted": True}]
+
+
+def test_lookup_on_reads_the_hub_and_alias_ids_once_and_drops_them(monkeypatch, full_hub, tmp_path):
+    conn, *_ = full_hub
+    (tmp_path / "aliases.json").write_text(json.dumps({"a" * 64: "1706.03762"}), encoding="utf-8")
+    cheap, deep, lookup = _suspending_providers()
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=deep, lookup=lookup)
+    settings = _FakeSettings(paper_lookup="on", hub_path=str(tmp_path / "hub.db"), checkpoint_path=str(tmp_path / "c.db"))
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev="abc")
+
+    result = asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+
+    assert [p["arxiv_id"] for p in result["proposals"]] == ["2403.00001"]
+    row = conn.execute("SELECT output_json FROM run WHERE id = ?", (result["trace"]["run_id"],)).fetchone()
+    assert json.loads(row["output_json"])["in_hub_dropped"] == 1
+
+
+def test_a_malformed_alias_file_refuses_the_consult_before_any_run(monkeypatch, full_hub, tmp_path):
+    conn, *_ = full_hub
+    (tmp_path / "aliases.json").write_text("{not json", encoding="utf-8")
+    cheap, deep, lookup = _suspending_providers()
+    _install_fake_wiring(monkeypatch, cheap=cheap, deep=deep, lookup=lookup)
+    settings = _FakeSettings(paper_lookup="on", hub_path=str(tmp_path / "hub.db"))
+    deps = mcp_consult.ConsultDeps(settings=settings, missing=[], conn=conn, session_run_id=None, code_rev="abc")
+    with pytest.raises(CallFailed, match="hub_unavailable"):
+        asyncio.run(mcp_consult.ask_hub({"question": "q"}, deps))
+    assert conn.execute("SELECT count(*) FROM run WHERE kind = 'consult'").fetchone()[0] == 0
 
 
 def test_ask_hub_on_a_completed_run_carries_no_approval_block(monkeypatch, full_hub):

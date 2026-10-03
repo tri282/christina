@@ -1,6 +1,7 @@
 """`run_consult`: a compiled, checkpointed LangGraph `StateGraph` - plan -> Send fan-out to workers
--> reduce -> judge -> synthesize | propose | finalize -> finalize -> END, or on proposals -> approve
-(interrupt) -> spawn -> END (design.md §V.2, D112, D116). `thread_id` is the consult's run id (D119).
+-> reduce -> judge -> synthesize | propose -> discover -> pick | finalize -> finalize -> END, or ->
+approve (interrupt) -> spawn -> END (design.md §V.2, D112, D116, D197, D199). `thread_id` is the
+consult's run id (D119).
 
 Read-only against the spine by construction: every model and tool call goes through `executor`, and
 `worker`'s capability set (`src.mediation.executor.CAPABILITIES`) holds no write tool at all.
@@ -11,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -68,6 +69,11 @@ class ConsultState(TypedDict, total=False):
     citations: list[dict[str, Any]]
     proposals: list[dict[str, Any]]
     spawned_ingest_run_ids: list[str]
+    #: D197: `propose`'s queries with each one's outcome, and the code-written lookup results
+    #: (`discover`); `candidates` is what a resume seeds the `arxiv` issued set from (D195 (ii)).
+    lookups: list[dict[str, Any]]
+    candidates: list[dict[str, Any]]
+    lookup_counts: dict[str, int]
 
 
 def _worker_result_to_dict(wr: WorkerResult) -> dict[str, Any]:
@@ -168,10 +174,13 @@ def build_graph(
     fanout_limit: int,
     propose_max_output_tokens: int,
     max_proposals: int,
+    max_lookups: int,
+    hub_arxiv_ids: frozenset[str],
     checkpointer: BaseCheckpointSaver[Any],
     single_pass: bool = False,
     plan_driven: bool = False,
     plan_query_cap: int = 0,
+    propose_mode: Literal["lookup", "memory"] = "lookup",
 ) -> Any:
     """Compile the consult graph. `single_pass` is the eval-only arm (O5): no `plan` call (the raw
     question is the one sub-question) and no `judge` (always synthesize, so never `propose`).
@@ -182,7 +191,9 @@ def build_graph(
     not state - one executor per consult run, same as the earlier plain pipeline. `avail` is the
     deep/cheap outage snapshot `finalize` reads (D113): it starts `configured` and only
     `synthesize_node` ever flips an entry, on a non-fatal failure at call time - the ladder never
-    probes readiness or calls a provider itself.
+    probes readiness or calls a provider itself. `propose_mode="memory"` is the eval-only W4 baseline
+    (P9a-C11, like `plan_driven`): `propose_memory` v1, no lookup, never fetchable. `hub_arxiv_ids` is
+    read once by the caller and dropped from `discover`'s candidates (D195).
     """
     fanout = asyncio.Semaphore(fanout_limit)
 
@@ -260,34 +271,74 @@ def build_graph(
         return "finalize"
 
     async def propose_node(state: ConsultState) -> dict[str, Any]:
-        proposals = await nodes.propose(
+        if propose_mode == "memory":
+            proposals = await nodes.propose_memory(
+                state["question"], state["judge_gaps"], executor,
+                temperature=temperature, max_output_tokens=propose_max_output_tokens, cap=max_proposals,
+            )
+            return {"proposals": proposals}
+        lookups = await nodes.propose(
             state["question"], state["judge_gaps"], executor,
+            temperature=temperature, max_output_tokens=propose_max_output_tokens, cap=max_lookups,
+        )
+        return {"lookups": lookups}
+
+    async def discover_node(state: ConsultState) -> dict[str, Any]:
+        if propose_mode == "memory":
+            return {}
+        candidates, lookups, counts = await nodes.discover(
+            state.get("lookups") or [], executor, hub_ids=hub_arxiv_ids,
+        )
+        return {"candidates": candidates, "lookups": lookups, "lookup_counts": counts}
+
+    async def pick_node(state: ConsultState) -> dict[str, Any]:
+        if propose_mode == "memory":
+            return {}
+        proposals, dropped = await nodes.pick(
+            state["question"], state["judge_gaps"], state.get("candidates") or [], executor,
             temperature=temperature, max_output_tokens=propose_max_output_tokens, cap=max_proposals,
         )
-        return {"proposals": proposals}
+        return {"proposals": proposals, "lookup_counts": (state.get("lookup_counts") or {}) | {"pick_dropped": dropped}}
+
+    def fetchable(state: ConsultState) -> list[str]:
+        """Proposal ids this executor issued under `arxiv` (D195): a lookup result, never model text."""
+        issued = executor.issued_ids.get("arxiv", set())
+        return [p["arxiv_id"] for p in state.get("proposals") or [] if p.get("arxiv_id") in issued]
 
     def route_after_finalize(state: ConsultState) -> str:
-        """Proposals exist only after a successful `propose`, whose ledger was not tripped, so the
-        rung here is `GAP` (§V.3: a `GAP` with proposals suspends at `approve`)."""
-        return "approve" if state.get("proposals") else END
+        """D199: suspend iff >= 1 fetchable proposal, or every lookup failed by transport (after
+        failover) with >= 1 query, so the operator can run the search at approve; else `END`, a
+        `GAP` with unresolved suggestions."""
+        if fetchable(state):
+            return "approve"
+        lookups = state.get("lookups") or []
+        if lookups and all(lookup.get("failed_by") == "transport" for lookup in lookups):
+            return "approve"
+        return END
 
     async def approve_node(state: ConsultState) -> dict[str, Any]:
         """The approval and nothing else (D6, D116): re-run from its start on resume (P3-F1), so it
         writes its `needs_approval` row again on the resume run. The approved set reaches `spawn`
         through the executor (`approved_targets`), never through state."""
-        targets = [p["arxiv_id"] for p in state["proposals"] if p.get("arxiv_id")]
+        # Every proposal id, unfiltered: an id this executor did not issue (a resume not seeded from
+        # `candidates`) is `deny:identity` here, never a spawn (D195 (i)).
+        targets = [p["arxiv_id"] for p in state.get("proposals") or [] if p.get("arxiv_id")]
         await executor.call("approve", "approve", {"targets": targets})
-        interrupt({"proposals": state["proposals"]})
+        interrupt({"proposals": state.get("proposals") or []})
         return {}
 
     async def spawn_node(state: ConsultState) -> dict[str, Any]:
-        """One `ingest.spawn` per checkpointed target (D116): iterates state, never the resume
-        value, so a target outside the checkpointed list is never even asked about."""
+        """One `ingest.spawn` per proposal, then per other checkpointed candidate the
+        operator approved (D116, D195 (v)): iterates state, never the resume value, so a target
+        outside the checkpoint is never even asked about."""
         spawned: list[str] = []
-        for proposal in state["proposals"]:
-            target = proposal.get("arxiv_id")
-            if not target:
-                continue
+        targets = [p["arxiv_id"] for p in state.get("proposals") or [] if p.get("arxiv_id")]
+        approved = executor.approved_targets or frozenset()
+        targets += [
+            c["arxiv_id"] for c in state.get("candidates") or []
+            if c["arxiv_id"] in approved and c["arxiv_id"] not in targets
+        ]
+        for target in targets:
             try:
                 child = await executor.call("spawn", "ingest.spawn", {"target": target})
             except Denied:
@@ -352,6 +403,8 @@ def build_graph(
     graph.add_node("synthesize", synthesize_node)
     graph.add_node("finalize", finalize_node)
     graph.add_node("propose", propose_node)
+    graph.add_node("discover", discover_node)
+    graph.add_node("pick", pick_node)
     graph.add_node("approve", approve_node)
     graph.add_node("spawn", spawn_node)
 
@@ -366,7 +419,9 @@ def build_graph(
         "judge", route_after_judge, {"synthesize": "synthesize", "propose": "propose", "finalize": "finalize"},
     )
     graph.add_edge("synthesize", "finalize")
-    graph.add_edge("propose", "finalize")
+    graph.add_edge("propose", "discover")
+    graph.add_edge("discover", "pick")
+    graph.add_edge("pick", "finalize")
     graph.add_conditional_edges("finalize", route_after_finalize, {"approve": "approve", END: END})
     graph.add_edge("approve", "spawn")
     graph.add_edge("spawn", END)
@@ -386,6 +441,15 @@ async def pending_proposals(app: Any, run_id: str) -> list[dict[str, Any]] | Non
     if not snapshot.interrupts:
         return None
     return list(snapshot.interrupts[0].value["proposals"])
+
+
+async def pending_state(app: Any, run_id: str) -> dict[str, Any] | None:
+    """The checkpointed state of `run_id`'s thread when an interrupt is pending, else None: what
+    `christina approve` reads `proposals`, `candidates` and `lookups` from."""
+    snapshot = await app.aget_state(_thread(run_id))
+    if not snapshot.interrupts:
+        return None
+    return dict(snapshot.values)
 
 
 async def resume_consult(app: Any, run_id: str, approved: list[str]) -> list[str]:
@@ -410,10 +474,13 @@ async def run_consult(
     fanout_limit: int,
     propose_max_output_tokens: int,
     max_proposals: int,
+    max_lookups: int,
+    hub_arxiv_ids: frozenset[str],
     checkpointer: BaseCheckpointSaver[Any],
     single_pass: bool = False,
     plan_driven: bool = False,
     plan_query_cap: int = 0,
+    propose_mode: Literal["lookup", "memory"] = "lookup",
 ) -> ConsultResult:
     if not readiness.hub_readable:
         return ConsultResult(rung="UNAVAILABLE", question=question)
@@ -425,8 +492,9 @@ async def run_consult(
         synthesize_max_output_tokens=synthesize_max_output_tokens,
         worker_max_turns=worker_max_turns, fanout_limit=fanout_limit,
         propose_max_output_tokens=propose_max_output_tokens, max_proposals=max_proposals,
+        max_lookups=max_lookups, hub_arxiv_ids=hub_arxiv_ids,
         checkpointer=checkpointer, single_pass=single_pass, plan_driven=plan_driven,
-        plan_query_cap=plan_query_cap,
+        plan_query_cap=plan_query_cap, propose_mode=propose_mode,
     )
     try:
         final = await app.ainvoke({"question": question}, _thread(executor.run_id))
@@ -449,4 +517,6 @@ async def run_consult(
         judge_verdict=final.get("judge_verdict", ""),
         judge_gaps=final.get("judge_gaps", []),
         suspended=await pending_proposals(app, executor.run_id) is not None,
+        lookups=final.get("lookups", []),
+        lookup_counts=final.get("lookup_counts", {}),
     )

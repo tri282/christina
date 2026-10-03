@@ -15,19 +15,22 @@ def test_every_prompt_loads():
     prompts = load_all()
     assert set(prompts) == {
         "extract", "summarize", "digest", "merge", "plan", "plan_queries", "worker", "judge",
-        "synthesize", "propose", "instruction", "suspect", "screen_question",
+        "synthesize", "propose", "propose_memory", "pick", "instruction", "suspect", "screen_question",
     }
     assert {p.prompt_id: p.tier for p in prompts.values()} == {
         "extract": "deep", "summarize": "cheap", "digest": "deep", "merge": "deep",
         "plan": "cheap", "plan_queries": "cheap", "worker": "cheap", "judge": "cheap",
-        "synthesize": "deep", "propose": "deep", "instruction": "external", "suspect": "cheap",
+        "synthesize": "deep", "propose": "deep", "propose_memory": "deep", "pick": "deep",
+        "instruction": "external", "suspect": "cheap",
         "screen_question": "decide",
     }
 
 
 def test_load_all_scopes_to_one_graph():
     assert set(load_all("ingest")) == {"extract", "summarize", "digest", "merge", "suspect", "screen_question"}
-    assert set(load_all("consult")) == {"plan", "plan_queries", "worker", "judge", "synthesize", "propose"}
+    assert set(load_all("consult")) == {
+        "plan", "plan_queries", "worker", "judge", "synthesize", "propose", "propose_memory", "pick",
+    }
     assert set(load_all("audit")) == set()
 
 
@@ -164,7 +167,7 @@ def test_parse_refuses_a_data_half_that_is_not_only_fences(tmp_path, data_half):
 def test_every_shipped_prompt_keeps_data_placeholders_below_the_separator():
     data_like = {
         "section_text", "spans", "claim_menu", "title", "question", "evidence", "gaps", "sub_question",
-        "text", "span",
+        "text", "span", "candidates",
     }
     for prompt in load_all().values():
         assert not prompt.param_names & data_like, prompt.prompt_id

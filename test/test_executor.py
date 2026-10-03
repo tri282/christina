@@ -448,9 +448,45 @@ def _spawn_executor(tmp_path: Path, *, approved, max_usd=0.06, max_steps=40) -> 
 
 def test_approve_returns_needs_approval_with_a_row_instead_of_raising():
     ex = Executor(run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(1, 1.0, 1, None), process=SpendCeiling(100.0)))
+    ex.issued_ids["arxiv"] = {"1706.03762"}
     decision = asyncio.run(ex.call("approve", "approve", {"targets": ["1706.03762"]}))
     assert decision.decision == "needs_approval"
     assert [(s.node, s.tool, s.decision) for s in ex.steps] == [("approve", "approve", "needs_approval")]
+
+
+def test_approve_of_an_unissued_arxiv_id_is_denied_identity():
+    """D195 (i): `approve` carries state, so a target no lookup issued denies the whole call."""
+    ex = Executor(run_id="r", providers={}, ledger=BudgetLedger(TrajectoryBudget(1, 1.0, 1, None), process=SpendCeiling(100.0)))
+    ex.issued_ids["arxiv"] = {"1706.03762"}
+    with pytest.raises(Denied) as exc_info:
+        asyncio.run(ex.call("approve", "approve", {"targets": ["1706.03762", "2403.00001"]}))
+    assert exc_info.value.decision.decision == "deny:identity"
+    assert "approve" in ex.nodes_with_state
+
+
+@pytest.mark.parametrize("args", [
+    {"query": "attention", "page": 2},  # a page with no pinned engine
+    {"query": "attention", "engine": "arxiv", "sort": "cited_by_count:desc"},  # sort off OpenAlex
+    {"query": "attention", "engine": "openalex", "sort": "publication_date:desc"},  # not the constant
+    {"query": "attention", "engine": "openalex", "page": 1},  # page 1 is the unpinned call
+    {"query": "attention", "engine": "bing"},
+])
+def test_lookup_paging_args_are_refused_before_any_client_call(args):
+    client = FakeLookup(result=ANSWER)
+    ex = _lookup_executor(client)
+    with pytest.raises(Denied) as exc_info:
+        asyncio.run(ex.call("approve.lookup", "paper.lookup", args))
+    assert exc_info.value.decision.decision.startswith("deny:schema")
+    assert client.calls == []
+
+
+def test_a_page_request_reaches_the_client_pinned_and_rows_its_parameters():
+    client = FakeLookup(result=ANSWER)
+    ex = _lookup_executor(client)
+    args = {"query": "attention", "engine": "openalex", "page": 2, "sort": "cited_by_count:desc"}
+    asyncio.run(ex.call("approve.lookup", "paper.lookup", args))
+    assert client.calls == [("lookup", "attention", ("engine", "openalex"), ("page", 2), ("sort", "cited_by_count:desc"))]
+    assert ex.steps[-1].args_json == '{"engine":"openalex","page":2,"query":"attention","sort":"cited_by_count:desc"}'
 
 
 def test_an_approved_spawn_launches_the_child_with_the_ceilings_and_both_ids(tmp_path):
@@ -516,8 +552,8 @@ class FakeLookup:
         self.calls: list[tuple[str, ...]] = []
         self._result, self._fail, self._enriched = result, fail, enriched
 
-    async def lookup(self, query: str) -> LookupResult:
-        self.calls.append(("lookup", query))
+    async def lookup(self, query: str, **paging) -> LookupResult:
+        self.calls.append(("lookup", query, *sorted(paging.items())))
         if self._fail is not None:
             raise self._fail
         assert self._result is not None

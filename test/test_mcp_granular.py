@@ -203,12 +203,17 @@ def test_import_boundary_mcp_reaches_the_spine_only_through_the_executor():
     it opens and closes its own `kind='consult'` run, so `src/mcp/` gains a narrow, explicit
     trace-write path (`src.hub.runs`, `src.hub.models`) - the same functions `src/cli.py` already
     calls directly for `ingest`/`serve`. `src.hub.write` (the spine) stays forbidden here, and
-    `test_import_boundaries.py` asserts that globally."""
+    `test_import_boundaries.py` asserts that globally. The one read is the hub's own arXiv id set,
+    read once before a consult's graph is built (D195, 9l step 4)."""
     allowed_hub_imports = {"src.hub.runs", "src.hub.models"}
+    allowed_reads = {"AliasError", "hub_arxiv_ids"}
     for path in Path("src/mcp").rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("src.hub"):
+                if node.module == "src.hub.read" and path.name == "consult.py":
+                    assert {a.name for a in node.names} <= allowed_reads, f"{path} imports {node.module}"
+                    continue
                 assert node.module in allowed_hub_imports, f"{path} imports {node.module}"
 
 

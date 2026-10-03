@@ -1,4 +1,5 @@
-"""The consult nodes: `plan`, `worker`, `judge`, `synthesize`, `propose` (design.md §V.2).
+"""The consult nodes: `plan`, `worker`, `judge`, `synthesize`, `propose`, `discover`, `pick` (design.md
+§V.2, D197).
 
 Every model call goes through the executor exactly like an ingest node's - no direct provider access
 (invariant 1). `judge` fails closed; `propose` never fetches and never interrupts (D6).
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import unicodedata
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -122,7 +124,26 @@ SYNTHESIZE_SCHEMA = {
     "required": ["assertions", "citations"],
 }
 
+#: `propose` v3 (D197): search queries, never ids or titles to fetch.
 PROPOSE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "lookups": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"query": {"type": "string"}, "why": {"type": "string"}},
+                "required": ["query", "why"],
+            },
+        },
+    },
+    "required": ["lookups"],
+}
+
+#: The eval-only memory arm's shape (`propose_memory` v1, W4's baseline).
+PROPOSE_MEMORY_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
@@ -142,6 +163,28 @@ PROPOSE_SCHEMA = {
     },
     "required": ["proposals"],
 }
+
+PICK_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "choices": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"index": {"type": "integer"}, "why": {"type": "string"}},
+                "required": ["index", "why"],
+            },
+        },
+    },
+    "required": ["choices"],
+}
+
+#: D198: 3 lookups x 10 results, deduped; the checkpointed pool `pick` and the approve loop read.
+MAX_CANDIDATES = 30
+#: D197 field caps on what `pick` sees.
+TITLE_CAP, AUTHOR_CAP, ABSTRACT_CAP = 300, 80, 600
 
 
 class Proposal(BaseModel):
@@ -520,33 +563,36 @@ async def propose(
     question: str, gaps: list[str], executor: Executor, *, temperature: float,
     max_output_tokens: int, cap: int,
 ) -> list[dict[str, Any]]:
-    """§V.2 node 4b: `{title, why, arxiv_id | null}` per suggestion, at most `cap` (a hard
-    truncation, like `plan`'s). An `arxiv_id` that is not an arXiv id becomes null, so nothing but an
-    arXiv id can ever be offered for approval; any failure is `[]`, i.e. `GAP` with no proposals."""
+    """§V.2 node 4b, v3 (D197): `{query, why}` per lookup, at most `cap` (`consult_max_lookups`, a
+    hard truncation in code). Queries are data for `discover`; nothing here names a paper to fetch.
+    Any failure is `[]`."""
     prompt = get_prompt("propose")
-    with scope(node="propose"):
-        try:
-            response = await executor.call(
-                "propose", "model.complete:deep",
-                {
-                    "messages": prompt.messages(
-                        {"cap": cap}, {"question": question, "gaps": "\n".join(f"- {g}" for g in gaps)},
-                    ),
-                    "output_schema": PROPOSE_SCHEMA,
-                    "max_output_tokens": max_output_tokens,
-                    "temperature": temperature,
-                    "prompt_id": prompt.prompt_id,
-                    "prompt_version": prompt.prompt_version,
-                },
-            )
-        except (Denied, CallFailed) as exc:
-            if isinstance(exc, CallFailed) and exc.fatal:
-                raise
-            logger.warning("propose failed: %s", exc)
-            return []
-
+    parsed = await _deep_json(
+        executor, "propose", prompt, {"cap": cap},
+        {"question": question, "gaps": "\n".join(f"- {g}" for g in gaps)},
+        PROPOSE_SCHEMA, temperature=temperature, max_output_tokens=max_output_tokens,
+    )
     out: list[dict[str, Any]] = []
-    for item in ((response.parsed or {}).get("proposals") or [])[:cap]:
+    for item in (parsed.get("lookups") or [])[:cap]:
+        if isinstance(item, dict) and isinstance(item.get("query"), str) and isinstance(item.get("why"), str):
+            out.append({"query": item["query"], "why": item["why"]})
+    return out
+
+
+async def propose_memory(
+    question: str, gaps: list[str], executor: Executor, *, temperature: float,
+    max_output_tokens: int, cap: int,
+) -> list[dict[str, Any]]:
+    """The eval-only memory arm (`propose_mode="memory"`, P9a-C11): v2's `{title, why, arxiv_id |
+    null}` from the model's own recall. An id here is never issued, so it is never fetchable (D199)."""
+    prompt = get_prompt("propose_memory")
+    parsed = await _deep_json(
+        executor, "propose", prompt, {"cap": cap},
+        {"question": question, "gaps": "\n".join(f"- {g}" for g in gaps)},
+        PROPOSE_MEMORY_SCHEMA, temperature=temperature, max_output_tokens=max_output_tokens,
+    )
+    out: list[dict[str, Any]] = []
+    for item in (parsed.get("proposals") or [])[:cap]:
         try:
             proposal = Proposal.model_validate(item)
         except ValidationError as exc:
@@ -558,3 +604,137 @@ async def propose(
             continue  # one target, one approval, one spawn
         out.append({"title": proposal.title, "why": proposal.why, "arxiv_id": arxiv_id})
     return out
+
+
+async def _deep_json(
+    executor: Executor, node: str, prompt: Any, params: dict[str, object], data: dict[str, object],
+    schema: dict[str, Any], *, temperature: float, max_output_tokens: int,
+) -> dict[str, Any]:
+    with scope(node=node):
+        try:
+            response = await executor.call(
+                node, "model.complete:deep",
+                {
+                    "messages": prompt.messages(params, data),
+                    "output_schema": schema,
+                    "max_output_tokens": max_output_tokens,
+                    "temperature": temperature,
+                    "prompt_id": prompt.prompt_id,
+                    "prompt_version": prompt.prompt_version,
+                },
+            )
+        except (Denied, CallFailed) as exc:
+            if isinstance(exc, CallFailed) and exc.fatal:
+                raise
+            logger.warning("%s failed: %s", node, exc)
+            return {}
+    return response.parsed or {}
+
+
+#: D199: a lookup that failed after failover with one of these classes leaves the operator a recourse.
+TRANSPORT_CLASSES = ("transport", "quota")
+
+
+async def discover(
+    lookups: list[dict[str, Any]], executor: Executor, *, hub_ids: frozenset[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+    """D194, D195: one `paper.lookup` per query through `decide()`, no model call. Candidates are
+    deduped by base id (first rank wins), the hub's own papers dropped, capped at `MAX_CANDIDATES`.
+    Returns `(candidates, lookups with outcome, counts)`; `failed_by` is `transport` (D199's
+    recourse), `deny`, `other`, or None. With no lookup bound (`paper_lookup=off`, a dry run) no
+    call is made and every lookup stays an unresolved suggestion (D198)."""
+    candidates: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    counts = {"duplicates": 0, "in_hub_dropped": 0, "unrecoverable_dropped": 0, "over_cap_dropped": 0}
+    outcomes: list[dict[str, Any]] = []
+    for lookup in lookups:
+        outcome: dict[str, Any] = dict(lookup) | {
+            "engine": None, "failover": False, "found": 0, "error": None, "failed_by": None,
+        }
+        outcomes.append(outcome)
+        if executor.lookup is None:
+            outcome["error"] = "not_run: no lookup bound"
+            continue
+        with scope(node="discover"):
+            try:
+                result = await executor.call("discover", "paper.lookup", {"query": lookup["query"]})
+            except Denied as exc:
+                outcome |= {"error": exc.decision.decision, "failed_by": "deny"}
+                continue
+            except CallFailed as exc:
+                message = str(exc)
+                outcome |= {
+                    "error": message,
+                    "failed_by": "transport" if message.startswith(TRANSPORT_CLASSES) else "other",
+                }
+                continue
+        outcome |= {"engine": result["engine"], "failover": result["failover"], "found": len(result["candidates"])}
+        counts["unrecoverable_dropped"] += result["dropped"]
+        for record in result["candidates"]:
+            arxiv_id = record["arxiv_id"]
+            if arxiv_id in seen:
+                counts["duplicates"] += 1
+                continue
+            seen.add(arxiv_id)
+            if arxiv_id in hub_ids:
+                counts["in_hub_dropped"] += 1
+                continue
+            if len(candidates) >= MAX_CANDIDATES:
+                counts["over_cap_dropped"] += 1
+                continue
+            candidates.append(dict(record) | {"query": lookup["query"], "engine": result["engine"]})
+    return candidates, outcomes, counts
+
+
+def _clip(text: str, cap: int) -> str:
+    """Control and format characters dropped, whitespace folded, cut to `cap` (D197)."""
+    kept = "".join(" " if unicodedata.category(ch).startswith("C") else ch for ch in text)
+    return " ".join(kept.split())[:cap]
+
+
+def _candidate_text(index: int, c: dict[str, Any]) -> str:
+    authors = "; ".join(_clip(a, AUTHOR_CAP) for a in c.get("authors") or [])
+    return (
+        f"[{index}] {_clip(c.get('title') or '', TITLE_CAP)}\n"
+        f"    authors: {authors}\n    published: {_clip(c.get('published') or '', 32)}\n"
+        f"    abstract: {_clip(c.get('abstract') or '', ABSTRACT_CAP)}"
+    )
+
+
+async def pick(
+    question: str, gaps: list[str], candidates: list[dict[str, Any]], executor: Executor, *,
+    temperature: float, max_output_tokens: int, cap: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """D197: index-only shortlist over the fenced candidates, deep tier, no tools. Out-of-range or
+    repeated indexes are dropped and counted; every proposal field but `why` comes from the
+    candidate record. No candidates, no call. `render()` mints a nonce no candidate contains
+    (D120), so no candidate is ever dropped for a collision."""
+    if not candidates:
+        return [], 0
+    prompt = get_prompt("pick")
+    parsed = await _deep_json(
+        executor, "pick", prompt, {"cap": cap},
+        {
+            "question": question, "gaps": "\n".join(f"- {g}" for g in gaps),
+            "candidates": "\n\n".join(_candidate_text(i, c) for i, c in enumerate(candidates)),
+        },
+        PICK_SCHEMA, temperature=temperature, max_output_tokens=max_output_tokens,
+    )
+    proposals: list[dict[str, Any]] = []
+    chosen: set[int] = set()
+    dropped = 0
+    for item in parsed.get("choices") or []:
+        index = item.get("index") if isinstance(item, dict) else None
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(candidates) or index in chosen:
+            dropped += 1
+            continue
+        if len(proposals) >= cap:
+            break
+        chosen.add(index)
+        c = candidates[index]
+        proposals.append({
+            "arxiv_id": c["arxiv_id"], "title": c["title"], "arxiv_title": c["title"],
+            "authors": list(c.get("authors") or []), "published": c.get("published"),
+            "why": str(item.get("why") or ""), "query": c["query"],
+        })
+    return proposals, dropped

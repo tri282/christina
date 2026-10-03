@@ -100,3 +100,6 @@ class ConsultResult:
     judge_gaps: list[str] = field(default_factory=list)
     #: The run stopped at `approve` with an interrupt pending (D115).
     suspended: bool = False
+    #: `propose`'s queries with their outcomes, and `discover`/`pick`'s counts (D197, D199).
+    lookups: list[dict[str, Any]] = field(default_factory=list)
+    lookup_counts: dict[str, int] = field(default_factory=dict)

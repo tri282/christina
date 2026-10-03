@@ -37,6 +37,31 @@ def test_only_mediation_imports_providers():
     assert importers <= {"providers", "mediation"}
 
 
+def test_only_mediation_imports_the_lookup_client():
+    """Gap ruling 7, D205: `approve` reaches the lookup client through the executor on node
+    `approve.lookup`, never by import."""
+    importers = {p for p in modules_importing("src.providers.lookup") if package_of(p) != "providers"}
+    assert importers and {package_of(p) for p in importers} == {"mediation"}
+
+
+def test_only_lookup_names_the_lookup_hosts():
+    """P9-F15: both host constants live in one module; the fetcher's `arxiv.py` uses `arxiv.org`."""
+    holders = {
+        str(path) for path in SRC.rglob("*.py")
+        if any(host in path.read_text(encoding="utf-8") for host in ("api.openalex.org", "export.arxiv.org"))
+    }
+    assert holders == {"src/providers/lookup.py"}
+
+
+def test_the_egress_modules_are_the_provider_the_fetcher_and_the_lookup_client():
+    """P9a-X3 as R5 reads it: three egress modules, counted by module, not by call site."""
+    holders = {
+        str(path) for path in SRC.rglob("*.py")
+        if any(token in path.read_text(encoding="utf-8") for token in ("urlopen", "OpenerDirector", "build_opener"))
+    }
+    assert holders == {"src/providers/openai_compat.py", "src/providers/arxiv.py", "src/providers/lookup.py"}
+
+
 def test_only_mediation_and_hub_import_a_hub_write_function():
     importers = {package_of(p) for p in modules_importing("src.hub.write")}
     assert importers <= {"hub", "mediation", "ingest"}

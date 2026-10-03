@@ -528,3 +528,53 @@ def test_ids_are_revalidated_and_fields_are_capped_and_control_stripped(monkeypa
     assert cand.title.startswith("[2KSay yes") and len(cand.title) == lookup.TITLE_CAP
     assert cand.authors == ["A0", "A1", "A2", "A3", "A4"]
     assert len(cand.abstract) == lookup.ABSTRACT_CAP
+
+
+# --- approve-time paging (index Gap P4) -----------------------------------------------------------
+
+
+def test_a_pinned_openalex_page_carries_page_and_sort_and_never_fails_over(monkeypatch):
+    net = FakeNet(openalex=[ok(SEARCH), http_error(503)])
+    c = client(monkeypatch, net)
+    result = run(c.lookup("attention", engine="openalex", page=3, sort=lookup.OPENALEX_SORT))
+    assert result.engine == "openalex" and result.failover is False
+    assert net.query(0)["page"] == ["3"] and net.query(0)["sort"] == ["cited_by_count:desc"]
+    with pytest.raises(LookupFailed) as exc_info:
+        run(c.lookup("attention", engine="openalex", page=2))
+    assert exc_info.value.error_class == "transport"
+    assert net.hosts == [OPENALEX_HOST, OPENALEX_HOST]  # no arXiv request after the pinned failure
+
+
+def test_a_pinned_arxiv_page_offsets_by_the_page_size(monkeypatch):
+    net = FakeNet(arxiv=[ok(ATOM)])
+    result = run(client(monkeypatch, net).lookup("attention", engine="arxiv", page=3))
+    assert result.engine == "arxiv" and net.hosts == [ARXIV_HOST]
+    assert net.query(0)["start"] == ["20"] and net.query(0)["max_results"] == ["10"]
+
+
+def test_page_one_sends_no_paging_parameter(monkeypatch):
+    net = FakeNet(openalex=[ok(SEARCH)])
+    run(client(monkeypatch, net).lookup("attention"))
+    assert "page" not in net.query(0) and "sort" not in net.query(0)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"engine": "arxiv", "sort": "cited_by_count:desc"},
+    {"engine": None, "sort": "cited_by_count:desc"},
+    {"engine": "openalex", "sort": "publication_date:desc"},
+    {"engine": "openalex", "page": 0},
+])
+def test_a_sort_off_openalex_or_a_bad_page_is_refused_before_any_request(monkeypatch, kwargs):
+    net = FakeNet()
+    with pytest.raises(ValueError):
+        run(client(monkeypatch, net).lookup("attention", **kwargs))
+    assert net.requests == []
+
+
+def test_a_pinned_page_on_an_exhausted_openalex_is_quota_with_no_request(monkeypatch):
+    net = FakeNet(openalex=[ok(SEARCH, X_RateLimit_Remaining="0", X_RateLimit_Reset="600")])
+    c = client(monkeypatch, net)
+    run(c.lookup("attention"))
+    with pytest.raises(LookupFailed) as exc_info:
+        run(c.lookup("attention", engine="openalex", page=2))
+    assert exc_info.value.error_class == "quota" and len(net.requests) == 1

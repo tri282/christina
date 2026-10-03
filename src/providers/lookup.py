@@ -48,6 +48,8 @@ RPM: dict[str, int] = {OPENALEX_HOST: 60, ARXIV_HOST: 20}
 #: arXiv search form F-A, chosen by the pre-registered form probe (P9-F13 addendum 2).
 ARXIV_SEARCH_FORM = 'ti:"{query}"'
 ARXIV_SORT = "relevance"
+#: The approve loop's `s` (index Gap P4): OpenAlex only. Vendor parameter, not probed (P9-F13 has none).
+OPENALEX_SORT = "cited_by_count:desc"
 
 TITLE_CAP, AUTHOR_CAP, ABSTRACT_CAP, MAX_AUTHORS = 300, 80, 600, 5
 INSTITUTION_CAP, MAX_INSTITUTIONS = 120, 5
@@ -135,7 +137,9 @@ class EnrichResult:
 
 
 class LookupClient(Protocol):
-    async def lookup(self, query: str) -> LookupResult: ...
+    async def lookup(
+        self, query: str, *, engine: Engine | None = None, page: int = 1, sort: str | None = None,
+    ) -> LookupResult: ...
 
     async def by_id(self, arxiv_id: str) -> Candidate | None: ...
 
@@ -399,8 +403,14 @@ class HttpLookupClient:
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], Awaitable[None]] = field(default=asyncio.sleep)
 
-    async def lookup(self, query: str) -> LookupResult:
+    async def lookup(
+        self, query: str, *, engine: Engine | None = None, page: int = 1, sort: str | None = None,
+    ) -> LookupResult:
+        """`engine` pins a page or sort request to the engine that answered the first page, with no
+        failover (index Gap P4); `sort` is OpenAlex only."""
         check_query(query)
+        if page < 1 or (sort is not None and (sort != OPENALEX_SORT or engine != "openalex")):
+            raise ValueError("page >= 1; sort is OPENALEX_SORT on a pinned OpenAlex request")
         if re.fullmatch(_ID, query) is not None:
             # A bare id is resolved, not searched (ruling 2 on the D204 addendum).
             started = self.clock()
@@ -412,6 +422,12 @@ class HttpLookupClient:
             return LookupResult(
                 [found] if found else [], "arxiv", False, 0, [Attempt(ARXIV_HOST, _ms(self.clock() - started))],
             )
+        if engine is not None:
+            if engine == "openalex" and self.clock() < _EXHAUSTED_UNTIL.get(OPENALEX_HOST, -math.inf):
+                exhausted = LookupFailed("quota", f"{OPENALEX_HOST} exhausted; no request made", host=OPENALEX_HOST)
+                exhausted.attempts = [Attempt(OPENALEX_HOST, 0.0, str(exhausted))]
+                raise exhausted
+            return await self._search(engine, query, failover=False, page=page, sort=sort)
         if self.engine == "openalex" and self.clock() < _EXHAUSTED_UNTIL.get(OPENALEX_HOST, -math.inf):
             # Exhausted by an earlier `Remaining: 0`: no OpenAlex request until its reset.
             if not self.failover:
@@ -432,10 +448,17 @@ class HttpLookupClient:
             raise
         return dataclasses.replace(result, attempts=failed + result.attempts)
 
-    async def _search(self, engine: Engine, query: str, *, failover: bool, reason: str | None = None) -> LookupResult:
+    async def _search(
+        self, engine: Engine, query: str, *, failover: bool, reason: str | None = None, page: int = 1,
+        sort: str | None = None,
+    ) -> LookupResult:
         if engine == "openalex":
             host, path = OPENALEX_HOST, OPENALEX_SEARCH_PATH
             params: dict[str, str | int] = {"search": query, "per-page": self.results_per_query}
+            if page > 1:
+                params["page"] = page
+            if sort is not None:
+                params["sort"] = sort
             parse = _oa_candidates
         else:
             host, path = ARXIV_HOST, ARXIV_PATH
@@ -443,6 +466,8 @@ class HttpLookupClient:
                 "search_query": ARXIV_SEARCH_FORM.format(query=query.replace('"', " ")),
                 "sortBy": ARXIV_SORT, "max_results": self.results_per_query,
             }
+            if page > 1:
+                params["start"] = (page - 1) * self.results_per_query
             parse = _atom_candidates
         started = self.clock()
         try:

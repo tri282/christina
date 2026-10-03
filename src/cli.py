@@ -20,13 +20,14 @@ import signal
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from src.consult.graph import build_graph, pending_proposals, resume_consult
+from src.consult.graph import build_graph, pending_state, resume_consult
 from src.hub import db as hub_db
 from src.hub.audit import audit_paper
 from src.hub.db import (
@@ -40,6 +41,7 @@ from src.hub.db import (
 )
 from src.hub.embed import embed_missing
 from src.hub.models import RunStep
+from src.hub.read import AliasError, hub_arxiv_ids
 from src.hub.retriever import Fts5Retriever
 from src.hub.runs import (
     append_steps,
@@ -67,7 +69,9 @@ from src.mcp.server import serve as mcp_serve
 from src.mediation.budget import BudgetLedger, SpendCeiling, TrajectoryBudget
 from src.mediation.executor import (
     DEFAULT_SCHEMAS,
+    OPENALEX_SORT,
     CallFailed,
+    Denied,
     Executor,
     SpawnConfig,
     launch_detached,
@@ -718,37 +722,37 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
         rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
     )
     assert executor.retriever is not None
+    hub_ids: frozenset[str] = frozenset()
+    if settings.paper_lookup == "on":
+        try:
+            hub_ids = hub_arxiv_ids(conn, Path(settings.hub_path).parent / "aliases.json")
+        except AliasError as exc:
+            logger.error("aliases_malformed: %s", exc)
+            return 2
     if not set_run_status(conn, run_id, "approving", expect="suspended"):
         logger.error("nothing_pending: %s was taken by another approval", run_id)
         return 2
 
     try:
-        proposals = asyncio.run(
-            _with_consult_graph(settings, executor, plan_driven, lambda app: pending_proposals(app, run_id))
+        state = asyncio.run(
+            _with_consult_graph(settings, executor, plan_driven, lambda app: pending_state(app, run_id))
         )
     except Exception:
         # D118: a checkpoint the current graph cannot restore is refused, not repaired.
         logger.exception("nothing_pending: the checkpoint of %s cannot be restored by this code", run_id)
         set_run_status(conn, run_id, "suspended")
         return 2
-    if proposals is None:
+    if state is None:
         logger.error("nothing_pending: no interrupt on thread %s", run_id)
         set_run_status(conn, run_id, "rejected")
         return 2
 
-    try:
-        approved = _ask(proposals)
-    except (EOFError, KeyboardInterrupt):
-        set_run_status(conn, run_id, "suspended")
-        print("\naborted before resuming: nothing approved, the consult is still suspended")
-        return 1
-    executor.approved_targets = frozenset(approved)
-    # The wall clock starts at the resume, not while the operator was reading.
-    executor.ledger = BudgetLedger(budget, process=spend_ceiling(settings.process_max_usd))
-
     status = "failed"
     spawned: list[str] = []
+    approved: list[str] = []
     with scope(run_id=resume_id):
+        # D196 (a): the resume run starts before the prompt, so approve-time lookups and enrichment
+        # leave rows even when the operator aborts.
         start_run(
             conn, run_id=resume_id, kind="consult", target=row["target"],
             config_version=mode_config_version(settings, mode), prompt_set_version=prompt_set_version("consult"),
@@ -760,6 +764,34 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
             append_steps(conn, [step])
 
         executor.on_step = persist_step
+        proposals = list(state.get("proposals") or [])
+        if "candidates" not in state:
+            print(f"\n{len(proposals)} proposal(s) from a consult made before lookup existed (D195):")
+            for proposal in proposals:
+                print(f"  title (model, untrusted): {safe_display(proposal.get('title') or '', TITLE_MAX)}")
+                print("    not fetchable: not verified by lookup")
+            finish_run(conn, resume_id, status="rejected", totals=totals_from_steps(executor.steps), partial=False,
+                       output_json=json.dumps({"not_verified_by_lookup": True}))
+            set_run_status(conn, run_id, "rejected")
+            return 0
+
+        # D195 (ii): only the code-written lookup results, never `proposals`, never `run.issued_ids`.
+        executor.issued_ids["arxiv"] = {c["arxiv_id"] for c in state["candidates"]}
+        loop = _ApproveLoop(
+            executor, budget=budget, ceiling=spend_ceiling(settings.process_max_usd),
+            hub_ids=hub_ids, state=state,
+        )
+        try:
+            approved = loop.run()
+        except (EOFError, KeyboardInterrupt):
+            finish_run(conn, resume_id, status="rejected", totals=totals_from_steps(executor.steps), partial=False,
+                       output_json=json.dumps(loop.log | {"aborted": True}))
+            set_run_status(conn, run_id, "suspended")
+            print("\naborted before resuming: nothing approved, the consult is still suspended")
+            return 1
+        executor.approved_targets = frozenset(approved)
+        # The wall clock starts at the resume, not while the operator was reading.
+        executor.ledger = BudgetLedger(budget, process=spend_ceiling(settings.process_max_usd))
         try:
             spawned = asyncio.run(
                 _with_consult_graph(
@@ -771,7 +803,8 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
             # The consult row stays `approving`: a crash after the CAS is reset by hand (D117).
             logger.exception("resume of %s failed", run_id)
         finally:
-            finish_run(conn, resume_id, status=status, totals=totals_from_steps(executor.steps), partial=False)
+            finish_run(conn, resume_id, status=status, totals=totals_from_steps(executor.steps), partial=False,
+                       output_json=json.dumps(loop.log))
     if status == "failed":
         return 1
 
@@ -784,7 +817,10 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
 
 async def _with_consult_graph(settings: Settings, executor: Executor, plan_driven: bool, use: Any) -> Any:
     async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_path) as saver:
-        app = build_graph(executor, checkpointer=saver, plan_driven=plan_driven, **graph_knobs(settings))
+        # A resume starts at `approve`; `discover` never runs here, so no hub id set is read for it.
+        app = build_graph(
+            executor, checkpointer=saver, plan_driven=plan_driven, hub_arxiv_ids=frozenset(), **graph_knobs(settings),
+        )
         return await use(app)
 
 
@@ -808,23 +844,199 @@ def safe_display(text: str, max_len: int, *, gutter: str | None = None) -> str:
     return out if gutter is None else gutter + out.replace("\n", "\n" + gutter)
 
 
-def _ask(proposals: list[dict[str, Any]]) -> list[str]:
-    """y/n per fetchable proposal, over the checkpointed list only (D115). Model text is printed
-    through single-line `safe_display`, so it can neither rewrite the terminal nor forge a line."""
-    print(f"\n{len(proposals)} proposal(s). Title and reason are model text over paper content: "
-          "quoted, untrusted.")
+def _ask(
+    proposals: list[dict[str, Any]], describe: Callable[[dict[str, Any]], list[str]] | None = None,
+) -> list[str]:
+    """y/n per fetchable proposal, over the checkpointed list only (D115). Untrusted text is printed
+    through single-line `safe_display`, so it can neither rewrite the terminal nor forge a line; each
+    field names its source (D196 (ii)). `describe` adds approve-time lines (enrichment) per proposal."""
+    print(f"\n{len(proposals)} proposal(s). Titles, authors and abstracts are author text, reasons model "
+          "text: quoted, untrusted.")
     approved: list[str] = []
     for i, proposal in enumerate(proposals, start=1):
         arxiv_id = proposal.get("arxiv_id")
-        print(f"\n[{i}] title (untrusted): {safe_display(proposal['title'], TITLE_MAX)}")
-        print(f"    why   (untrusted): {safe_display(proposal['why'], REASON_MAX)}")
+        source = "arxiv" if proposal.get("arxiv_title") else "model"
+        print(f"\n[{i}] title (untrusted): {safe_display(proposal['title'], TITLE_MAX)}  [{source}]")
+        print(f"    why   (untrusted): {safe_display(proposal['why'], REASON_MAX)}  [model]")
         if not arxiv_id or not is_arxiv_target(arxiv_id):
             print("    not fetchable: no arXiv id")
             continue
+        if proposal.get("authors"):
+            print(f"    authors (untrusted): {safe_display('; '.join(proposal['authors']), REASON_MAX)}  [arxiv]")
+        if proposal.get("published"):
+            print(f"    published: {safe_display(proposal['published'], LOCATOR_MAX)}  [arxiv]")
+        if proposal.get("query"):
+            print(f"    found by query (untrusted): {safe_display(proposal['query'], LOCATOR_MAX * 2)}  [model]")
+        for line in describe(proposal) if describe is not None else []:
+            print(line)
         print(f"    target: arxiv:{arxiv_id}  https://arxiv.org/abs/{arxiv_id}")
         if _yes(f"    fetch and ingest arxiv:{arxiv_id}? [y/n] "):
             approved.append(arxiv_id)
     return approved
+
+
+APPROVE_KEYS = "    [a] all candidates  [n] next page  [q] new query  [s] sort by citations  [c<k>|f<k>] pick  [d] done: "
+
+
+class _ApproveLoop:
+    """The approve loop (D196 (iv), D195 (v)): the shortlist with enrichment, then `a`/`n`/`q`/`s` over
+    the same lookup client on node `approve.lookup`. A pick among the checkpointed candidates (`c<k>`)
+    is approved and spawned by the resume; a pick among approve-time finds (`f<k>`) is printed as a
+    `christina ingest` command, never spawned. `log` is the resume run's `output_json` (D201 (iv))."""
+
+    def __init__(
+        self, executor: Executor, *, budget: TrajectoryBudget, ceiling: SpendCeiling, hub_ids: frozenset[str],
+        state: dict[str, Any],
+    ) -> None:
+        self.executor, self.budget, self.ceiling, self.hub_ids = executor, budget, ceiling, hub_ids
+        self.proposals: list[dict[str, Any]] = list(state.get("proposals") or [])
+        self.candidates: list[dict[str, Any]] = list(state["candidates"])
+        self.lookups: list[dict[str, Any]] = list(state.get("lookups") or [])
+        self.finds: list[dict[str, Any]] = []
+        answered = next((lk for lk in self.lookups if lk.get("engine")), None)
+        #: The list `n`/`s` act on: the last answered query, pinned to the engine that answered (P4).
+        self.current: dict[str, Any] | None = (
+            {"query": answered["query"], "engine": answered["engine"], "page": 1, "sort": None} if answered else None
+        )
+        self.approved: list[str] = []
+        self.log: dict[str, Any] = {
+            "shortlist": [p["arxiv_id"] for p in self.proposals], "candidates_seen": [], "operator_picks": [],
+            "operator_finds": [], "actions": [],
+        }
+
+    def run(self) -> list[str]:
+        self._seen(p["arxiv_id"] for p in self.proposals)
+        self.approved = _ask(self.proposals, self._enrich)
+        self.log["operator_picks"] += self.approved
+        if self.lookups:
+            print("\nThe consult's queries (model text, untrusted):")
+            for k, lk in enumerate(self.lookups, start=1):
+                outcome = f"{lk['found']} found on {lk['engine']}" if lk.get("engine") else f"failed: {lk.get('error')}"
+                print(f"  {k}. {safe_display(lk['query'], LOCATOR_MAX * 2)}  ({safe_display(outcome, REASON_MAX)})")
+        print(f"\n{len(self.candidates)} checkpointed candidate(s); `a` lists them.")
+        while True:
+            key = input(APPROVE_KEYS).strip().lower()
+            if key == "d":
+                return self.approved
+            if key == "a":
+                self._list_all()
+            elif key == "n":
+                self._next_page()
+            elif key == "q":
+                self._query()
+            elif key == "s":
+                self._sort()
+            elif key[:1] in ("c", "f") and key[1:].isdigit():
+                self._pick(key[0], int(key[1:]))
+
+    def _call(self, tool: str, args: dict[str, Any]) -> Any:
+        # Operator reading time is never charged (P3-F7): each operator-initiated call gets a fresh
+        # ledger under the consult's ceilings and the process ceiling.
+        self.executor.ledger = BudgetLedger(self.budget, process=self.ceiling)
+        return asyncio.run(self.executor.call("approve.lookup", tool, args))
+
+    def _seen(self, ids: Any) -> None:
+        for arxiv_id in ids:
+            if arxiv_id not in self.log["candidates_seen"]:
+                self.log["candidates_seen"].append(arxiv_id)
+
+    def _enrich(self, proposal: dict[str, Any]) -> list[str]:
+        """D196, D207: keyed by the id and the checkpointed candidate's own title, never typed text."""
+        record = next((c for c in self.candidates if c["arxiv_id"] == proposal["arxiv_id"]), None)
+        if record is None:
+            return ["    enrichment unavailable (not a checkpointed candidate)"]
+        try:
+            found = self._call("paper.enrich", {"arxiv_id": record["arxiv_id"], "title": record["title"]})
+        except Denied as exc:
+            return [f"    enrichment unavailable ({safe_display(exc.decision.decision, REASON_MAX)})"]
+        except CallFailed as exc:
+            return [f"    enrichment unavailable ({safe_display(str(exc).split(':', 1)[0], LOCATOR_MAX)})"]
+        lines = [f"    cited by: {found['cited_by_count']}  fwci: {found['fwci']}  [openalex]"]
+        if found["institutions"]:
+            names = safe_display("; ".join(found["institutions"]), REASON_MAX)
+            lines.append(f"    institutions (untrusted): {names}  [openalex]")
+        if found["is_retracted"]:
+            lines.append("    RETRACTED  [openalex]")
+        return lines
+
+    def _show(self, label: str, c: dict[str, Any]) -> None:
+        print(f"  {label}  title (untrusted): {safe_display(c['title'], TITLE_MAX)}  [arxiv]")
+        authors = safe_display("; ".join(c.get("authors") or []), REASON_MAX)
+        print(f"      authors (untrusted): {authors}  published: {safe_display(c.get('published') or '', LOCATOR_MAX)}  [arxiv]")
+
+    def _list_all(self) -> None:
+        """No network: the checkpointed candidates only."""
+        self.log["actions"].append({"key": "a"})
+        for k, c in enumerate(self.candidates, start=1):
+            self._show(f"c{k}", c)
+        self._seen(c["arxiv_id"] for c in self.candidates)
+
+    def _query(self) -> None:
+        text = input("    query (3..120 printable ASCII), or a consult query's number: ").strip()
+        source = "operator"
+        if text.isdigit() and 1 <= int(text) <= len(self.lookups):
+            text, source = self.lookups[int(text) - 1]["query"], "model"
+        self._lookup("q", {"query": text}, source=source)
+
+    def _next_page(self) -> None:
+        if self.current is None:
+            print("    no answered query to page: use q")
+            return
+        args = {"query": self.current["query"], "engine": self.current["engine"], "page": self.current["page"] + 1}
+        if self.current["sort"] is not None:
+            args["sort"] = self.current["sort"]
+        self._lookup("n", args)
+
+    def _sort(self) -> None:
+        if self.current is None:
+            print("    no answered query to sort: use q")
+            return
+        if self.current["engine"] != "openalex":
+            print("    not available on this engine")
+            return
+        self._lookup("s", {"query": self.current["query"], "engine": "openalex", "sort": OPENALEX_SORT})
+
+    def _lookup(self, key: str, args: dict[str, Any], *, source: str | None = None) -> None:
+        action: dict[str, Any] = {"key": key} | args | ({"source": source} if source else {})
+        self.log["actions"].append(action)
+        try:
+            result = self._call("paper.lookup", args)
+        except Denied as exc:
+            action["error"] = exc.decision.decision
+            print(f"    lookup refused ({safe_display(exc.decision.decision, REASON_MAX)})")
+            return
+        except CallFailed as exc:
+            action["error"] = str(exc).split(":", 1)[0]
+            print(f"    lookup failed ({safe_display(action['error'], LOCATOR_MAX)})")
+            return
+        self.current = {
+            "query": args["query"], "engine": result["engine"], "page": args.get("page", 1), "sort": args.get("sort"),
+        }
+        self.finds = [c for c in result["candidates"] if c["arxiv_id"] not in self.hub_ids]
+        action |= {"engine": result["engine"], "found": len(result["candidates"]), "in_hub_dropped":
+                   len(result["candidates"]) - len(self.finds)}
+        print(f"    {len(self.finds)} result(s) on {result['engine']}"
+              f"{' (failover)' if result['failover'] else ''}, {action['in_hub_dropped']} already in the hub:")
+        for k, c in enumerate(self.finds, start=1):
+            self._show(f"f{k}", c)
+        self._seen(c["arxiv_id"] for c in self.finds)
+
+    def _pick(self, kind: str, k: int) -> None:
+        pool = self.candidates if kind == "c" else self.finds
+        if not 1 <= k <= len(pool):
+            print(f"    no {kind}{k}")
+            return
+        arxiv_id = pool[k - 1]["arxiv_id"]
+        if any(c["arxiv_id"] == arxiv_id for c in self.candidates):
+            if arxiv_id not in self.approved and _yes(f"    fetch and ingest arxiv:{arxiv_id}? [y/n] "):
+                self.approved.append(arxiv_id)
+                self.log["operator_picks"].append(arxiv_id)
+            return
+        # D195 (v): not in the checkpoint, so the resume cannot spawn it; the operator types it.
+        print(f"    not a checkpointed candidate; to fetch it, run: christina ingest {safe_display(arxiv_id, LOCATOR_MAX)}")
+        if arxiv_id not in self.log["operator_finds"]:
+            self.log["operator_finds"].append(arxiv_id)
+            self.log["operator_picks"].append(arxiv_id)
 
 
 def _yes(prompt: str) -> bool:

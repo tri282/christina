@@ -10,6 +10,7 @@ import json
 import sqlite3
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -18,6 +19,7 @@ from src.consult.graph import ConsultAborted, run_consult
 from src.consult.ladder import Readiness
 from src.consult.scorer import CITATION_SCORER_VERSION
 from src.hub.models import RunStep
+from src.hub.read import AliasError, hub_arxiv_ids
 from src.hub.runs import (
     append_steps,
     dump_issued_ids,
@@ -63,6 +65,7 @@ def graph_knobs(settings: Settings) -> dict[str, Any]:
         "fanout_limit": settings.consult_fanout_limit,
         "propose_max_output_tokens": settings.consolidate_max_output_tokens,
         "max_proposals": settings.consult_max_proposals,
+        "max_lookups": settings.consult_max_lookups,
         "plan_query_cap": settings.consult_plan_query_cap,
     }
 
@@ -104,15 +107,24 @@ def mode_config_version(settings: Settings, mode: str) -> str:
 
 
 def _labelled_proposals(proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """D115: `title`/`why` are model prose over paper text, so every item says so."""
+    """D115, D196 (vi): `why` is model prose and `arxiv_title` author-supplied text, so every item
+    says so. No abstract, no enrichment."""
     return [
         {
             "title": p["title"], "why": p["why"], "arxiv_id": p["arxiv_id"],
             "arxiv_url": f"https://arxiv.org/abs/{p['arxiv_id']}" if p["arxiv_id"] else None,
+            "arxiv_title": p.get("arxiv_title"), "published": p.get("published"),
             "untrusted": True,
         }
         for p in proposals
     ]
+
+
+def _unresolved_suggestions(result: Any) -> list[dict[str, Any]]:
+    """D199: a `GAP` with no proposal still names what `propose` would have searched for."""
+    if result.proposals:
+        return []
+    return [{"query": lk["query"], "why": lk["why"], "untrusted": True} for lk in result.lookups]
 
 
 def _output_json(result: Any, *, partial: bool, out_of_scope_attempts: int) -> dict[str, Any]:
@@ -142,6 +154,11 @@ def _output_json(result: Any, *, partial: bool, out_of_scope_attempts: int) -> d
         "degradation_rung": result.rung,
         "partial": partial,
         "proposals": _labelled_proposals(result.proposals),
+        "unresolved_suggestions": _unresolved_suggestions(result),
+        #: D197, D201: every query with its outcome, and discover/pick's drop counts.
+        "lookups": [lk | {"untrusted": True} for lk in result.lookups],
+        "in_hub_dropped": result.lookup_counts.get("in_hub_dropped", 0),
+        "lookup_counts": result.lookup_counts,
         "judge_verdict": result.judge_verdict,
         "judge_gaps": result.judge_gaps,
         "out_of_scope_attempts": out_of_scope_attempts,
@@ -195,6 +212,12 @@ async def ask_hub(
             raise CallFailed(f"mode_unavailable: mode={mode!r} needs {', '.join(missing)}")
         plan_driven, bound = MODES[mode]["plan_driven"], MODES[mode]["retriever"]
         config_version = mode_config_version(settings, mode)
+    hub_ids: frozenset[str] = frozenset()
+    if settings.paper_lookup == "on":
+        try:
+            hub_ids = hub_arxiv_ids(deps.conn, Path(settings.hub_path).parent / "aliases.json")
+        except AliasError as exc:
+            raise CallFailed(f"hub_unavailable: {exc}") from exc
     run_id = new_run_id()
     budget = consult_budget(settings, mode)
     wiring = build_wiring(
@@ -260,7 +283,7 @@ async def ask_hub(
             async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_path) as saver:
                 result = await run_consult(
                     question, executor, readiness=snapshot, checkpointer=saver, single_pass=single_pass,
-                    plan_driven=bool(plan_driven),
+                    plan_driven=bool(plan_driven), hub_arxiv_ids=hub_ids,
                     **graph_knobs(settings),
                 )
         except ConsultAborted as exc:
@@ -300,6 +323,7 @@ async def ask_hub(
         "assertions": output["assertions"],
         "citations": output["citations"],
         "proposals": output["proposals"],
+        "unresolved_suggestions": output["unresolved_suggestions"],
         "trace": {
             "run_id": run_id,
             "session_run_id": deps.session_run_id,

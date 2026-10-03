@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.hub.models import HitDetail, RunStep
 from src.hub.read import (
@@ -60,6 +60,7 @@ from src.providers.contract import (
 from src.providers.limits import LimitError, QuotaExhausted
 from src.providers.lookup import (
     OPENALEX_HOST,
+    OPENALEX_SORT,
     TITLE_CAP,
     Attempt,
     LookupClient,
@@ -182,10 +183,23 @@ class SpawnArgs(BaseModel):
 
 
 class LookupArgs(BaseModel):
-    """D194: one parameter value, bounded before any call; the host is a code constant."""
+    """D194: one parameter value, bounded before any call; the host is a code constant. `engine`,
+    `page` and `sort` are the approve loop's paging (index Gap P4): pinned to the engine that answered,
+    `sort` on OpenAlex only."""
 
     model_config = ConfigDict(extra="forbid")
     query: str = Field(min_length=3, max_length=120, pattern=r"^[\x20-\x7e]+$")
+    engine: Literal["openalex", "arxiv"] | None = None
+    page: int | None = Field(default=None, ge=2)
+    sort: str | None = None
+
+    @model_validator(mode="after")
+    def _paging_is_pinned(self) -> LookupArgs:
+        if (self.page is not None or self.sort is not None) and self.engine is None:
+            raise ValueError("page and sort pin the engine that answered")
+        if self.sort is not None and (self.sort != OPENALEX_SORT or self.engine != "openalex"):
+            raise ValueError(f"sort is {OPENALEX_SORT!r} on OpenAlex only")
+        return self
 
 
 class EnrichArgs(BaseModel):
@@ -320,7 +334,9 @@ class Executor:
     #: (D96 ruling 3, D105). An ingest node passes state_ids=None and is exempt by construction.
     #: `worker`/`score` are included: a consult run's issued set is scoped to its own executor
     #: instance, one executor per consult run, so no separate per-run bookkeeping is needed.
-    nodes_with_state: frozenset[str] = frozenset({"mcp.granular", "worker", "score", "retrieve"})
+    #: `approve`'s targets are `arxiv` ids issued by `discover` (or, on a resume, seeded from the
+    #: checkpointed `candidates`, D195 (ii)).
+    nodes_with_state: frozenset[str] = frozenset({"mcp.granular", "worker", "score", "retrieve", "approve"})
     #: The session's issued-id set (D105), keyed by kind: paper, claim, span, finding. Mutated as
     #: tool results come back; never persisted, a new session starts empty.
     issued_ids: dict[str, set[int | str]] = field(default_factory=dict)
@@ -522,7 +538,9 @@ class Executor:
                 )
 
         try:
-            result = await self.lookup.lookup(args["query"])
+            result = await self.lookup.lookup(
+                args["query"], engine=args.get("engine"), page=args.get("page") or 1, sort=args.get("sort"),
+            )
         except LookupFailed as exc:
             rows(exc.attempts, None)
             raise CallFailed(str(exc), status=exc.status) from exc
