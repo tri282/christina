@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 #: suffix (P-1-F35). The id matched here is the only part of an operator target that reaches a URL.
 _ID = r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Za-z][A-Za-z-]*)?/\d{7})(?:v\d+)?"
 _TARGET = re.compile(rf"^(?:arxiv:|https?://arxiv\.org/abs/)?({_ID})$")
+_VERSION = re.compile(r"v\d+$")
 
 #: §V.0's order, first available wins, mechanical.
 FORMAT_ORDER: tuple[tuple[str, str, str], ...] = (
@@ -59,6 +60,13 @@ def parse_target(target: str) -> str:
     if match is None:
         raise ValueError(f"not an arXiv target: {target!r}")
     return match.group(1)
+
+
+def base_id(arxiv_id: str) -> str:
+    """The id without its `vN` suffix (D195 (iii), P9a-G7); anything `_ID` does not match is refused."""
+    if re.fullmatch(_ID, arxiv_id) is None:
+        raise ValueError(f"not an arXiv id: {arxiv_id!r}")
+    return _VERSION.sub("", arxiv_id)
 
 
 def _urlopen(request: urllib.request.Request, timeout: float) -> Any:

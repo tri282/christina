@@ -1,0 +1,254 @@
+{
+ "meta": {
+  "page": 1,
+  "per_page": 10
+ },
+ "results": [
+  {
+   "title": "General-Reasoner: Advancing LLM Reasoning Across All Domains",
+   "doi": "https://doi.org/10.52202/085713-1893",
+   "ids": {
+    "doi": "https://doi.org/10.52202/085713-1893"
+   },
+   "primary_location": {
+    "landing_page_url": "https://doi.org/10.52202/085713-1893",
+    "pdf_url": null
+   },
+   "locations": [
+    {
+     "landing_page_url": "https://doi.org/10.52202/085713-1893",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "http://arxiv.org/abs/2505.14652",
+     "pdf_url": "https://arxiv.org/pdf/2505.14652"
+    },
+    {
+     "landing_page_url": "https://doi.org/10.48550/arxiv.2505.14652",
+     "pdf_url": null
+    }
+   ],
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Xueguang Ma"
+     },
+     "institutions": [
+      {
+       "display_name": "University of Waterloo"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Qian Liu"
+     },
+     "institutions": []
+    },
+    {
+     "author": {
+      "display_name": "Dongfu Jiang"
+     },
+     "institutions": [
+      {
+       "display_name": "University of Waterloo"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Ge ZHANG"
+     },
+     "institutions": [
+      {
+       "display_name": "University of Michigan"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Zejun Ma"
+     },
+     "institutions": []
+    },
+    {
+     "author": {
+      "display_name": "Wenhu Chen"
+     },
+     "institutions": [
+      {
+       "display_name": "University of Waterloo"
+      }
+     ]
+    }
+   ],
+   "publication_date": "2025-01-01",
+   "cited_by_count": 1,
+   "fwci": 1.1888,
+   "is_retracted": false,
+   "abstract_inverted_index": {
+    "Reinforcement": [
+     0
+    ],
+    "learning": [
+     1
+    ],
+    "(RL)": [
+     2
+    ],
+    "has": [
+     3
+    ],
+    "recently": [
+     4
+    ],
+    "demonstrated": [
+     5
+    ],
+    "strong": [
+     6
+    ],
+    "potential": [
+     7
+    ],
+    "in": [
+     8
+    ],
+    "enhancing": [
+     9
+    ],
+    "the": [
+     10
+    ],
+    "reasoning": [
+     11
+    ]
+   }
+  },
+  {
+   "title": "Sparks of Artificial General Intelligence: Early experiments with GPT-4",
+   "doi": "https://doi.org/10.48550/arxiv.2303.12712",
+   "ids": {
+    "doi": "https://doi.org/10.48550/arxiv.2303.12712"
+   },
+   "primary_location": {
+    "landing_page_url": "http://arxiv.org/abs/2303.12712",
+    "pdf_url": "https://arxiv.org/pdf/2303.12712"
+   },
+   "locations": [
+    {
+     "landing_page_url": "http://arxiv.org/abs/2303.12712",
+     "pdf_url": "https://arxiv.org/pdf/2303.12712"
+    },
+    {
+     "landing_page_url": "https://doi.org/10.48550/arxiv.2303.12712",
+     "pdf_url": null
+    }
+   ],
+   "authorships": [
+    {
+     "author": {
+      "display_name": "S\u00e9bastien Bubeck"
+     },
+     "institutions": [
+      {
+       "display_name": "Microsoft (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Varun Chandrasekaran"
+     },
+     "institutions": [
+      {
+       "display_name": "Microsoft (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Ronen Eldan"
+     },
+     "institutions": [
+      {
+       "display_name": "Microsoft (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Johannes E. Gehrke"
+     },
+     "institutions": [
+      {
+       "display_name": "Microsoft (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Eric Horvitz"
+     },
+     "institutions": [
+      {
+       "display_name": "Microsoft (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Ece Semiha Kamar"
+     },
+     "institutions": [
+      {
+       "display_name": "Microsoft (United States)"
+      }
+     ]
+    }
+   ],
+   "publication_date": "2023-03-22",
+   "cited_by_count": 1552,
+   "fwci": null,
+   "is_retracted": false,
+   "abstract_inverted_index": {
+    "Artificial": [
+     0
+    ],
+    "intelligence": [
+     1
+    ],
+    "(AI)": [
+     2
+    ],
+    "researchers": [
+     3
+    ],
+    "have": [
+     4
+    ],
+    "been": [
+     5
+    ],
+    "developing": [
+     6
+    ],
+    "and": [
+     7
+    ],
+    "refining": [
+     8
+    ],
+    "large": [
+     9
+    ],
+    "language": [
+     10
+    ],
+    "models": [
+     11
+    ]
+   }
+  }
+ ]
+}

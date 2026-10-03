@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from src.hub.embed import doc_template_for
 from src.hub.retriever import DenseRetriever, Fts5Retriever, HybridRetriever
@@ -21,6 +21,7 @@ from src.mediation.executor import Executor
 from src.providers.arxiv import ArxivFetcher, is_arxiv_target, parse_target
 from src.providers.contract import AuthorityRole, ModelProvider
 from src.providers.fake import FakeProvider
+from src.providers.lookup import build_lookup_client
 from src.providers.pricing import RateCard
 from src.providers.registry import (
     BASETEN_CAPS,
@@ -133,6 +134,15 @@ def build(
     provider_routing: str = "",
     timeout_s: float = 120.0,
     warn_after_days: int = 90,
+    #: D194, D198: the consult paths pass `Settings`' values; every other caller binds no lookup.
+    paper_lookup: Literal["on", "off"] = "off",
+    lookup_engine: Literal["openalex", "arxiv"] | None = None,
+    lookup_rpd_openalex: int | None = None,
+    lookup_rpd_arxiv: int | None = None,
+    lookup_results_per_query: int | None = None,
+    #: Gap ruling P2: an eval driver pins one engine by passing False; never read from `Settings`.
+    lookup_failover: bool = True,
+    lookup_timeout_s: float = 20.0,
 ) -> Wiring:
     card = RateCard.load(rate_card_path, warn_after_days=warn_after_days)
     ledger = BudgetLedger(budget, process=spend_ceiling(process_max_usd))
@@ -166,12 +176,22 @@ def build(
             ("deep", tier_deep_model, tier_deep_authority_role, rpd_deep),
         )
     }
+    lookup = None
+    if paper_lookup == "on":
+        if lookup_engine is None or lookup_rpd_openalex is None or lookup_rpd_arxiv is None or lookup_results_per_query is None:
+            raise ValueError("paper_lookup=on requires lookup_engine, both lookup rpd values and results per query (D208)")
+        lookup = build_lookup_client(
+            engine=lookup_engine, rpd_openalex=lookup_rpd_openalex, rpd_arxiv=lookup_rpd_arxiv,
+            results_per_query=lookup_results_per_query, user_agent=user_agent, timeout_s=lookup_timeout_s,
+            failover=lookup_failover,
+        )
     return Wiring(
         executor=Executor(
             run_id=run_id,
             providers=providers,
             ledger=ledger,
             fetcher=ArxivFetcher(user_agent=user_agent, timeout_s=timeout_s),
+            lookup=lookup,
         ),
         rate_card=card.rate_card,
         provider_name=provider,

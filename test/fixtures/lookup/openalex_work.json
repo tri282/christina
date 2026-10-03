@@ -1,0 +1,83 @@
+{
+ "title": "Understanding and Benchmarking Artificial Intelligence: OpenAI's o3 Is Not AGI",
+ "doi": "https://doi.org/10.48550/arxiv.2501.07458",
+ "ids": {
+  "doi": "https://doi.org/10.48550/arxiv.2501.07458"
+ },
+ "primary_location": {
+  "landing_page_url": "http://arxiv.org/abs/2501.07458",
+  "pdf_url": "https://arxiv.org/pdf/2501.07458"
+ },
+ "locations": [
+  {
+   "landing_page_url": "http://arxiv.org/abs/2501.07458",
+   "pdf_url": "https://arxiv.org/pdf/2501.07458"
+  },
+  {
+   "landing_page_url": "https://doi.org/10.48550/arxiv.2501.07458",
+   "pdf_url": null
+  }
+ ],
+ "authorships": [
+  {
+   "author": {
+    "display_name": "Pfister, Rolf"
+   },
+   "institutions": [
+    {
+     "display_name": "Ludwig-Maximilians-Universit\u00e4t M\u00fcnchen"
+    }
+   ]
+  },
+  {
+   "author": {
+    "display_name": "Jud, Hansueli"
+   },
+   "institutions": [
+    {
+     "display_name": "AO Foundation"
+    }
+   ]
+  }
+ ],
+ "publication_date": "2025-01-13",
+ "cited_by_count": 2,
+ "fwci": null,
+ "is_retracted": false,
+ "abstract_inverted_index": {
+  "OpenAI's": [
+   0
+  ],
+  "o3": [
+   1
+  ],
+  "achieves": [
+   2
+  ],
+  "a": [
+   3,
+   11
+  ],
+  "high": [
+   4
+  ],
+  "score": [
+   5
+  ],
+  "of": [
+   6
+  ],
+  "87.5": [
+   7
+  ],
+  "%": [
+   8
+  ],
+  "on": [
+   9
+  ],
+  "ARC-AGI,": [
+   10
+  ]
+ }
+}

@@ -18,6 +18,7 @@ from src.mediation.executor import (
     Executor,
     SpawnConfig,
 )
+from src.mediation.wiring import build as build_wiring
 from src.providers.contract import (
     FREE,
     UNPRICED,
@@ -28,6 +29,16 @@ from src.providers.contract import (
     Request,
     Response,
     Usage,
+)
+from src.providers.lookup import (
+    ARXIV_HOST,
+    OPENALEX_HOST,
+    Attempt,
+    Candidate,
+    Enrichment,
+    EnrichResult,
+    LookupFailed,
+    LookupResult,
 )
 from src.telemetry import scope
 
@@ -454,7 +465,7 @@ def test_an_approved_spawn_launches_the_child_with_the_ceilings_and_both_ids(tmp
     assert log_path == tmp_path / "logs" / f"{child['run_id']}.log"
     assert child["pid"] == 4242 and len(child["run_id"]) == 32
     row = ex.steps[-1]
-    assert (row.node, row.tool, row.decision, row.decide_version) == ("spawn", "ingest.spawn", "approved", "p3.2")
+    assert (row.node, row.tool, row.decision, row.decide_version) == ("spawn", "ingest.spawn", "approved", "p3.3")
     assert ex.ledger.steps == 1  # one lease, one step
 
 
@@ -491,3 +502,166 @@ def test_a_spawn_with_no_spawner_bound_fails_with_a_row():
 
 def test_approve_and_spawn_have_argument_schemas():
     assert {"approve", "ingest.spawn"} <= DEFAULT_SCHEMAS.keys()
+
+
+# --- D194, D207, gap ruling P1: paper.lookup and paper.enrich ----------------------------------------------
+
+def _cand(arxiv_id: str) -> Candidate:
+    return Candidate(arxiv_id=arxiv_id, title="t", authors=["a"], published="2024-01-01", abstract="")
+
+
+class FakeLookup:
+    def __init__(self, *, result: LookupResult | None = None, fail: LookupFailed | None = None,
+                 enriched: EnrichResult | None = None) -> None:
+        self.calls: list[tuple[str, ...]] = []
+        self._result, self._fail, self._enriched = result, fail, enriched
+
+    async def lookup(self, query: str) -> LookupResult:
+        self.calls.append(("lookup", query))
+        if self._fail is not None:
+            raise self._fail
+        assert self._result is not None
+        return self._result
+
+    async def by_id(self, arxiv_id: str) -> Candidate | None:
+        raise AssertionError("by_id is not a tool")
+
+    async def enrich(self, arxiv_id: str, title: str) -> EnrichResult:
+        self.calls.append(("enrich", arxiv_id, title))
+        if self._fail is not None:
+            raise self._fail
+        assert self._enriched is not None
+        return self._enriched
+
+
+def _lookup_executor(client: FakeLookup | None, **budget) -> Executor:
+    ex, _ = executor(**budget)
+    ex.lookup = client
+    return ex
+
+
+ANSWER = LookupResult([_cand("1706.03762"), _cand("2102.05095")], "openalex", False, 3,
+                      [Attempt(OPENALEX_HOST, 812.5)])
+
+
+def test_a_lookup_row_carries_query_refs_host_and_a_real_zero():
+    ex = _lookup_executor(FakeLookup(result=ANSWER))
+    out = asyncio.run(ex.call("discover", "paper.lookup", {"query": "attention"}))
+    [row] = ex.steps
+    assert (row.node, row.tool, row.decision, row.decide_version) == ("discover", "paper.lookup", "allow", "p3.3")
+    assert row.args_json == '{"query":"attention"}'
+    assert row.result_refs == '["1706.03762", "2102.05095"]'
+    assert (row.upstream, row.latency_ms, row.error) == (OPENALEX_HOST, 812.5, None)
+    assert (row.usd_actual, row.usd_notional) == (0.0, 0.0)
+    assert ex.ledger.steps == 1 and ex.ledger.tokens == 0
+    assert ex.issued_ids["arxiv"] == {"1706.03762", "2102.05095"}
+    assert (out["engine"], out["failover"], out["dropped"]) == ("openalex", False, 3)
+    assert [c["arxiv_id"] for c in out["candidates"]] == ["1706.03762", "2102.05095"]
+
+
+def test_a_failover_writes_both_attempts_under_one_lease():
+    answered = LookupResult([_cand("1409.3215")], "arxiv", True, 0, [
+        Attempt(OPENALEX_HOST, 30.0, "quota: HTTP 429 from api.openalex.org"),
+        Attempt(ARXIV_HOST, 900.0, None, failover=True, failover_reason="quota"),
+    ])
+    ex = _lookup_executor(FakeLookup(result=answered))
+    asyncio.run(ex.call("discover", "paper.lookup", {"query": "seq2seq"}))
+    failed, ok = ex.steps
+    assert (failed.upstream, failed.error, failed.args_json, failed.result_refs) == (
+        OPENALEX_HOST, "quota: HTTP 429 from api.openalex.org", '{"query":"seq2seq"}', None,
+    )
+    assert (ok.upstream, ok.error, ok.args_json, ok.result_refs) == (
+        ARXIV_HOST, None, '{"failover":true,"failover_reason":"quota","query":"seq2seq"}', '["1409.3215"]',
+    )
+    assert ex.ledger.steps == 1
+
+
+def test_a_skipped_exhausted_openalex_writes_only_the_answering_row():
+    skipped = LookupResult([_cand("1409.3215")], "arxiv", True, 0,
+                           [Attempt(ARXIV_HOST, 700.0, None, failover=True, failover_reason="quota")])
+    ex = _lookup_executor(FakeLookup(result=skipped))
+    asyncio.run(ex.call("discover", "paper.lookup", {"query": "seq2seq"}))
+    [row] = ex.steps
+    assert (row.upstream, row.args_json) == (ARXIV_HOST, '{"failover":true,"failover_reason":"quota","query":"seq2seq"}')
+
+
+def test_a_failed_lookup_rows_every_attempt_and_raises_call_failed():
+    fail = LookupFailed("transport", "HTTP 502 from export.arxiv.org", host=ARXIV_HOST, status=502)
+    fail.attempts = [Attempt(OPENALEX_HOST, 5.0, "transport: HTTP 503"), Attempt(ARXIV_HOST, 6.0, str(fail), True)]
+    ex = _lookup_executor(FakeLookup(fail=fail))
+    with pytest.raises(CallFailed, match="^transport"):
+        asyncio.run(ex.call("approve.lookup", "paper.lookup", {"query": "attention"}))
+    assert [(s.node, s.upstream, s.error.split(":")[0]) for s in ex.steps] == [
+        ("approve.lookup", OPENALEX_HOST, "transport"), ("approve.lookup", ARXIV_HOST, "transport"),
+    ]
+    assert "arxiv" not in ex.issued_ids
+
+
+def test_a_budget_deny_comes_before_any_client_call():
+    client = FakeLookup(result=ANSWER)
+    ex = _lookup_executor(client, max_steps=0)
+    with pytest.raises(Denied):
+        asyncio.run(ex.call("discover", "paper.lookup", {"query": "attention"}))
+    assert client.calls == []
+    assert [s.decision for s in ex.steps] == ["deny:budget:steps"]
+
+
+def test_no_bound_client_raises_and_a_dry_run_binds_none():
+    ex = _lookup_executor(None)
+    with pytest.raises(CallFailed, match="a dry run does not reach the network"):
+        asyncio.run(ex.call("discover", "paper.lookup", {"query": "attention"}))
+    wiring = _lookup_build(dry_run=True)
+    assert wiring.executor.lookup is None
+
+
+def test_an_enrichment_row_records_its_path_and_never_the_title():
+    enriched = EnrichResult(Enrichment(arxiv_id="2505.14652", path="title", cited_by_count=9, institutions=["U"],
+                                       fwci=None, is_retracted=False), "title")
+    client = FakeLookup(enriched=enriched)
+    ex = _lookup_executor(client)
+    out = asyncio.run(ex.call("approve.lookup", "paper.enrich", {"arxiv_id": "2505.14652", "title": "General Reasoner"}))
+    [row] = ex.steps
+    assert row.args_json == '{"arxiv_id":"2505.14652","path":"title"}'
+    assert (row.upstream, row.error, row.usd_notional) == (OPENALEX_HOST, None, 0.0)
+    assert out["cited_by_count"] == 9
+    assert client.calls == [("enrich", "2505.14652", "General Reasoner")]
+
+
+def test_an_unmatched_enrichment_is_its_own_error():
+    ex = _lookup_executor(FakeLookup(enriched=EnrichResult(None, "title")))
+    with pytest.raises(CallFailed, match="^unmatched$"):
+        asyncio.run(ex.call("approve.lookup", "paper.enrich", {"arxiv_id": "2505.14652", "title": "x y z"}))
+    assert (ex.steps[0].error, ex.steps[0].args_json) == ("unmatched", '{"arxiv_id":"2505.14652","path":"title"}')
+
+
+def _lookup_build(*, dry_run: bool, run_id: str = "r1", **lookup):
+    return build_wiring(
+        run_id=run_id, provider="groq", tier_cheap_model="m1", tier_deep_model="m2",
+        tier_cheap_authority_role="system", tier_deep_authority_role="system",
+        base_url="https://api.groq.com/openai/v1", api_key="k", user_agent="christina/0.1",
+        rate_card_path="pricing/2026-09-15.json",
+        budget=TrajectoryBudget(max_steps=5, max_wall_s=10.0, max_tokens=1_000, max_usd=None), dry_run=dry_run,
+        rpd_cheap=2_000, rpd_deep=2_000, process_max_usd=0.25,
+        **({"paper_lookup": "on", "lookup_engine": "openalex", "lookup_rpd_openalex": 100, "lookup_rpd_arxiv": 200,
+            "lookup_results_per_query": 10} | lookup),
+    )
+
+
+def test_two_builds_share_one_limiter_scope_per_host():
+    """D174's cache: the consult run (`discover`) and the approve resume (`approve.lookup`) of one
+    process draw on the same two `("lookup", host)` windows."""
+    consult, resume = _lookup_build(dry_run=False), _lookup_build(dry_run=False, run_id="r2")
+    assert consult.executor.lookup is not None and resume.executor.lookup is not None
+    a, b = consult.executor.lookup.limiters, resume.executor.lookup.limiters  # type: ignore[attr-defined]
+    assert set(a) == {OPENALEX_HOST, ARXIV_HOST}
+    assert all(a[h] is b[h] for h in a) and a[OPENALEX_HOST] is not a[ARXIV_HOST]
+    assert (a[OPENALEX_HOST].rpd, a[ARXIV_HOST].rpd) == (100, 200)
+
+
+def test_lookup_on_without_its_rpd_refuses_to_build():
+    with pytest.raises(ValueError, match="D208"):
+        _lookup_build(dry_run=False, lookup_rpd_arxiv=None)
+
+
+def test_lookup_off_binds_no_client():
+    assert _lookup_build(dry_run=False, paper_lookup="off").executor.lookup is None

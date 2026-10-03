@@ -1,0 +1,633 @@
+{
+ "meta": {
+  "count": 3114342,
+  "page": 1,
+  "per_page": 10
+ },
+ "results": [
+  {
+   "title": "Attention Is All You Need",
+   "doi": "https://doi.org/10.65215/2q58a426",
+   "ids": {
+    "doi": "https://doi.org/10.65215/2q58a426"
+   },
+   "primary_location": {
+    "landing_page_url": "https://doi.org/10.65215/2q58a426",
+    "pdf_url": null
+   },
+   "locations": [
+    {
+     "landing_page_url": "https://doi.org/10.65215/2q58a426",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "https://doi.org/10.65215/ctdc8e75",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "https://doi.org/10.65215/mdcm8z23",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "https://doi.org/10.65215/ne77pf66",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "https://doi.org/10.65215/nxvz2v36",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "https://doi.org/10.65215/pc26a033",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "https://doi.org/10.65215/r5bs2d54",
+     "pdf_url": "https://langtaosha.org.cn/index.php/lts/preprint/download/10/108"
+    },
+    {
+     "landing_page_url": "https://doi.org/10.65215/ysbyhc05",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "http://arxiv.org/abs/1706.03762",
+     "pdf_url": "https://arxiv.org/pdf/1706.03762"
+    },
+    {
+     "landing_page_url": "https://doi.org/10.48550/arxiv.1706.03762",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "https://arxiv.org/pdf/1706.03762v5",
+     "pdf_url": null
+    }
+   ],
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Ashish Vaswani"
+     },
+     "institutions": [
+      {
+       "display_name": "Google (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Noam Shazeer"
+     },
+     "institutions": [
+      {
+       "display_name": "Google (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Niki Jitendra Parmar"
+     },
+     "institutions": [
+      {
+       "display_name": "University of Southern California"
+      },
+      {
+       "display_name": "Google (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Jakob Uszkoreit"
+     },
+     "institutions": [
+      {
+       "display_name": "Google (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Llion Jones"
+     },
+     "institutions": [
+      {
+       "display_name": "Google (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Aidan N. Gomez"
+     },
+     "institutions": [
+      {
+       "display_name": "Google (United States)"
+      },
+      {
+       "display_name": "University of Toronto"
+      }
+     ]
+    }
+   ],
+   "publication_date": "2025-08-23",
+   "cited_by_count": 26666,
+   "fwci": null,
+   "is_retracted": false,
+   "abstract_inverted_index": {
+    "The": [
+     0
+    ],
+    "dominant": [
+     1
+    ],
+    "sequence": [
+     2
+    ],
+    "transduction": [
+     3
+    ],
+    "models": [
+     4
+    ],
+    "are": [
+     5
+    ],
+    "based": [
+     6
+    ],
+    "on": [
+     7
+    ],
+    "complex": [
+     8
+    ],
+    "recurrent": [
+     9
+    ],
+    "or": [
+     10
+    ],
+    "convolutional": [
+     11
+    ]
+   }
+  },
+  {
+   "title": "Attention Is All You Need In Speech Separation",
+   "doi": "https://doi.org/10.1109/icassp39728.2021.9413901",
+   "ids": {
+    "doi": "https://doi.org/10.1109/icassp39728.2021.9413901"
+   },
+   "primary_location": {
+    "landing_page_url": "https://doi.org/10.1109/icassp39728.2021.9413901",
+    "pdf_url": null
+   },
+   "locations": [
+    {
+     "landing_page_url": "https://doi.org/10.1109/icassp39728.2021.9413901",
+     "pdf_url": null
+    }
+   ],
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Cem Subakan"
+     },
+     "institutions": [
+      {
+       "display_name": "Mila - Quebec Artificial Intelligence Institute"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Mirco Ravanelli"
+     },
+     "institutions": [
+      {
+       "display_name": "Mila - Quebec Artificial Intelligence Institute"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Samuele Cornell"
+     },
+     "institutions": [
+      {
+       "display_name": "Marche Polytechnic University"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Mirko Bronzi"
+     },
+     "institutions": [
+      {
+       "display_name": "Mila - Quebec Artificial Intelligence Institute"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Jianyuan Zhong"
+     },
+     "institutions": [
+      {
+       "display_name": "University of Rochester"
+      }
+     ]
+    }
+   ],
+   "publication_date": "2021-05-13",
+   "cited_by_count": 642,
+   "fwci": 63.7783,
+   "is_retracted": false,
+   "abstract_inverted_index": {
+    "Recurrent": [
+     0
+    ],
+    "Neural": [
+     1
+    ],
+    "Networks": [
+     2
+    ],
+    "(RNNs)": [
+     3
+    ],
+    "have": [
+     4
+    ],
+    "long": [
+     5
+    ],
+    "been": [
+     6
+    ],
+    "the": [
+     7
+    ],
+    "dominant": [
+     8
+    ],
+    "architecture": [
+     9
+    ],
+    "in": [
+     10
+    ],
+    "sequence-to-sequence": [
+     11
+    ]
+   }
+  },
+  {
+   "title": "Attention is all you need: utilizing attention in AI-enabled drug discovery",
+   "doi": "https://doi.org/10.1093/bib/bbad467",
+   "ids": {
+    "doi": "https://doi.org/10.1093/bib/bbad467"
+   },
+   "primary_location": {
+    "landing_page_url": "https://doi.org/10.1093/bib/bbad467",
+    "pdf_url": "https://academic.oup.com/bib/article-pdf/25/1/bbad467/55123365/bbad467.pdf"
+   },
+   "locations": [
+    {
+     "landing_page_url": "https://doi.org/10.1093/bib/bbad467",
+     "pdf_url": "https://academic.oup.com/bib/article-pdf/25/1/bbad467/55123365/bbad467.pdf"
+    },
+    {
+     "landing_page_url": "https://pubmed.ncbi.nlm.nih.gov/38189543",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "https://www.ncbi.nlm.nih.gov/pmc/articles/10772984",
+     "pdf_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10772984/pdf/bbad467.pdf"
+    }
+   ],
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Yang Zhang"
+     },
+     "institutions": [
+      {
+       "display_name": "Chengdu University of Traditional Chinese Medicine"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Caiqi Liu"
+     },
+     "institutions": [
+      {
+       "display_name": "Harbin Medical University"
+      },
+      {
+       "display_name": "Third Affiliated Hospital of Harbin Medical University"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Mujiexin Liu"
+     },
+     "institutions": [
+      {
+       "display_name": "Chengdu University of Traditional Chinese Medicine"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Tianyuan Liu"
+     },
+     "institutions": [
+      {
+       "display_name": "University of Tsukuba"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Hao Lin"
+     },
+     "institutions": [
+      {
+       "display_name": "University of Electronic Science and Technology of China"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Huang Cheng-bing"
+     },
+     "institutions": [
+      {
+       "display_name": "Aba Teachers University"
+      }
+     ]
+    }
+   ],
+   "publication_date": "2023-11-22",
+   "cited_by_count": 378,
+   "fwci": 51.3661,
+   "is_retracted": false,
+   "abstract_inverted_index": {
+    "Recently,": [
+     0
+    ],
+    "attention": [
+     1
+    ],
+    "mechanism": [
+     2
+    ],
+    "and": [
+     3
+    ],
+    "derived": [
+     4
+    ],
+    "models": [
+     5
+    ],
+    "have": [
+     6
+    ],
+    "gained": [
+     7
+    ],
+    "significant": [
+     8
+    ],
+    "traction": [
+     9
+    ],
+    "in": [
+     10
+    ],
+    "drug": [
+     11
+    ]
+   }
+  },
+  {
+   "title": "Channel Attention Is All You Need for Video Frame Interpolation",
+   "doi": "https://doi.org/10.1609/aaai.v34i07.6693",
+   "ids": {
+    "doi": "https://doi.org/10.1609/aaai.v34i07.6693"
+   },
+   "primary_location": {
+    "landing_page_url": "https://doi.org/10.1609/aaai.v34i07.6693",
+    "pdf_url": null
+   },
+   "locations": [
+    {
+     "landing_page_url": "https://doi.org/10.1609/aaai.v34i07.6693",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "https://ojs.aaai.org/index.php/AAAI/article/view/6693",
+     "pdf_url": "https://ojs.aaai.org/index.php/AAAI/article/download/6693/6547"
+    }
+   ],
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Myungsub Choi"
+     },
+     "institutions": [
+      {
+       "display_name": "Seoul National University"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Heewon Kim"
+     },
+     "institutions": [
+      {
+       "display_name": "Seoul National University"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Bohyung Han"
+     },
+     "institutions": [
+      {
+       "display_name": "Seoul National University"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Ning Xu"
+     },
+     "institutions": [
+      {
+       "display_name": "Amazon (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Kyoung Mu Lee"
+     },
+     "institutions": [
+      {
+       "display_name": "Seoul National University"
+      }
+     ]
+    }
+   ],
+   "publication_date": "2020-04-03",
+   "cited_by_count": 336,
+   "fwci": 15.0841,
+   "is_retracted": false,
+   "abstract_inverted_index": {
+    "Prevailing": [
+     0
+    ],
+    "video": [
+     1
+    ],
+    "frame": [
+     2
+    ],
+    "interpolation": [
+     3
+    ],
+    "techniques": [
+     4
+    ],
+    "rely": [
+     5
+    ],
+    "heavily": [
+     6
+    ],
+    "on": [
+     7
+    ],
+    "optical": [
+     8
+    ],
+    "flow": [
+     9
+    ],
+    "estimation": [
+     10
+    ],
+    "and": [
+     11
+    ]
+   }
+  },
+  {
+   "title": "Is Space-Time Attention All You Need for Video Understanding?",
+   "doi": "https://doi.org/10.48550/arxiv.2102.05095",
+   "ids": {
+    "doi": "https://doi.org/10.48550/arxiv.2102.05095"
+   },
+   "primary_location": {
+    "landing_page_url": "http://arxiv.org/abs/2102.05095",
+    "pdf_url": "https://arxiv.org/pdf/2102.05095"
+   },
+   "locations": [
+    {
+     "landing_page_url": "http://arxiv.org/abs/2102.05095",
+     "pdf_url": "https://arxiv.org/pdf/2102.05095"
+    },
+    {
+     "landing_page_url": "https://doi.org/10.48550/arxiv.2102.05095",
+     "pdf_url": null
+    },
+    {
+     "landing_page_url": "http://proceedings.mlr.press/v139/bertasius21a/bertasius21a.pdf",
+     "pdf_url": null
+    }
+   ],
+   "authorships": [
+    {
+     "author": {
+      "display_name": "Gedas Bertasius"
+     },
+     "institutions": [
+      {
+       "display_name": "University of Pennsylvania"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Heng Wang"
+     },
+     "institutions": [
+      {
+       "display_name": "Meta (United States)"
+      }
+     ]
+    },
+    {
+     "author": {
+      "display_name": "Lorenzo Torresani"
+     },
+     "institutions": [
+      {
+       "display_name": "Meta (United States)"
+      }
+     ]
+    }
+   ],
+   "publication_date": "2021-02-09",
+   "cited_by_count": 1464,
+   "fwci": null,
+   "is_retracted": false,
+   "abstract_inverted_index": {
+    "We": [
+     0
+    ],
+    "present": [
+     1
+    ],
+    "a": [
+     2
+    ],
+    "convolution-free": [
+     3
+    ],
+    "approach": [
+     4
+    ],
+    "to": [
+     5
+    ],
+    "video": [
+     6
+    ],
+    "classification": [
+     7
+    ],
+    "built": [
+     8
+    ],
+    "exclusively": [
+     9
+    ],
+    "on": [
+     10
+    ],
+    "self-attention": [
+     11
+    ]
+   }
+  }
+ ]
+}

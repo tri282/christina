@@ -206,6 +206,9 @@ async def ask_hub(
         rate_card_path=settings.rate_card_path, budget=budget, dry_run=False,
         provider_routing=settings.provider_routing,
         rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
+        paper_lookup=settings.paper_lookup, lookup_engine=settings.lookup_engine,
+        lookup_rpd_openalex=settings.lookup_rpd_openalex, lookup_rpd_arxiv=settings.lookup_rpd_arxiv,
+        lookup_results_per_query=settings.lookup_results_per_query,
     )
     executor = wiring.executor
     executor.schemas |= GRANULAR_SCHEMAS

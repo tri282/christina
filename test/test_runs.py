@@ -8,6 +8,7 @@ from src.hub.db import open_hub
 from src.hub.models import RunStep
 from src.hub.runs import (
     append_steps,
+    dump_issued_ids,
     finish_run,
     get_run,
     get_steps,
@@ -200,3 +201,10 @@ def test_set_run_output_refuses_a_non_eval_run(conn):
     start_run(conn, run_id="r1", kind="consult", target="question:abc", **VERSIONS)
     assert set_run_output(conn, "r1", '{"answer": "x"}') is False
     assert get_run(conn, "r1")["output_json"] is None
+
+
+def test_a_mixed_kind_dump_is_byte_stable():
+    """D195: `arxiv` ids are strings beside the int kinds; each kind sorts on its own type."""
+    one = dump_issued_ids({"span": {7, 3}, "arxiv": {"2005.11401", "1706.03762"}, "paper": {2, 10}})
+    two = dump_issued_ids({"paper": {10, 2}, "arxiv": {"1706.03762", "2005.11401"}, "span": {3, 7}})
+    assert one == two == '{"arxiv": ["1706.03762", "2005.11401"], "paper": [2, 10], "span": [3, 7]}'

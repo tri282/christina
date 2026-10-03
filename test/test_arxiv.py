@@ -91,6 +91,20 @@ def test_a_target_that_is_not_an_arxiv_id_never_becomes_a_url(target):
         parse_target(target)
 
 
+@pytest.mark.parametrize(("arxiv_id", "base"), [
+    ("1706.03762v7", "1706.03762"), ("1706.03762", "1706.03762"), ("math/0211159v2", "math/0211159"),
+    ("cond-mat.str-el/0101027", "cond-mat.str-el/0101027"),
+])
+def test_base_id_strips_the_version(arxiv_id, base):
+    assert arxiv.base_id(arxiv_id) == base
+
+
+@pytest.mark.parametrize("arxiv_id", ["arxiv:1706.03762", "1706.03762v", "../../etc", ""])
+def test_base_id_refuses_anything_id_does_not_match(arxiv_id):
+    with pytest.raises(ValueError, match="not an arXiv id"):
+        arxiv.base_id(arxiv_id)
+
+
 # --- §V.0 order -----------------------------------------------------------
 
 def test_html_wins_when_it_exists(monkeypatch):

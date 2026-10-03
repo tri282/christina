@@ -1165,7 +1165,7 @@ def test_a_fresh_saver_and_graph_resume_a_run_suspended_by_another_instance(hub,
         ("spawn", "ingest.spawn", "approved"),
         ("spawn", "ingest.spawn", "rejected"),
     ]
-    assert all(s.decide_version == "p3.2" for s in resume_ex.steps)
+    assert all(s.decide_version == "p3.3" for s in resume_ex.steps)
     assert [argv[1] for argv in launched] == ["1706.03762"]
     assert len(spawned) == 1 and launched[0][-1] == spawned[0]
     assert after is None

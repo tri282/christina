@@ -154,9 +154,9 @@ class Binding:
 _LIMITERS: dict[tuple[str, str], RateLimiter] = {}
 
 
-def _limiter_for(binding: Binding) -> RateLimiter:
-    scope = quota_scope(binding.provider, binding.model)
-    want = (binding.rpm, binding.tpm, binding.rpd, binding.bills_reservation)
+def _limiter_for(scope: tuple[str, str], *, rpm: int, tpm: int, rpd: int, bills_reservation: bool) -> RateLimiter:
+    """The process limiter for `scope`: a model binding's `quota_scope`, or `("lookup", host)` (D194)."""
+    want = (rpm, tpm, rpd, bills_reservation)
     have = _LIMITERS.get(scope)
     if have is None:
         _LIMITERS[scope] = have = RateLimiter(rpm=want[0], tpm=want[1], rpd=want[2], bills_reservation=want[3])
@@ -189,7 +189,10 @@ def build_provider(
         api_key=api_key,
         caps=binding.caps,
         authority_role=binding.authority_role,
-        limiter=_limiter_for(binding),
+        limiter=_limiter_for(
+            quota_scope(binding.provider, binding.model), rpm=binding.rpm, tpm=binding.tpm, rpd=binding.rpd,
+            bills_reservation=binding.bills_reservation,
+        ),
         rate_card=rate_card,
         user_agent=user_agent,
         timeout_s=timeout_s,

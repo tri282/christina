@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, datetime
 
 from src.hub.models import RunStep, RunTotals
@@ -172,11 +172,15 @@ def set_run_status(conn: sqlite3.Connection, run_id: str, status: str, *, expect
     return cursor.rowcount == 1
 
 
-def dump_issued_ids(issued_ids: dict[str, set[int]]) -> str:
-    """`run.issued_ids` JSON (D131): sorted ints per kind, deterministic for the byte-stable test.
+def dump_issued_ids(issued_ids: Mapping[str, Collection[int | str]]) -> str:
+    """`run.issued_ids` JSON (D131): sorted per kind (ints stay ints, `arxiv` ids are strings, D195),
+    deterministic for the byte-stable test.
     The one shape both `serve` (every session kind) and `ask_hub` (D139) write
     through `set_issued_ids`."""
-    return json.dumps({kind: sorted(ids) for kind, ids in sorted(issued_ids.items())})
+    return json.dumps({
+        kind: sorted(i for i in ids if isinstance(i, int)) + sorted(i for i in ids if isinstance(i, str))
+        for kind, ids in sorted(issued_ids.items())
+    })
 
 
 def set_issued_ids(conn: sqlite3.Connection, run_id: str, issued_ids: str) -> None:

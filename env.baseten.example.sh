@@ -61,6 +61,11 @@ export CHRISTINA_CONSULT_MAX_PROPOSALS=3
 export CHRISTINA_CONSULT_FANOUT_LIMIT=4
 # D211: the mode an ask_hub call without `mode` resolves to; shipped low | medium (P9-F9).
 export CHRISTINA_CONSULT_MODE=medium
+# D198, D204: paper lookup (answer-affecting). OpenAlex search, arXiv search on its failure.
+export CHRISTINA_PAPER_LOOKUP=on
+export CHRISTINA_CONSULT_MAX_LOOKUPS=3
+export CHRISTINA_LOOKUP_RESULTS_PER_QUERY=10
+export CHRISTINA_LOOKUP_ENGINE=openalex
 # The four consult ceilings, operator-ruled (D108, 2026-09-24), per consult run.
 export CHRISTINA_CONSULT_MAX_STEPS=72
 # 360 (was 180): D216 re-ruled from the loop-fts5-raised row (P9-F9, operator 2026-10-02).
@@ -87,6 +92,10 @@ export CHRISTINA_RPD_DEEP=2000
 export CHRISTINA_EMBED_RPD=2000
 export CHRISTINA_DECIDE_RPD=2000
 export CHRISTINA_PROCESS_MAX_USD=0.25
+# D208: lookup requests/day per host, read only when CHRISTINA_PAPER_LOOKUP=on. Operator shell values
+# [estimate]; serve 200 / 200, runner 100 / 1000 (operator ruling 2026-09-30, index Gap P6).
+export CHRISTINA_LOOKUP_RPD_OPENALEX=100
+export CHRISTINA_LOOKUP_RPD_ARXIV=200
 
 # D185/D186: the ingest screen (Jev on OpenRouter, the P8-F18 ZDR pin) and its routing edges, all
 # required on every process. LOOK_AT/HOLD_AT are R5's starting points; 9g's tune half may restate them.

@@ -21,14 +21,14 @@ from pydantic import BaseModel, ValidationError
 
 #: Bumped whenever a step changes from stub to live, or a check's logic changes. Stamped on every
 #: run_step so a P0 `allow` never pools with a P3 `allow` taken under more checks.
-DECIDE_VERSION = "p3.2"
+DECIDE_VERSION = "p3.3"
 
 #: What `decide()` actually enforced, stamped per row alongside the verdict (D96, D105, D112).
 CHECKS_APPLIED = "capability,schema,identity,loop,budget,egress"
 
 Verdict = Literal["allow", "allow:memo", "deny", "needs_approval", "approved", "rejected"]
 
-EGRESS_TOOLS = frozenset({"fetch", "approve", "ingest.spawn"})
+EGRESS_TOOLS = frozenset({"fetch", "approve", "ingest.spawn", "paper.lookup", "paper.enrich"})
 
 #: Step 3 (D105): which argument on which tool names an id, and which kind of id it is. A tool not
 #: listed here carries no id argument step 3 must check (e.g. `search_hub`, `model.complete*`).
@@ -39,6 +39,8 @@ ID_ARG_KIND: dict[str, tuple[str, str]] = {
     "get_digest": ("paper_id", "paper"),
     "search_hub": ("paper_id", "paper"),
     "list_papers": ("after_id", "paper"),
+    # D195 (i): a list argument; every element must have been issued.
+    "approve": ("targets", "arxiv"),
 }
 
 
@@ -108,7 +110,7 @@ class CallContext:
     args: dict[str, Any]
     capabilities: frozenset[str]
     schema: type[BaseModel] | None = None
-    state_ids: Mapping[str, frozenset[int]] | None = None
+    state_ids: Mapping[str, frozenset[int | str]] | None = None
     operator_target: str | None = None
     #: D116: the operator's approved targets, bound by the executor from the resume value, never
     #: from a tool argument. `None` on every executor but a consult resume's.
@@ -143,14 +145,16 @@ def decide(ctx: CallContext) -> Decision:
 
     # 3. Non-model-supplied identity (D105): a node that carries state_ids must have issued any id
     #    argument itself, this session, before a caller can name it. An absent optional id is not
-    #    checked; step 2 already guarantees a required one is present.
+    #    checked; step 2 already guarantees a required one is present. A list argument is denied
+    #    whole when any one element was not issued (D195 (i)).
     if ctx.state_ids is not None:
         id_arg = ID_ARG_KIND.get(ctx.tool)
         if id_arg is not None:
             arg_name, kind = id_arg
             issued = ctx.state_ids.get(kind, frozenset())
             value = ctx.args.get(arg_name)
-            if value is not None and value not in issued:
+            values = value if isinstance(value, list) else [] if value is None else [value]
+            if any(v not in issued for v in values):
                 return deny("identity")
 
     # 4. Repeat/loop: a per-worker repeat memo (§VI.4, D112). `loop_n is None` means this node
@@ -167,8 +171,11 @@ def decide(ctx: CallContext) -> Decision:
         return deny(ctx.budget_reason or "budget")
 
     # 6. Egress. `fetch` needs the byte-identical operator target, `approve` always waits for the
-    #    operator, and `ingest.spawn` is approved only for a target in the approved set (D116).
+    #    operator, and `ingest.spawn` is approved only for a target in the approved set (D116). The
+    #    metadata lookup is the one pre-approval egress, allowed here explicitly (D194).
     if ctx.tool in EGRESS_TOOLS:
+        if ctx.tool in ("paper.lookup", "paper.enrich"):
+            return ALLOW
         if ctx.tool == "approve":
             return NEEDS_APPROVAL
         if ctx.tool == "ingest.spawn":

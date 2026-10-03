@@ -147,3 +147,24 @@ def test_settings_missing_matches_from_env_and_skips_unbound_hybrid_fields():
     assert Settings.missing_env(env) == []
     assert readiness(env).settings.missing == []
     assert readiness({k: v for k, v in env.items() if k != "CHRISTINA_CONSULT_MODE"}).settings.missing == ["CHRISTINA_CONSULT_MODE"]
+
+
+def test_the_alias_row_count_is_reported_and_a_malformed_file_is_named(tmp_path):
+    """D195 (iv): readiness reports `aliases.json` beside the hub; it never raises."""
+    hub = _hub(tmp_path)
+    assert (readiness(_env(hub)).aliases, readiness(_env(hub)).aliases_error) == (0, None)
+    (tmp_path / "aliases.json").write_text('{"' + "a" * 64 + '": "2408.03314", "' + "b" * 64 + '": "1706.03762"}')
+    assert readiness(_env(hub)).aliases == 2
+    (tmp_path / "aliases.json").write_text('{"' + "a" * 64 + '": "2408.03314v1"}')
+    status = readiness(_env(hub))
+    assert status.aliases is None and status.aliases_error is not None and "aliases.json:1" in status.aliases_error
+
+
+def test_lookup_rpd_is_missing_only_when_lookup_is_on():
+    from src.settings import Settings
+    from test.test_settings import ENV
+
+    assert Settings.missing_env(ENV) == []
+    assert readiness(ENV | {"CHRISTINA_PAPER_LOOKUP": "on"}).settings.missing == [
+        "CHRISTINA_LOOKUP_RPD_OPENALEX", "CHRISTINA_LOOKUP_RPD_ARXIV",
+    ]

@@ -5,7 +5,10 @@ No writes reachable from here. See docs/04-data-model.md.
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
+from pathlib import Path
 
 from src.hub.models import (
     Claim,
@@ -21,6 +24,13 @@ from src.hub.models import (
     SupportClaim,
 )
 from src.hub.retriever import EXCLUDED_PAPERS, to_fts5_query
+
+#: `src/providers/arxiv.py`'s `_ID` without its version suffix; the hub never imports providers, and a
+#: test pins the two patterns together.
+BASE_ARXIV_ID = r"\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Za-z][A-Za-z-]*)?/\d{7}"
+#: A paper's `source_id` is the operator's target, possibly prefixed (`arxiv:`, an abs URL) or versioned.
+_SOURCE_ID = re.compile(rf"({BASE_ARXIV_ID})(?:v\d+)?$")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 #: D61's reader order: problem, then approach, result, limitation.
 _ROLE_RANK = {"problem": 0, "approach": 1, "result": 2, "limitation": 3}
@@ -271,3 +281,37 @@ def list_papers(
             matches=None if matches is None else matches[paper_id],
         ))
     return summaries, (page[-1] if rest else None)
+
+
+class AliasError(ValueError):
+    """A malformed `aliases.json`, named with its line."""
+
+
+def read_aliases(path: Path) -> dict[str, str]:
+    """The operator-authored `{"<sha256>": "<base arXiv id>"}` file (D195 (iv)); an absent file is
+    empty, a malformed entry refuses with its line."""
+    if not path.exists():
+        return {}
+    text = path.read_text(encoding="utf-8")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise AliasError(f"{path}:{exc.lineno}: not JSON: {exc.msg}") from None
+    if not isinstance(data, dict):
+        raise AliasError(f"{path}:1: not a JSON object")
+    for key, value in data.items():
+        if not (_SHA256.fullmatch(key) and isinstance(value, str) and re.fullmatch(BASE_ARXIV_ID, value)):
+            line = next((n for n, raw in enumerate(text.splitlines(), 1) if json.dumps(key) in raw), 1)
+            raise AliasError(f"{path}:{line}: malformed alias {key!r}: {value!r}")
+    return data
+
+
+def hub_arxiv_ids(conn: sqlite3.Connection, aliases_path: Path) -> frozenset[str]:
+    """Base arXiv ids already in the hub: every `source='arxiv'` paper, held and dropped included,
+    merged with the alias file (D195 (iii), (iv))."""
+    ids = set(read_aliases(aliases_path).values())
+    for row in conn.execute("SELECT source_id FROM paper WHERE source = 'arxiv'"):
+        match = _SOURCE_ID.search(row["source_id"])
+        if match is not None:
+            ids.add(match.group(1))
+    return frozenset(ids)

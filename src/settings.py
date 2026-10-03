@@ -23,6 +23,8 @@ from src.ingest.consolidate_rules import CONSOLIDATION_RULES_VERSION
 EMBED_FIELDS = frozenset({"embed_model", "embed_base_url", "embed_routing", "embed_api_key", "embed_rpd"})
 #: Required only when `CHRISTINA_RETRIEVER=hybrid` (D183).
 HYBRID_FIELDS = frozenset({"rrf_k", "hybrid_pool"})
+#: Required only when `CHRISTINA_PAPER_LOOKUP=on` (D208, P9 Gap ruling 2).
+LOOKUP_FIELDS = frozenset({"lookup_rpd_openalex", "lookup_rpd_arxiv"})
 
 
 
@@ -116,6 +118,11 @@ ANSWER_AFFECTING_CONSULT = _ANSWER_AFFECTING_SHARED | frozenset(
         "hybrid_pool",
         #: D182, D211: the default mode an `ask_hub` call without `mode` resolves to.
         "consult_mode",
+        #: D198, D204: what `pick` can see.
+        "paper_lookup",
+        "consult_max_lookups",
+        "lookup_results_per_query",
+        "lookup_engine",
     }
 )
 
@@ -153,6 +160,8 @@ OPERATIONAL = frozenset(
         "decide_rpd",
         "process_max_usd",
         "screen_api_key",
+        "lookup_rpd_openalex",
+        "lookup_rpd_arxiv",
     }
 )
 
@@ -198,6 +207,12 @@ class Settings(BaseModel):
     hybrid_pool: int | None = None
     #: D211: the mode `ask_hub` resolves when the caller sends none.
     consult_mode: ConsultMode
+    #: D198: `off` binds no lookup client. `consult_max_lookups` is a hard truncation in code.
+    paper_lookup: Literal["on", "off"]
+    consult_max_lookups: int
+    lookup_results_per_query: int
+    #: D204: the free-text search engine; arXiv answers on an OpenAlex transport or quota failure.
+    lookup_engine: Literal["openalex", "arxiv"]
 
     hub_path: str
     #: D177: `open_hub` refuses a file not tagged with this role. No default.
@@ -254,6 +269,9 @@ class Settings(BaseModel):
     rpd_deep: int
     decide_rpd: int
     process_max_usd: float
+    #: D208: requests/day per lookup host, required iff `paper_lookup=on`.
+    lookup_rpd_openalex: int | None = None
+    lookup_rpd_arxiv: int | None = None
 
     #: D185: the ingest `screen` node's Jev binding and D186's routing edges, all required on
     #: every process (an `approve` shell must not spawn ingests that die at `from_env`).
@@ -315,6 +333,13 @@ class Settings(BaseModel):
                     raise ValueError(f"{label} binds {bound}, which requires {', '.join(missing)} (D183, D211)")
         return self
 
+    @model_validator(mode="after")
+    def _lookup_requires_its_rpd(self) -> Settings:
+        missing = [n for n in sorted(LOOKUP_FIELDS) if getattr(self, n) is None]
+        if self.paper_lookup == "on" and missing:
+            raise ValueError(f"paper_lookup=on requires {', '.join(missing)} (D208)")
+        return self
+
     @classmethod
     def missing_env(cls, source: Mapping[str, str]) -> list[str]:
         """The env names `from_env` requires and `source` lacks; `readiness` reports the same list."""
@@ -322,15 +347,16 @@ class Settings(BaseModel):
         bound = {source.get(_env_name("retriever")), mode["retriever"] if mode else None}
         optional = (frozenset() if "hybrid" in bound else HYBRID_FIELDS) | (
             frozenset() if bound & {"dense", "hybrid"} else EMBED_FIELDS
-        )
+        ) | (frozenset() if source.get(_env_name("paper_lookup")) == "on" else LOOKUP_FIELDS)
         return [_env_name(n) for n in cls.model_fields if n not in optional and _env_name(n) not in source]
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
         """Build from the environment. Every value is required, except `embed_*` (index Gap 2),
         required only when `CHRISTINA_RETRIEVER` or the default mode's row binds a non-FTS5
-        retriever, and `rrf_k`/`hybrid_pool` (D183), required only when either binds `hybrid`
-        (D211) - so a keyless `serve` boot, and every FTS5-only environment, stay unaffected."""
+        retriever, `rrf_k`/`hybrid_pool` (D183), required only when either binds `hybrid`
+        (D211), and the lookup rpd pair, required only when `paper_lookup=on` (D208) - so a keyless
+        `serve` boot, and every FTS5-only environment, stay unaffected."""
         source = os.environ if env is None else env
         missing = cls.missing_env(source)
         if missing:

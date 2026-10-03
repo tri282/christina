@@ -45,6 +45,10 @@ ENV = {
     "CHRISTINA_CONSULT_MAX_PROPOSALS": "3",
     "CHRISTINA_CONSULT_FANOUT_LIMIT": "4",
     "CHRISTINA_CONSULT_MODE": "medium",
+    "CHRISTINA_PAPER_LOOKUP": "off",
+    "CHRISTINA_CONSULT_MAX_LOOKUPS": "3",
+    "CHRISTINA_LOOKUP_RESULTS_PER_QUERY": "10",
+    "CHRISTINA_LOOKUP_ENGINE": "openalex",
     "CHRISTINA_CONSULT_MAX_STEPS": "40",
     "CHRISTINA_CONSULT_MAX_WALL_S": "600",
     "CHRISTINA_CONSULT_MAX_TOKENS": "150000",
@@ -513,3 +517,48 @@ def test_lows_ceilings_are_required_and_operational(name):
     with pytest.raises(ValueError, match=name):
         Settings.from_env({k: v for k, v in ENV.items() if k != name})
     assert name.removeprefix("CHRISTINA_").lower() in OPERATIONAL
+
+
+# --- D198, D204, D208: paper lookup --------------------------------------------------------------------
+
+LOOKUP_ON = {"CHRISTINA_PAPER_LOOKUP": "on", "CHRISTINA_LOOKUP_RPD_OPENALEX": "100", "CHRISTINA_LOOKUP_RPD_ARXIV": "200"}
+
+
+def test_lookup_fields_are_classified():
+    answer = {"paper_lookup", "consult_max_lookups", "lookup_results_per_query", "lookup_engine"}
+    assert answer <= ANSWER_AFFECTING_CONSULT and not answer & ANSWER_AFFECTING_INGEST
+    assert {"lookup_rpd_openalex", "lookup_rpd_arxiv"} <= OPERATIONAL
+
+
+@pytest.mark.parametrize("name", [
+    "CHRISTINA_PAPER_LOOKUP", "CHRISTINA_CONSULT_MAX_LOOKUPS", "CHRISTINA_LOOKUP_RESULTS_PER_QUERY",
+    "CHRISTINA_LOOKUP_ENGINE",
+])
+def test_lookup_answer_fields_are_required(name):
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env({k: v for k, v in ENV.items() if k != name})
+
+
+@pytest.mark.parametrize(("name", "value"), [("CHRISTINA_PAPER_LOOKUP", "yes"), ("CHRISTINA_LOOKUP_ENGINE", "semantic")])
+def test_lookup_literals_are_validated(name, value):
+    with pytest.raises(ValueError):
+        settings(**{name: value})
+
+
+@pytest.mark.parametrize("name", ["CHRISTINA_LOOKUP_RPD_OPENALEX", "CHRISTINA_LOOKUP_RPD_ARXIV"])
+def test_both_rpd_fields_are_required_iff_lookup_is_on(name):
+    off = settings()
+    assert (off.paper_lookup, off.lookup_rpd_openalex, off.lookup_rpd_arxiv) == ("off", None, None)
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env({k: v for k, v in (ENV | LOOKUP_ON).items() if k != name})
+    on = Settings.from_env(ENV | LOOKUP_ON)
+    assert (on.lookup_rpd_openalex, on.lookup_rpd_arxiv) == (100, 200)
+    with pytest.raises(ValueError, match="D208"):
+        Settings.model_validate(on.model_dump() | {name.removeprefix("CHRISTINA_").lower(): None})
+
+
+def test_lookup_engine_moves_the_consult_config_version_and_rpd_does_not():
+    base = Settings.from_env(ENV | LOOKUP_ON)
+    assert settings(**LOOKUP_ON, CHRISTINA_LOOKUP_ENGINE="arxiv").config_version("consult") != base.config_version("consult")
+    assert settings(**(LOOKUP_ON | {"CHRISTINA_LOOKUP_RPD_OPENALEX": "7"})).config_version("consult") == base.config_version("consult")
+    assert settings(CHRISTINA_LOOKUP_ENGINE="arxiv").config_version("ingest") == settings().config_version("ingest")

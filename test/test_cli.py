@@ -436,9 +436,9 @@ def test_approve_resumes_once_with_the_operator_subset(approval, monkeypatch, ca
     assert resume["cheap_prompt_tokens"] == resume["deep_prompt_tokens"] == 0
     rows = [(s["node"], s["tool"], s["decision"], s["decide_version"]) for s in get_steps(conn, resume["id"])]
     assert rows == [
-        ("approve", "approve", "needs_approval", "p3.2"),
-        ("spawn", "ingest.spawn", "approved", "p3.2"),
-        ("spawn", "ingest.spawn", "rejected", "p3.2"),
+        ("approve", "approve", "needs_approval", "p3.3"),
+        ("spawn", "ingest.spawn", "approved", "p3.3"),
+        ("spawn", "ingest.spawn", "rejected", "p3.3"),
     ]
     assert idle[0].calls == 0
     (argv,) = launched

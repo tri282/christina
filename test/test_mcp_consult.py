@@ -41,6 +41,8 @@ ENV = {
     "provider_routing": "", "retriever": "fts5", "consult_mode": "medium",
     "embed_model": None, "embed_base_url": None, "embed_routing": None, "embed_api_key": None,
     "embed_rpd": None, "rrf_k": None, "hybrid_pool": None, "rpd_cheap": 2000, "rpd_deep": 2000, "decide_rpd": 2000, "process_max_usd": 0.25,
+    "paper_lookup": "off", "consult_max_lookups": 3, "lookup_results_per_query": 10, "lookup_engine": "openalex",
+    "lookup_rpd_openalex": None, "lookup_rpd_arxiv": None,
 }
 
 

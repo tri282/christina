@@ -677,6 +677,9 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
         api_key=settings.api_key.get_secret_value(), user_agent=settings.user_agent,
         rate_card_path=settings.rate_card_path, dry_run=False, budget=budget,
         rpd_cheap=settings.rpd_cheap, rpd_deep=settings.rpd_deep, process_max_usd=settings.process_max_usd,
+        paper_lookup=settings.paper_lookup, lookup_engine=settings.lookup_engine,
+        lookup_rpd_openalex=settings.lookup_rpd_openalex, lookup_rpd_arxiv=settings.lookup_rpd_arxiv,
+        lookup_results_per_query=settings.lookup_results_per_query,
     )
     executor = wiring.executor
     log_dir = Path(settings.hub_path).parent / "spawn-logs"

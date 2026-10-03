@@ -49,7 +49,7 @@ from src.mediation.decide import (
     canonical_args,
     decide,
 )
-from src.providers.arxiv import ArxivFetcher, Fetched
+from src.providers.arxiv import _ID, ArxivFetcher, Fetched
 from src.providers.contract import (
     Message,
     ModelProvider,
@@ -58,6 +58,13 @@ from src.providers.contract import (
     Response,
 )
 from src.providers.limits import LimitError, QuotaExhausted
+from src.providers.lookup import (
+    OPENALEX_HOST,
+    TITLE_CAP,
+    Attempt,
+    LookupClient,
+    LookupFailed,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +122,12 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     # score routes a paper to the operator and never reaches decide().
     "screen": frozenset({"model.decide"}),
     "screen.second": frozenset({"model.complete:cheap"}),
+    # D194: the only holders of the pre-approval metadata egress. `discover` is code, never a model
+    # node; `approve.lookup` exists only on a `christina approve` resume run.
+    "discover": frozenset({"paper.lookup"}),
+    "approve.lookup": frozenset({"paper.lookup", "paper.enrich"}),
+    # D197: index-only shortlist over fenced candidates, no tool.
+    "pick": frozenset({"model.complete:deep"}),
 }
 
 #: The granular READ tools' dispatch, shared by any node that holds them (mcp.granular, and P3's
@@ -168,6 +181,22 @@ class SpawnArgs(BaseModel):
     target: str
 
 
+class LookupArgs(BaseModel):
+    """D194: one parameter value, bounded before any call; the host is a code constant."""
+
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=3, max_length=120, pattern=r"^[\x20-\x7e]+$")
+
+
+class EnrichArgs(BaseModel):
+    """D207: the title comes from the checkpointed candidate record, never model or operator text; the
+    printable-ASCII 120-character bound applies to the query the client cuts from it."""
+
+    model_config = ConfigDict(extra="forbid")
+    arxiv_id: str = Field(pattern=rf"^{_ID}$")
+    title: str = Field(min_length=1, max_length=TITLE_CAP, pattern=r"^[^\x00-\x1f\x7f]+$")
+
+
 class ModelEmbedArgs(BaseModel):
     """D155/D156: one embed batch. The destination (host, routing) comes from the bound provider
     and `Executor.embed_routing`, never from this argument (D169)."""
@@ -208,6 +237,8 @@ DEFAULT_SCHEMAS: dict[str, type[BaseModel]] = {
     "ingest.spawn": SpawnArgs,
     "model.embed": ModelEmbedArgs,
     "model.decide": ModelDecideArgs,
+    "paper.lookup": LookupArgs,
+    "paper.enrich": EnrichArgs,
 }
 
 
@@ -270,6 +301,8 @@ class Executor:
     ledger: BudgetLedger
     #: None on a dry run: no fetcher, no network (D19).
     fetcher: ArxivFetcher | None = None
+    #: D194: bound beside the fetcher when `paper_lookup` is on; None on a dry run, no network.
+    lookup: LookupClient | None = None
     capabilities: dict[str, frozenset[str]] = field(default_factory=lambda: dict(CAPABILITIES))
     #: One pydantic argument model per dispatchable tool (D95). `src/mcp/` adds its granular models
     #: at wiring; this package never imports `src/mcp/`.
@@ -290,7 +323,7 @@ class Executor:
     nodes_with_state: frozenset[str] = frozenset({"mcp.granular", "worker", "score", "retrieve"})
     #: The session's issued-id set (D105), keyed by kind: paper, claim, span, finding. Mutated as
     #: tool results come back; never persisted, a new session starts empty.
-    issued_ids: dict[str, set[int]] = field(default_factory=dict)
+    issued_ids: dict[str, set[int | str]] = field(default_factory=dict)
     #: Nodes whose calls carry a repeat memo (decide() step 4, D112). Scoped per `(node,
     #: worker_idx)`, so two workers' trajectories never share a memo.
     nodes_with_memo: frozenset[str] = frozenset({"worker"})
@@ -407,6 +440,12 @@ class Executor:
         if tool == "ingest.spawn":
             return await self._spawn(node, tool, args, verdict)
 
+        if tool == "paper.lookup":
+            return await self._lookup(node, tool, args, verdict)
+
+        if tool == "paper.enrich":
+            return await self._enrich(node, tool, args, verdict)
+
         raise Denied(Decision(verdict="deny", reason="unknown_tool"))
 
     async def _ask_hub(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> Any:
@@ -451,6 +490,75 @@ class Executor:
             raise CallFailed(f"spawn failed: {exc}") from exc
         self._row(node, tool, args, verdict, latency_ms=_elapsed_ms(started))
         return {"run_id": child_run_id, "pid": pid, "log": str(log_path)}
+
+    async def _lease_zero(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> None:
+        """A step lease at zero tokens and a real-zero notional cost, like `_spawn`'s (D194)."""
+        try:
+            await self.ledger.reserve(tokens=0, usd_notional=0.0)
+        except BudgetExceeded as exc:
+            denial = _budget_denial(verdict, exc)
+            self._row(node, tool, args, denial)
+            raise Denied(denial) from exc
+
+    async def _lookup(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> dict[str, Any]:
+        """One lease per lookup, one row per attempt: a failover writes the failed attempt with its
+        class and the answering one with `failover: true` and its reason in `args_json` (gap ruling
+        P1, P7); a skip of an exhausted OpenAlex writes only the answering row."""
+        if self.lookup is None:
+            raise CallFailed("no lookup bound: a dry run does not reach the network")
+        await self._lease_zero(node, tool, args, verdict)
+
+        def rows(attempts: list[Attempt], refs: list[str] | None) -> None:
+            for i, attempt in enumerate(attempts):
+                last = i == len(attempts) - 1
+                self._row(
+                    node, tool, args, verdict, latency_ms=attempt.latency_ms, error=attempt.error,
+                    args_json=canonical_args(
+                        args | {"failover": True, "failover_reason": attempt.failover_reason}
+                        if attempt.failover else args
+                    ),
+                    result_refs=json.dumps(refs) if last and refs is not None else None,
+                    upstream=attempt.host, usd_actual=0.0, usd_notional=0.0,
+                )
+
+        try:
+            result = await self.lookup.lookup(args["query"])
+        except LookupFailed as exc:
+            rows(exc.attempts, None)
+            raise CallFailed(str(exc), status=exc.status) from exc
+        refs = [c.arxiv_id for c in result.candidates]
+        rows(result.attempts, refs)
+        self.issued_ids.setdefault("arxiv", set()).update(refs)
+        return {
+            "candidates": [c.model_dump() for c in result.candidates], "engine": result.engine,
+            "failover": result.failover, "dropped": result.dropped,
+        }
+
+    async def _enrich(self, node: str, tool: str, args: dict[str, Any], verdict: Decision) -> dict[str, Any]:
+        """One row per enrichment, `args_json` = `{arxiv_id, path}`; neither step passing is
+        `error=unmatched` (D207)."""
+        if self.lookup is None:
+            raise CallFailed("no lookup bound: a dry run does not reach the network")
+        await self._lease_zero(node, tool, args, verdict)
+
+        def row(path: str | None, error: str | None, started: float) -> None:
+            self._row(
+                node, tool, args, verdict, latency_ms=_elapsed_ms(started), error=error,
+                args_json=canonical_args({"arxiv_id": args["arxiv_id"], "path": path}),
+                upstream=OPENALEX_HOST, usd_actual=0.0, usd_notional=0.0,
+            )
+
+        started = time.monotonic()
+        try:
+            result = await self.lookup.enrich(args["arxiv_id"], args["title"])
+        except LookupFailed as exc:
+            row(exc.path, str(exc), started)
+            raise CallFailed(str(exc), status=exc.status) from exc
+        if result.enrichment is None:
+            row(result.path, "unmatched", started)
+            raise CallFailed("unmatched")
+        row(result.path, None, started)
+        return result.enrichment.model_dump()
 
     async def _granular(
         self, node: str, tool: str, args: dict[str, Any], verdict: Decision, *, worker_idx: int | None = None
@@ -922,7 +1030,7 @@ def _elapsed_ms(started: float) -> float:
     return round((time.monotonic() - started) * 1000, 3)
 
 
-def _frozen(issued: dict[str, set[int]]) -> dict[str, frozenset[int]]:
+def _frozen(issued: dict[str, set[int | str]]) -> dict[str, frozenset[int | str]]:
     return {kind: frozenset(ids) for kind, ids in issued.items()}
 
 

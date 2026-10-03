@@ -193,8 +193,8 @@ def test_step_4_denial_never_reaches_the_budget_lease():
     assert d.decision == "deny:loop"
 
 
-def test_decide_version_and_checks_applied_stamp_p3_2_with_loop():
-    assert DECIDE_VERSION == "p3.2"
+def test_decide_version_and_checks_applied_stamp_p3_3():
+    assert DECIDE_VERSION == "p3.3"
     assert CHECKS_APPLIED.split(",") == ["capability", "schema", "identity", "loop", "budget", "egress"]
 
 
@@ -251,8 +251,79 @@ def test_a_tripped_budget_denies_a_spawn_before_step_6():
     assert d.decision == "deny:budget"
 
 
-def test_approved_and_rejected_are_stamped_p3_2():
+def test_approved_and_rejected_are_stamped_p3_3():
     for target in ("1706.03762", "2403.00001"):
         d = decide(ctx(tool="ingest.spawn", capabilities=SPAWN, args={"target": target},
                        approved_targets=frozenset({"1706.03762"})))
-        assert d.decide_version == "p3.2"
+        assert d.decide_version == "p3.3"
+
+
+# --- D194, D195: the metadata lookup and list-form identity ---------------------------------------------
+
+
+def _executor_ctx(node: str, tool: str, args: dict, **overrides) -> CallContext:
+    from src.mediation.executor import CAPABILITIES, DEFAULT_SCHEMAS
+
+    return ctx(node=node, tool=tool, args=args, capabilities=CAPABILITIES.get(node, frozenset()),
+               schema=DEFAULT_SCHEMAS.get(tool), **overrides)
+
+
+LOOKUP = {"query": "attention is all you need"}
+ENRICH = {"arxiv_id": "1706.03762", "title": "Attention Is All You Need"}
+
+
+def test_discover_holds_only_lookup_and_approve_lookup_holds_both():
+    from src.mediation.executor import CAPABILITIES
+
+    assert CAPABILITIES["discover"] == frozenset({"paper.lookup"})
+    assert CAPABILITIES["approve.lookup"] == frozenset({"paper.lookup", "paper.enrich"})
+    assert [n for n, caps in CAPABILITIES.items() if caps & {"paper.lookup", "paper.enrich"}] == [
+        "discover", "approve.lookup",
+    ]
+    assert decide(_executor_ctx("discover", "paper.lookup", LOOKUP)).decision == "allow"
+    assert decide(_executor_ctx("discover", "paper.enrich", ENRICH)).decision == "deny:capability"
+    assert decide(_executor_ctx("approve.lookup", "paper.enrich", ENRICH)).decision == "allow"
+
+
+@pytest.mark.parametrize("node", ["worker", "retrieve", "mcp.granular", "screen", "propose", "pick"])
+@pytest.mark.parametrize(("tool", "args"), [("paper.lookup", LOOKUP), ("paper.enrich", ENRICH)])
+def test_every_other_node_asking_for_the_lookup_is_denied_capability(node, tool, args):
+    assert decide(_executor_ctx(node, tool, args)).decision == "deny:capability"
+
+
+@pytest.mark.parametrize(("tool", "args"), [
+    ("paper.lookup", {"query": "x" * 121}),
+    ("paper.lookup", {"query": "ab"}),
+    ("paper.lookup", {"query": "caf\u00e9 society"}),
+    ("paper.lookup", {"query": "attention", "host": "evil.example"}),
+    ("paper.enrich", {"arxiv_id": "1706.03762 OR x", "title": "t"}),
+    ("paper.enrich", {"arxiv_id": "1706.03762", "title": "line\nbreak"}),
+    ("paper.enrich", {"arxiv_id": "1706.03762"}),
+])
+def test_step_2_bounds_the_lookup_arguments(tool, args):
+    node = "approve.lookup"
+    assert decide(_executor_ctx(node, tool, args)).decision.startswith("deny:schema")
+
+
+def test_step_6_allows_the_lookup_explicitly_after_the_budget():
+    source = inspect.getsource(decide_module.decide)
+    egress = source[source.index("# 6."):]
+    assert '("paper.lookup", "paper.enrich")' in egress
+    assert {"paper.lookup", "paper.enrich"} <= decide_module.EGRESS_TOOLS
+    denied = decide(_executor_ctx("discover", "paper.lookup", LOOKUP, budget_remaining=False))
+    assert denied.decision == "deny:budget"
+
+
+APPROVE = frozenset({"approve"})
+
+
+def test_list_form_identity_every_target_issued_reaches_the_approval():
+    d = decide(ctx(node="approve", tool="approve", capabilities=APPROVE, args={"targets": ["1706.03762", "1409.3215"]},
+                   state_ids={"arxiv": frozenset({"1706.03762", "1409.3215", "2005.11401"})}))
+    assert d.decision == "needs_approval"
+
+
+def test_list_form_identity_one_unissued_target_denies_the_whole_call():
+    d = decide(ctx(node="approve", tool="approve", capabilities=APPROVE, args={"targets": ["1706.03762", "2403.00001"]},
+                   state_ids={"arxiv": frozenset({"1706.03762"}), "paper": frozenset({1})}))
+    assert d.decision == "deny:identity"

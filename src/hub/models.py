@@ -203,9 +203,10 @@ class RunStep:
     error: str | None = None
     #: Canonical `json.dumps` bytes of the tool args, granular READ tools' allow rows only (D160).
     args_json: str | None = None
-    #: `["kind:ref_id", ...]` in returned rank order, `search_hub` allow rows only.
+    #: `["kind:ref_id", ...]` in returned rank order on `search_hub` allow rows; base arXiv ids in rank
+    #: order on an answering `paper.lookup` row (D194).
     result_refs: str | None = None
-    #: Router-reported upstream host, router calls only.
+    #: Router-reported upstream host on router calls; the host actually called on lookup rows (D194).
     upstream: str | None = None
 
 

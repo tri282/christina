@@ -18,6 +18,7 @@ from src.hub.db import (
     hub_role,
     user_version,
 )
+from src.hub.read import read_aliases
 from src.settings import EMBED_FIELDS, MODES, Settings
 
 
@@ -70,6 +71,10 @@ class Readiness:
     #: D211: `MODES` keys in table order that this process can bind; report only, `ask_hub` is not
     #: gated on it.
     modes_available: list[str]
+    #: Rows in the hub's `aliases.json` (D195 (iv)): 0 when absent, `None` when malformed or no hub
+    #: path is set; `aliases_error` says why.
+    aliases: int | None = None
+    aliases_error: str | None = None
 
 
 def readiness(env: Mapping[str, str]) -> Readiness:
@@ -88,10 +93,21 @@ def readiness(env: Mapping[str, str]) -> Readiness:
     modes = [
         name for name, row in MODES.items() if row["retriever"] == "fts5" or embed_bound
     ] if hub_readable and cheap.configured and deep.configured else []
+    aliases, aliases_error = _probe_aliases(env.get("CHRISTINA_HUB_PATH"))
     return Readiness(
         settings=settings, hub=hub, cheap=cheap, deep=deep, hub_readable=hub_readable,
         cheap_available=cheap.configured, deep_available=deep.configured, modes_available=modes,
+        aliases=aliases, aliases_error=aliases_error,
     )
+
+
+def _probe_aliases(path_raw: str | None) -> tuple[int | None, str | None]:
+    if not path_raw:
+        return None, "CHRISTINA_HUB_PATH is not set"
+    try:
+        return len(read_aliases(Path(path_raw).parent / "aliases.json")), None
+    except (ValueError, OSError) as exc:
+        return None, str(exc)
 
 
 def _tier(provider: str | None, model: str | None, api_key_present: bool) -> TierStatus:
