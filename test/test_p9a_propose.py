@@ -415,3 +415,37 @@ def test_option_b_lookup_counts_only_unresolved_ids_and_lists_title_disagreement
     assert mem["wrong_fetchable"] == {"n": 2, "of": 2}
     assert [d["arxiv_id"] for d in lk["title_disagreements"]] == ["2501.07458"]
     assert mem["title_disagreements"] == []
+
+
+class _Throttled:
+    """`by_id` that 429s `fails` times, then answers."""
+
+    def __init__(self, fails: int) -> None:
+        self.fails, self.calls = fails, 0
+
+    async def by_id(self, pid):
+        self.calls += 1
+        if self.calls <= self.fails:
+            raise LookupFailed("quota", "HTTP 429 from export.arxiv.org", host="export.arxiv.org", status=429,
+                               retry_after=45.0)
+        return type("C", (), {"title": "T"})()
+
+
+def test_resolver_retries_an_arxiv_429_then_resolves():
+    waits: list[float] = []
+
+    async def sleep(s):
+        waits.append(s)
+
+    resolve, made = h.make_resolver(_Throttled(2), sleep=sleep)
+    assert asyncio.run(resolve("2501.00001")) == "T"
+    assert waits == [45.0, 45.0] and made["by_id"] == 3 and made["retry_429"] == 2
+
+
+def test_resolver_raises_quota_once_the_backoff_is_spent():
+    async def sleep(s):
+        pass
+
+    resolve, _ = h.make_resolver(_Throttled(9), sleep=sleep)
+    with pytest.raises(LookupFailed, match="^quota"):
+        asyncio.run(resolve("2501.00001"))

@@ -419,15 +419,31 @@ async def run_item(
     }
 
 
-def make_resolver(client: HttpLookupClient) -> tuple[Resolver, Counter[str]]:
-    """`by_id` with a per-process cache; the counter tallies the requests actually made."""
+#: Waits before each retry of an arXiv 429 on resolution; Retry-After wins when longer.
+RESOLVE_429_BACKOFF_S = (10.0, 30.0, 90.0)
+
+
+def make_resolver(
+    client: HttpLookupClient, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> tuple[Resolver, Counter[str]]:
+    """`by_id` with a per-process cache; the counter tallies the requests actually made. An arXiv
+    429 here is a per-IP throttle, not a credit quota, so it is retried before it is `quota`."""
     cache: dict[str, str | None] = {}
     made: Counter[str] = Counter()
 
     async def resolve(pid: str) -> str | None:
         if pid not in cache:
-            made["by_id"] += 1
-            found = await client.by_id(pid)
+            for wait in (*RESOLVE_429_BACKOFF_S, None):
+                made["by_id"] += 1
+                try:
+                    found = await client.by_id(pid)
+                    break
+                except LookupFailed as exc:
+                    if exc.error_class != "quota" or wait is None:
+                        raise
+                    made["retry_429"] += 1
+                    logger.warning("resolve %s: %s; retrying in %.0fs", pid, exc, max(wait, exc.retry_after or 0.0))
+                    await sleep(max(wait, exc.retry_after or 0.0))
             cache[pid] = found.title if found is not None else None
         return cache[pid]
 
