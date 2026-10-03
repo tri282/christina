@@ -49,6 +49,8 @@ ENV = {
     "CHRISTINA_CONSULT_MAX_WALL_S": "600",
     "CHRISTINA_CONSULT_MAX_TOKENS": "150000",
     "CHRISTINA_CONSULT_MAX_USD": "0.05",
+    "CHRISTINA_CONSULT_MAX_TOKENS_LOW": "100000",
+    "CHRISTINA_CONSULT_MAX_WALL_S_LOW": "300",
     "CHRISTINA_INGEST_MAX_STEPS": "60",
     "CHRISTINA_INGEST_MAX_WALL_S": "600",
     "CHRISTINA_INGEST_MAX_TOKENS": "200000",
@@ -491,13 +493,23 @@ def test_each_shipped_mode_equals_the_9k_column_it_was_ruled_from():
     assert set(ruled) == set(MODES)
     shipped = Settings.from_env(ENV | parse_env_file(root / "env.baseten.example.sh") | {"CHRISTINA_API_KEY": "k"})
     assert shipped.consult_mode == "medium"
-    ceilings = ("consult_max_steps", "consult_max_usd", "consult_max_tokens", "consult_max_wall_s")
-    # `low` was measured at 120,000 / 180 s; the shared ceilings are 240,000 / 360 s by P9-F9 (open,
-    # reported to the operator), so only steps and USD are compared for it.
-    compared = {"low": ceilings[:2], "medium": ceilings}
+    from src.mcp.consult import consult_budget
+
     for mode, column in ruled.items():
         row = MODES[mode]
         assert (row["plan_driven"], row["retriever"]) == (column["plan_driven"], column["retriever"])
         assert (shipped.rrf_k, shipped.hybrid_pool) == (column["rrf_k"], column["hybrid_pool"]) == (None, None)
-        for name in compared[mode]:
-            assert getattr(shipped, name) == column[name], (mode, name)
+        budget = consult_budget(shipped, mode)
+        assert (budget.max_steps, budget.max_tokens, budget.max_wall_s) == (
+            column["consult_max_steps"], column["consult_max_tokens"], column["consult_max_wall_s"],
+        ), mode
+        assert shipped.consult_max_usd == column["consult_max_usd"]
+        assert budget.max_usd == float(column["consult_max_usd"])
+
+
+@pytest.mark.parametrize("name", ["CHRISTINA_CONSULT_MAX_TOKENS_LOW", "CHRISTINA_CONSULT_MAX_WALL_S_LOW"])
+def test_lows_ceilings_are_required_and_operational(name):
+    """P9-F9 ruling 2026-10-02: `low` is a `MODES` row, so its pair is required, never defaulted."""
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env({k: v for k, v in ENV.items() if k != name})
+    assert name.removeprefix("CHRISTINA_").lower() in OPERATIONAL

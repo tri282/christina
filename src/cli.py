@@ -56,6 +56,7 @@ from src.ingest.nodes import load_consolidate_entry
 from src.ingest.state import RunState
 from src.mcp.consult import (
     ConsultDeps,
+    consult_budget,
     graph_knobs,
     mode_config_version,
     mode_unbindable,
@@ -704,6 +705,7 @@ def _approve(conn: sqlite3.Connection, settings: Settings, run_id: str) -> int:
         logger.error("mode_unavailable: %s needs mode=%r, which needs %s", run_id, mode, ", ".join(missing))
         return 2
     plan_driven = MODES[mode]["plan_driven"]
+    budget = consult_budget(settings, mode)
     bind_retriever(
         executor, conn=conn, retriever=MODES[mode]["retriever"],
         embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,

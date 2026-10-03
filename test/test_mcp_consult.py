@@ -35,6 +35,7 @@ ENV = {
     "user_agent": "christina/0.1", "rate_card_path": "pricing/2026-09-15.json",
     "consult_subquestion_cap": 1, "consult_plan_query_cap": 3, "consult_max_steps": 40, "consult_max_wall_s": 600.0,
     "consult_max_tokens": 150_000, "consult_max_usd": "0.05", "retriever_limit": 10,
+    "consult_max_tokens_low": 100_000, "consult_max_wall_s_low": 300.0,
     "consult_loop_n": 3, "consult_worker_max_turns": 6, "consult_fanout_limit": 4,
     "consult_max_proposals": 3, "checkpoint_path": ":memory:",
     "provider_routing": "", "retriever": "fts5", "consult_mode": "medium",
@@ -617,3 +618,29 @@ def test_only_a_low_gap_carries_the_retry_with_medium_hint(monkeypatch, hub, mod
     deps = mcp_consult.ConsultDeps(settings=_embed_keyed(**_EMBED), missing=[], conn=hub, session_run_id=None, code_rev="abc")
     response = asyncio.run(mcp_consult.ask_hub({"question": "q", "mode": mode}, deps))
     assert ('mode="medium"' in response.get("hint", "")) is hinted
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "ceilings"),
+    [
+        ({"mode": "low"}, {}, (100_000, 300.0)),
+        ({"mode": "medium"}, {}, (150_000, 600.0)),
+        ({}, {"plan_driven": True, "retriever": "dense"}, (150_000, 600.0)),
+    ],
+)
+def test_each_mode_binds_its_own_ceilings_and_eval_keywords_the_shared_ones(monkeypatch, hub, args, kwargs, ceilings):
+    """P9-F9 ruling 2026-10-02: `low` runs at its measured 9k pair, steps and USD stay shared."""
+    from src.consult.state import ConsultResult
+
+    seen: list[tuple[int, int, float, float | None]] = []
+
+    async def stub(question, executor, **_kw):
+        b = executor.ledger._budget
+        seen.append((b.max_steps, b.max_tokens, b.max_wall_s, b.max_usd))
+        return ConsultResult(rung="GAP", question=question)
+
+    monkeypatch.setattr(mcp_consult, "run_consult", stub)
+    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
+    deps = mcp_consult.ConsultDeps(settings=_embed_keyed(**_EMBED), missing=[], conn=hub, session_run_id=None, code_rev="abc")
+    asyncio.run(mcp_consult.ask_hub({"question": "q"} | args, deps, **kwargs))
+    assert seen == [(40, *ceilings, 0.05)]

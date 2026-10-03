@@ -81,6 +81,18 @@ def mode_unbindable(settings: Settings, mode: str) -> list[str]:
     return [f"CHRISTINA_{n.upper()}" for n in sorted(EMBED_FIELDS) if getattr(settings, n) is None]
 
 
+def consult_budget(settings: Settings, mode: str | None) -> TrajectoryBudget:
+    """A consult's ceilings: the mode's pair (P9-F9), or the shared one for an eval-keyword consult
+    (`mode is None`). Steps and USD are always shared."""
+    low = mode is not None and MODES[mode]["ceilings"] == "low"
+    return TrajectoryBudget(
+        max_steps=settings.consult_max_steps,
+        max_wall_s=settings.consult_max_wall_s_low if low else settings.consult_max_wall_s,
+        max_tokens=settings.consult_max_tokens_low if low else settings.consult_max_tokens,
+        max_usd=settings.consult_budget_usd(),
+    )
+
+
 def mode_config_version(settings: Settings, mode: str) -> str:
     """`config_version` of a production consult (D182, D211): the resolved mode and its row replace
     the defaults, so one mode hashes the same whatever `CHRISTINA_CONSULT_MODE` or
@@ -184,10 +196,7 @@ async def ask_hub(
         plan_driven, bound = MODES[mode]["plan_driven"], MODES[mode]["retriever"]
         config_version = mode_config_version(settings, mode)
     run_id = new_run_id()
-    budget = TrajectoryBudget(
-        max_steps=settings.consult_max_steps, max_wall_s=settings.consult_max_wall_s,
-        max_tokens=settings.consult_max_tokens, max_usd=settings.consult_budget_usd(),
-    )
+    budget = consult_budget(settings, mode)
     wiring = build_wiring(
         run_id=run_id, provider=settings.provider, tier_cheap_model=settings.tier_cheap_model,
         tier_deep_model=settings.tier_deep_model, base_url=settings.provider_base_url,

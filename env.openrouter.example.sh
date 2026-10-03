@@ -44,6 +44,9 @@ export CHRISTINA_CONSULT_MAX_STEPS=72
 export CHRISTINA_CONSULT_MAX_WALL_S=360
 # 240000 (was 120000): D216 re-ruled from the loop-fts5-raised row (P9-F9, operator 2026-10-02).
 export CHRISTINA_CONSULT_MAX_TOKENS=240000
+# mode="low" only: plan-dense's measured 9k column ceilings (P9-F9, operator ruling 2026-10-02).
+export CHRISTINA_CONSULT_MAX_TOKENS_LOW=120000
+export CHRISTINA_CONSULT_MAX_WALL_S_LOW=180
 # D162 (overturned on the value, kept on the shape): 0.50 on every column, so the token ceiling
 # trips first here too.
 export CHRISTINA_CONSULT_MAX_USD=0.50

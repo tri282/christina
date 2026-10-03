@@ -674,10 +674,14 @@ def test_approve_of_a_low_consult_rebuilds_the_plan_graph_and_its_dense_retrieve
     conn.execute("UPDATE run SET consult_mode = 'low' WHERE id = ?", (consult_id,))
     conn.commit()
     seen: list[tuple[bool, str]] = []
+    resume_ceilings: list[tuple[int, float]] = []
 
     async def fake_graph(settings, executor, plan_driven, use):
         seen.append((plan_driven, executor.retriever.name))
-        return PROPOSALS if len(seen) == 1 else []
+        if len(seen) == 1:
+            return PROPOSALS
+        resume_ceilings.append((executor.ledger._budget.max_tokens, executor.ledger._budget.max_wall_s))
+        return []
 
     monkeypatch.setattr(cli, "_with_consult_graph", fake_graph)
     _answer(monkeypatch, "n", "n")
@@ -686,6 +690,7 @@ def test_approve_of_a_low_consult_rebuilds_the_plan_graph_and_its_dense_retrieve
 
     name = "vec:qwen/qwen3-embedding-8b:claim+method+prose"
     assert seen == [(True, name), (True, name)]
+    assert resume_ceilings == [(100_000, 300.0)]  # low's pair, not the shared 150000 / 600
     resume = conn.execute("SELECT * FROM run WHERE resumed_from = ?", (consult_id,)).fetchone()
     assert (resume["retriever"], resume["consult_mode"]) == (name, "low")
     assert resume["config_version"] == mode_config_version(Settings.from_env(), "low")

@@ -28,15 +28,17 @@ HYBRID_FIELDS = frozenset({"rrf_k", "hybrid_pool"})
 class ModeRow(TypedDict):
     plan_driven: bool
     retriever: Literal["fts5", "dense", "hybrid"]
+    #: Which token/wall pair bounds the mode: the shared `consult_max_*` or the `_low` pair.
+    ceilings: Literal["shared", "low"]
 
 
 #: The consult modes shipped by the P9-F9 ruling (D211); `ConsultMode` and these keys are one set.
 ConsultMode = Literal["low", "medium"]
-#: The only map from a caller's mode to a graph and a retriever (D182, D211). No per-mode ceilings:
-#: every mode uses the shared consult ceilings (P9-F9).
+#: The only map from a caller's mode to a graph, a retriever and its ceilings (D182, D211). Each
+#: mode runs at the ceilings of the 9k column it was ruled from (P9-F9).
 MODES: dict[str, ModeRow] = {
-    "low": {"plan_driven": True, "retriever": "dense"},
-    "medium": {"plan_driven": False, "retriever": "fts5"},
+    "low": {"plan_driven": True, "retriever": "dense", "ceilings": "low"},
+    "medium": {"plan_driven": False, "retriever": "fts5", "ceilings": "shared"},
 }
 
 #: D200: no provider-side tool may be switched on from config.
@@ -135,6 +137,8 @@ OPERATIONAL = frozenset(
         "consult_max_wall_s",
         "consult_max_tokens",
         "consult_max_usd",
+        "consult_max_tokens_low",
+        "consult_max_wall_s_low",
         "ingest_max_steps",
         "ingest_max_wall_s",
         "ingest_max_tokens",
@@ -233,6 +237,9 @@ class Settings(BaseModel):
     consult_max_tokens: int
     #: '' means None (D108's convention): no dollar ceiling, only steps/wall/tokens gate.
     consult_max_usd: str
+    #: `low`'s own token/wall pair (P9-F9: its measured 9k column); steps and USD stay shared.
+    consult_max_tokens_low: int
+    consult_max_wall_s_low: float
     #: The spawned ingest's own ceilings, per paper (D108, operator 2026-09-24): ingest_max_steps=65,
     #: ingest_max_wall_s=1000, ingest_max_tokens=225000, ingest_max_usd=0.06.
     ingest_max_steps: int

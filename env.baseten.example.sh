@@ -67,6 +67,9 @@ export CHRISTINA_CONSULT_MAX_STEPS=72
 export CHRISTINA_CONSULT_MAX_WALL_S=360
 # 240000 (was 120000): D216 re-ruled from the loop-fts5-raised row (P9-F9, operator 2026-10-02).
 export CHRISTINA_CONSULT_MAX_TOKENS=240000
+# mode="low" only: plan-dense's measured 9k column ceilings (P9-F9, operator ruling 2026-10-02).
+export CHRISTINA_CONSULT_MAX_TOKENS_LOW=120000
+export CHRISTINA_CONSULT_MAX_WALL_S_LOW=180
 export CHRISTINA_CONSULT_MAX_USD=0.05
 # The spawned ingest's ceilings, per paper (D108, operator 2026-09-24).
 # 100: P9-F4, a 28-section paper needs 99 (spans + second looks + 3 x sections + 5); max used 77 (operator 2026-10-01).
