@@ -1,6 +1,6 @@
 """P9 verdicts over the scored grid: M-low, M-high, the outcome row, the report-only list, the D216
 trigger and the big grid, all as frozen in `eval/p9_rules.md` (D181, D214, D216). Reads the
-`eval.p9_score` report only. See plans/christina/04-plan/phase-9j-modes-hybrid.md (9j-a step 6).
+`eval.p9_score` report only. See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

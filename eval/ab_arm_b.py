@@ -1,6 +1,5 @@
 """A/B eval arm B driver: one `claude -p` per question under D133's frozen isolation tuple, with
-D135's per-session bound and D141's non-answer classing. See
-plans/christina/02-decide/d131-p5-harness.md D133 + its revision, and d135-p5-set-axis.md D135/D141.
+D135's per-session bound and D141's non-answer classing. See D133, D135, D141.
 
 Nothing here calls the real `claude` binary itself - `claude_binary` is a parameter so a test injects
 a fixture script; running the real thing is `[RUN - needs approval]`, never this module's default.

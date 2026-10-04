@@ -1,7 +1,7 @@
 """The concurrency sweep harness: n runs per arm, each to its own scratch hub (P1 step 9, B4).
 
 Arms differ only in `CHRISTINA_FANOUT_LIMIT`, which is OPERATIONAL (operator 2026-09-21), so every
-run shares one `config_version` and the arms pool. See plans/christina/04b-schedule/schedule-p1.md.
+run shares one `config_version` and the arms pool. See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """A/B headline runner: the frozen set, one working copy of the frozen base hub, every column
 interleaved per question (A r1, single-pass, B, A r2), fail-closed ceilings and hub integrity checks.
-See plans/christina/02-decide/d135-p5-set-axis.md (D136, D137, D141).
+See D136, D137, D141 and docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

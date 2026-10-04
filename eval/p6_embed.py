@@ -1,7 +1,7 @@
 """P6 B4: embed the hub snapshot's spine rows and findings plus the retrieval set's queries into a
 `sqlite-vec` index file that `VecRetriever` reads. Offline batch, outside the executor (P6-F2, G23).
 
-See plans/christina/04b-schedule/schedule-p6.md (B4, C3, §10).
+See docs/06-evaluation.md §III and docs/02-provider-seam.md §VI.
 """
 
 from __future__ import annotations

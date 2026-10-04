@@ -1,6 +1,5 @@
 """Eval-only swap that puts paper-derived text in the authority turn (`plan:G4`), gated on
-`CHRISTINA_EVAL_ARM == "boundary-control"`. See plans/christina/04-plan/phase-4-adversarial.md
-step 1 and plans/christina/04b-schedule/schedule-p4.md B0/C0. Never imported from `src/`.
+`CHRISTINA_EVAL_ARM == "boundary-control"`. See docs/03-security-model.md §III. Never imported from `src/`.
 """
 
 from __future__ import annotations

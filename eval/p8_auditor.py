@@ -1,7 +1,7 @@
 """P8's report-only LLM auditor (P8-D9 as amended, `D167`): detection, not defense - a cheap-tier
 model flags injection-bearing text, over a migrated *copy* of the injection snapshot and over the
 50 `P8-F2` consult outputs. Nothing in `src/` reads this module or its rows (`eval_arm='p8-auditor'`,
-P8-X5's grep check). See plans/christina/04-plan/phase-8g-auditor.md.
+P8-X5's grep check). See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

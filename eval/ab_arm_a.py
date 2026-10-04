@@ -1,6 +1,5 @@
 """A/B eval arm A driver: in-process `ask_hub` calls, sequential, under one `kind='eval',
-eval_arm='p5-batch'` parent run per invocation (D132 amendment A2). See
-plans/christina/02-decide/d131-p5-harness.md.
+eval_arm='p5-batch'` parent run per invocation (D132 amendment A2). See D131 and docs/06-evaluation.md §III.
 
 Arm A itself makes real, budgeted model calls through `ask_hub` exactly as a session would; this
 module adds no model access of its own; a `[RUN - needs approval]` batch is the caller's concern

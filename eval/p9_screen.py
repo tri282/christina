@@ -1,5 +1,5 @@
 """P9b-S9 screen-eval driver: parse + screen only, on source files, per cell and seeded half (D189).
-See plans/christina/04-plan/phase-9g-cascade-eval.md step 5.
+See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

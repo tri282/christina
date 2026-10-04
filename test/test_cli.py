@@ -941,10 +941,11 @@ def _embed_env(monkeypatch, tmp_path, **overrides: str) -> Path:
     return hub
 
 
-def test_embed_refuses_unless_the_retriever_is_dense(monkeypatch, tmp_path):
+def test_embed_without_embed_settings_names_the_missing_env_vars(monkeypatch, tmp_path, caplog):
     hub = _embed_env(monkeypatch, tmp_path)
     open_hub(hub, busy_timeout_ms=5000, role="dev").close()
     assert cli.main(_EMBED_ARGS) == 2
+    assert "CHRISTINA_EMBED_MODEL" in caplog.text and "CHRISTINA_EMBED_API_KEY" in caplog.text
     conn = sqlite3.connect(hub)
     assert conn.execute("SELECT count(*) FROM run").fetchone()[0] == 0
     conn.close()
@@ -962,7 +963,7 @@ def test_embed_fills_as_a_stamped_embed_run_and_reports_tokens_and_usd(monkeypat
     from test.test_write import ingest_run, record
 
     hub = _embed_env(
-        monkeypatch, tmp_path, CHRISTINA_RETRIEVER="dense", CHRISTINA_EMBED_MODEL=MODEL,
+        monkeypatch, tmp_path, CHRISTINA_EMBED_MODEL=MODEL,
         CHRISTINA_EMBED_BASE_URL="https://example.invalid/v1", CHRISTINA_EMBED_API_KEY="fake",
         CHRISTINA_EMBED_ROUTING='{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}', CHRISTINA_EMBED_RPD="2000",
     )
@@ -1304,3 +1305,80 @@ def test_ingest_report_states_the_screen_verdict(capsys, reason, expected):
     state.screen = ScreenRecord(rows=[ScreenRow(0, "jev", "jev", "0" * 16, "scored", 0.95)], hold_reason=reason)
     cli._report(state, SimpleNamespace(steps=[]), "r1", "complete")
     assert expected in capsys.readouterr().out
+
+
+# --- ingest-time embedding (D217) ------------------------------------------------------------------
+
+_INGEST_CEILINGS = ["--max-steps", "200", "--max-wall-s", "120", "--max-tokens", "200000"]
+_EMBED_ENV = {
+    "CHRISTINA_EMBED_MODEL": "qwen/qwen3-embedding-8b", "CHRISTINA_EMBED_BASE_URL": "https://example.invalid/v1",
+    "CHRISTINA_EMBED_API_KEY": "fake", "CHRISTINA_EMBED_RPD": "2000",
+    "CHRISTINA_EMBED_ROUTING": '{"order": ["deepinfra"], "allow_fallbacks": false, "zdr": true}',
+}
+
+
+def _ingest_dry(monkeypatch, tmp_path, *extra: str, embed_env: bool = True) -> tuple[int, Path]:
+    from test.test_graph import paper_html
+
+    hub = _embed_env(monkeypatch, tmp_path, CHRISTINA_SECTION_CHAR_FLOOR="200",
+                     **(_EMBED_ENV if embed_env else {}))
+    monkeypatch.chdir(_ROOT)
+    path = paper_html(tmp_path)
+    return cli.main(["ingest", str(path), "--dry-run", *_INGEST_CEILINGS, *extra]), hub
+
+
+def test_a_dry_run_ingest_embeds_its_rows_on_the_fake_and_reports_the_count(monkeypatch, tmp_path, capsys):
+    code, hub = _ingest_dry(monkeypatch, tmp_path)
+
+    out = capsys.readouterr().out
+    conn = sqlite3.connect(hub)
+    rows = conn.execute("SELECT count(*) FROM embedding").fetchone()[0]
+    assert code == 0 and rows > 0
+    assert f"embed      : {rows} row(s) embedded for paper 1" in out
+    assert conn.execute("SELECT partial FROM run WHERE kind = 'ingest'").fetchone()[0] == 0
+    conn.close()
+
+
+def test_a_failed_embed_ends_the_run_partial_and_prints_the_retry_command(monkeypatch, tmp_path, capsys):
+    from src.providers.contract import ProviderError
+    from test.test_executor_embed import FakeEmbedProvider
+
+    def bind_failing(executor, settings, *, dry_run):
+        executor.providers["embed"] = FakeEmbedProvider(fail=ProviderError("upstream 500", status=500))
+
+    monkeypatch.setattr(cli, "_bind_embed", bind_failing)
+    code, hub = _ingest_dry(monkeypatch, tmp_path)
+
+    out = capsys.readouterr().out
+    conn = sqlite3.connect(hub)
+    assert code == 0
+    assert conn.execute("SELECT status, partial FROM run WHERE kind = 'ingest'").fetchone() == ("complete", 1)
+    assert conn.execute("SELECT status FROM paper").fetchone()[0] == "complete"
+    total = conn.execute("SELECT count(*) FROM spine_fts").fetchone()[0]
+    assert "EMBED FAILED: embed_unavailable: upstream 500; the run is partial" in out
+    assert f"embed      : 0/{total} rows covered for paper 1" in out
+    assert f"retry      : christina embed --max-steps {-(-total // 32)} --max-wall-s 60 --max-tokens " in out
+    conn.close()
+
+
+def test_an_unconfigured_ingest_hints_and_is_not_partial(monkeypatch, tmp_path, capsys):
+    code, hub = _ingest_dry(monkeypatch, tmp_path, embed_env=False)
+
+    out = capsys.readouterr().out
+    conn = sqlite3.connect(hub)
+    assert code == 0
+    assert "embed      : skipped, embed settings unset" in out
+    assert conn.execute("SELECT partial FROM run WHERE kind = 'ingest'").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM embedding").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM run_step WHERE tool = 'skip:embed_unconfigured'").fetchone()[0] == 1
+    conn.close()
+
+
+def test_no_embed_ingest_writes_no_embedding_rows(monkeypatch, tmp_path, capsys):
+    code, hub = _ingest_dry(monkeypatch, tmp_path, "--no-embed")
+
+    conn = sqlite3.connect(hub)
+    assert code == 0 and "skipped (--no-embed)" in capsys.readouterr().out
+    assert conn.execute("SELECT count(*) FROM embedding").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM run_step WHERE tier = 'embed'").fetchone()[0] == 0
+    conn.close()

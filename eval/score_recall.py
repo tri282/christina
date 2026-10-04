@@ -13,7 +13,7 @@ Coverage generally exceeds fidelity: the gap is largely the extractor paraphrasi
 source sentence while still anchoring to the right place in the document (`P0-F56`). Cluster
 scoring implements D44's rule (`P0-F57`): a cluster counts as found if any member claim was
 found, so an extractor that only caught the abstract's copy of an idea is not scored as missing
-four claims. See `plans/christina/04-plan/phase-0/findings.md`, P0-F52/P0-F54/P0-F56/P0-F57.
+four claims. See P0-F52/P0-F54/P0-F56/P0-F57 in docs/EVIDENCE.md.
 """
 
 from __future__ import annotations

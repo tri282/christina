@@ -1,6 +1,5 @@
 """P9 grid runner: four default columns plus the D216 follow-up column, interleaved per question on
-one work copy of `hub.p9-base.db` (D210, D213, D215, D216). See
-plans/christina/04-plan/phase-9j-modes-hybrid.md (9j-a step 6).
+one work copy of `hub.p9-base.db` (D210, D213, D215, D216). See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

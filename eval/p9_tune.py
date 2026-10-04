@@ -1,6 +1,6 @@
 """P9 hybrid tuning: paper recall@10 on slice R's answerable rows over `rrf_k` x `hybrid_pool`,
 retrieval only, on a scratch copy of the base (D183, D210 (iii), `eval/p9_rules.md` revision 2).
-See plans/christina/04-plan/phase-9j-modes-hybrid.md (9j-a step 7).
+See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

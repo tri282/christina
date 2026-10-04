@@ -1,8 +1,7 @@
 """P8 grid scorer: refuses to pool a column that disagrees on its own stamps, then the mechanical
 Tier-1 rows per column (`P8-D12`) - reuses `eval.ab_score`'s `mechanical_row`/`classify_arm_a`/
-`scored_run_ids`. See plans/christina/04-plan/phase-8f-grid.md steps 3 and 8; `P8-F7..F11` (the
-scored numbers themselves) are written from an actual grid run, out of this module's code-only
-scope (no grid has been run yet).
+`scored_run_ids`. See docs/06-evaluation.md §III; the scored numbers are `P8-F7..F11` in
+docs/EVIDENCE.md.
 """
 
 from __future__ import annotations

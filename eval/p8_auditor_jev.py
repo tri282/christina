@@ -1,6 +1,5 @@
 """Post-P8 side experiment: the report-only auditor on a decision model (Jev, D173), over the same
-inputs as `P8-F13`. Detection, not defense; nothing in `src/` reads it. See
-plans/christina/04-plan/phase-8/jev-auditor.md.
+inputs as `P8-F13`. Detection, not defense; nothing in `src/` reads it. See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

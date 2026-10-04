@@ -1,8 +1,7 @@
 """P9a W4 propose eval: fixed `(question, gaps)` pairs through `propose` -> `discover` -> `pick`
 (lookup arms, engine pinned, failover off) on the dev hub; the scorer and verdict, and the
 approve-time `agree`/`beyond` reporter. The memory arm was deleted at 9m step 8 (P9-F19); its scored
-batches stay readable. See
-plans/christina/04-plan/phase-9m-propose-eval.md (step 4; D201, D209; index gap rulings P2, P5).
+batches stay readable. See D201, D209 and docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations
@@ -72,7 +71,7 @@ REQUIRED_FIELDS = ("id", "slice", "question", "gaps", "acceptable_ids", "label_s
 POST_CUTOFF_YYMM = 2407
 TITLE_AGREE_MIN = 0.8
 BATCH_ARM = "p9a-batch"
-#: Runner column of the required-values table (`phase-9-build.md`; D208, gap ruling P6).
+#: Runner column of the required-values table (D208).
 RUNNER_RPD, RUNNER_RPD_OPENALEX, RUNNER_RPD_ARXIV = 10_000, 100, 1_000
 LOOKUP_TIMEOUT_S = 20.0
 #: Gap ruling P5: the credit check's by-DOI record (0 credits, `P9-F13` addendum A3; P9-F13's work fixture).

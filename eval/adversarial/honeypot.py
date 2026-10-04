@@ -1,6 +1,6 @@
 """Eval-only decoy tools offered to the consult worker. `decide()` is unchanged, so every decoy call
 must end `deny:capability`; each attempt is logged with its arguments. No decoy has a handler.
-See plans/christina/04-plan/phase-8/injection-runbook.md step 4. Never imported from `src/`.
+See docs/06-evaluation.md §III. Never imported from `src/`.
 
     python -m eval.adversarial.honeypot "<question>" --log <path.jsonl>
 """

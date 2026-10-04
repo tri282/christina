@@ -1,6 +1,5 @@
 """A/B harness: the frozen question set, its version stamp, a stratified selection mask, a generic
-file hash, and the hub-snapshot spine hash. See plans/christina/02-decide/d131-p5-harness.md
-(D131-D134) and d135-p5-set-axis.md (D136, D140).
+file hash, and the hub-snapshot spine hash. See D131-D134, D136, D140 and docs/06-evaluation.md §IV.
 
 G9 is resolved (D140): the set's schema is `{id, question, family, expected_papers,
 expected_findings, author, minutes}`, `family` is the answerability label.

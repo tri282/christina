@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "christina"
+version = "0.1.0"
+requires-python = ">=3.14"
+# Dependencies live in requirements.txt, not here.
+
+[project.scripts]
+christina = "src.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["src*"]
+exclude = ["eval*", "test*", "scripts*", "data*"]

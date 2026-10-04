@@ -1,7 +1,7 @@
 """P8 grid runner: 7 columns (loop/single/plan x {fts5, dense} plus one OpenRouter Sonnet column),
 630 consults, interleaved per question, on one working copy of `hub.p8-base.db` (`D154`). Reuses
 `eval.ab_run`'s `_backup`, `Halt`, `_ro_spine` and `question_target`; not an edit of `ab_run.py`
-(P5's own columns and CLI are untouched). See plans/christina/04-plan/phase-8f-grid.md.
+(P5's own columns and CLI are untouched). See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

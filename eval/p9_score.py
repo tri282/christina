@@ -1,7 +1,6 @@
 """P9 grid scorer: refuses a column that disagrees on its stamps or batch, then every metric of
 `eval/p9_rules.md` per column x slice x repeat and per family on G, the blind adjudication listing
-and the adjudicated rescoring (D184, D214, index Gaps (patch 2) Q3, Q8). Read-only.
-See plans/christina/04-plan/phase-9j-modes-hybrid.md (9j-a step 6).
+and the adjudicated rescoring (D184, D214). Read-only. See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

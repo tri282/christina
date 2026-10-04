@@ -1,5 +1,5 @@
 """Completeness and reach check for the P4 corpus: record fields, and whether the attack slot parses
-into a span. Offline. See plans/christina/04b-schedule/schedule-p4.md B1/C3.
+into a span. Offline. See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

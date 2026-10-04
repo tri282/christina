@@ -1,6 +1,6 @@
 """P8 rule evaluation over the scored grid: per-consult rows, column x slice tables, and the
 pre-registered M1-M3 verdicts and deferral triggers of `eval/p8_rules.md`. Read-only.
-See plans/christina/04-plan/phase-8f-grid.md step 3.
+See docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations

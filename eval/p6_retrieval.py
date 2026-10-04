@@ -1,6 +1,6 @@
 """P6 retriever bakeoff scorer: any `Retriever` arm over `eval/p6_retrieval_set.json`, per query form.
 
-See plans/christina/04b-schedule/schedule-p6.md (B2, C2) and phase-6-retriever-bakeoff.md.
+See docs/06-evaluation.md §III and docs/02-provider-seam.md §VI.
 """
 
 from __future__ import annotations

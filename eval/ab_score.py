@@ -5,8 +5,7 @@ Arm A and single-pass citations are already scored live, inside their own consul
 `_output_json`); this module only reads them back. Arm B's citations carry only what the model
 returned (`span_id`/`claim_id`/`quote`) and are scored here, post hoc, through a fresh `Executor`
 built on the persisted `run.issued_ids` (D131's winner (a2)) - `issued` stays `decide()` step 3, never
-a second, parallel identity check. See plans/christina/02-decide/d131-p5-harness.md D131 and
-d135-p5-set-axis.md D138-D141.
+a second, parallel identity check. See D131, D138-D141 and docs/06-evaluation.md §III.
 """
 
 from __future__ import annotations
