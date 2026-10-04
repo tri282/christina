@@ -439,7 +439,7 @@ def test_resolver_retries_an_arxiv_429_then_resolves():
 
     resolve, made = h.make_resolver(_Throttled(2), sleep=sleep)
     assert asyncio.run(resolve("2501.00001")) == "T"
-    assert waits == [45.0, 45.0] and made["by_id"] == 3 and made["retry_429"] == 2
+    assert waits == [45.0, 45.0] and made["by_id"] == 3 and made["retry_quota"] == 2
 
 
 def test_resolver_raises_quota_once_the_backoff_is_spent():
@@ -449,3 +449,18 @@ def test_resolver_raises_quota_once_the_backoff_is_spent():
     resolve, _ = h.make_resolver(_Throttled(9), sleep=sleep)
     with pytest.raises(LookupFailed, match="^quota"):
         asyncio.run(resolve("2501.00001"))
+
+
+def test_resolver_retries_an_arxiv_timeout():
+    class TimesOut(_Throttled):
+        async def by_id(self, pid):
+            self.calls += 1
+            if self.calls == 1:
+                raise LookupFailed("transport", "export.arxiv.org unreachable: TimeoutError", host="export.arxiv.org")
+            return type("C", (), {"title": "T"})()
+
+    async def sleep(s):
+        pass
+
+    resolve, made = h.make_resolver(TimesOut(0), sleep=sleep)
+    assert asyncio.run(resolve("2501.00001")) == "T" and made["retry_transport"] == 1
