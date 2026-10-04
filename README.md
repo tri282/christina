@@ -128,9 +128,16 @@ christina approve <run_id>
 ```
 
 **From Claude Code.** Register `scripts/serve-main.sh` as a local MCP server. It sources the key and
-env files itself, so no key lands in `~/.claude.json`. Claude Code then sees `ask_hub` and the
-granular tools. There is no approve tool over MCP: `ask_hub` returns the approval command, and the
-operator runs it.
+env files itself, so no key lands in `~/.claude.json`.
+
+```bash
+claude mcp add christina -- /abs/path/to/christina/scripts/serve-main.sh
+claude mcp list        # christina should show as connected
+```
+
+Claude Code then sees `ask_hub` and the granular tools; after changing env files, reconnect with
+`/mcp`. There is no approve tool over MCP: `ask_hub` returns the approval command, and the operator
+runs it.
 
 Full operator guide (every command and flag, cost controls, holds and review, troubleshooting):
 [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
@@ -144,6 +151,7 @@ Full operator guide (every command and flag, cost controls, holds and review, tr
 | [`docs/07-ingest.md`](docs/07-ingest.md) / [`docs/08-consult.md`](docs/08-consult.md) | the two graphs, node by node |
 | [`docs/03-security-model.md`](docs/03-security-model.md) | threat model, `decide()`, egress approval |
 | [`docs/09-results.md`](docs/09-results.md) / [`docs/10-decisions.md`](docs/10-decisions.md) | what was measured; what was decided and refused |
+| [`docs/11-limitations-and-roadmap.md`](docs/11-limitations-and-roadmap.md) | known limitations, measured; what comes next |
 | [`docs/EVIDENCE.md`](docs/EVIDENCE.md) | every number, with provenance |
 
 ## VI. Scope

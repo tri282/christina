@@ -88,7 +88,7 @@ Each table: what was decided, what was chosen and rejected, the reason in one li
 | id / item | what | outcome | why | revisit when |
 |---|---|---|---|---|
 | memory propose arm (`D201`) | propose arXiv ids from model memory | deleted | lookup: 0 wrong-but-fetchable ids in 152; memory: 76 in 121 (P9-F19) | not planned; `christina ingest <id>` covers a paper the operator knows |
-| R6 `get_entity` (`D202`) | a cross-paper entity read tool | deferred | 45 of 1,014 entities (4.4%) appear in more than one paper, under the pre-registered 10% bar (P9-F20) | hub at 50+ papers, or an entity-canonicalisation change |
+| R6 `get_entity` (`D202`) | a cross-paper entity read tool | deferred | 45 of 1,014 entities (4.4%) appear in more than one paper, under the pre-registered 10% bar (P9-F20) | next on the roadmap (operator 2026-10-04), after entity canonicalisation; see `11-limitations-and-roadmap.md` §II.2 |
 | R7 (`D202`) | verify and queue an id Claude Code found, without a consult | dropped | no recurring need | Claude Code repeatedly finds ids on its own and the operator wants them queued |
 | cross-process run lock | lock one paper's ingest across processes | refused | one operator; a duplicate ingest only wastes one run's tokens (`D2`) | more than one operator |
 | cross-process spend pooling (`D176`) | one spend ceiling shared across processes | deferred | each process has its own ceiling; the aggregator key cap bounds the route | two model-calling processes share one key for longer than a session, or an observed 429 or overspend |
@@ -103,7 +103,7 @@ Each table: what was decided, what was chosen and rejected, the reason in one li
 | `approve_fetch` MCP tool (`D6`, `D115`) | approve a fetch over MCP | refused | the proposing agent would approve its own egress | not planned |
 | `exclude_suspect` flag (`D125`) | filter suspect spans from a consult | deleted | accepted and ignored, it misreported what a consult did | as a stamped eval arm, never an MCP argument |
 | `stream()` (`D14`) | streaming provider method | dropped | nothing consumes a stream | a consumer exists; then a separate method |
-| OTel export, trace viewer (`D18`, `D151`) | span export and a trajectory UI | refused | `run_step` rows are the trace | a phase records a trajectory question the rows cannot answer |
+| OTel export, trace viewer (`D18`, `D151`) | span export and a trajectory UI | roadmap (operator 2026-10-04) | `run_step` rows stay the trace; an export to a self-hosted collector is a view over them | see `11-limitations-and-roadmap.md` §II.3 |
 | methods as finding support (`D80`, `D81`) | cite `method` rows from findings, or show them as context | refused | zero measured gain; mostly duplicates of claims | n/a |
 | findings-first retrieval, MMR (`P8-D10`) | remedies for the cross-paper diversity gap | deferred | trigger not fired (P8-F11) | finding reach or cross-paper false GAP crosses its threshold |
 | loop weak-spot fixes (`P8-D11`) | tune the loop worker on known misses | deferred | tuning on test items; trigger not fired (P8-F11) | cross-paper false GAP on the loop-dense column fires |
@@ -137,7 +137,7 @@ One row per publicly cited id. Status: `in force`, `amended by X`, `superseded b
 | `D15` | Readiness is one function, exposed as `hub_status()` and `christina status`; no HTTP side channel. | in force |
 | `D16` | Three units are vendored from the sibling project with provenance headers; everything else is rewritten. | in force |
 | `D17` | `pydantic` is the single schema source; `Settings` is a `BaseModel` with `from_env()`. | in force |
-| `D18` | No OTel export; the rows are the trace. | in force |
+| `D18` | No OTel export; the rows are the trace. | reopened 2026-10-04: OTel export is a roadmap item |
 | `D19` | First build scope: local PDF, one OpenAI-compatible adapter, four version ids stamped. | closed |
 | `D20` | The rate card is a hand-maintained `pricing/<date>.json`; a missing row yields `usd_notional = None`. | in force |
 | `D21` | `doc_text` is stored and spans index it; the source is never re-parsed. | in force |
@@ -249,7 +249,7 @@ One row per publicly cited id. Status: `in force`, `amended by X`, `superseded b
 | `D147` | mypy runs with `explicit_package_bases`; `mypy src eval` is clean, residual `test/` type errors are recorded, not fixed. | in force |
 | `D148` | SIGTERM during ingest closes the run `failed` and exits 143. | in force |
 | `D149` | Resume is fail-closed on source: the checkpointed sha256 must match; a target change is refused. | in force |
-| `D151` | No trace viewer; reopen when a phase records a trajectory question the rows cannot answer. | in force |
+| `D151` | No trace viewer; reopen when a phase records a trajectory question the rows cannot answer. | reopened 2026-10-04 with `D18` |
 | `D152` | Checkpoint pruning is deferred to a size trigger. | amended by `D180` (trigger 1 GB) |
 | `D154` | Retrieval-phase draft reconciled with its addendum before planning. | closed |
 | `D155` | Dense search embeds the query on an internal `retrieve.embed` node; `serve`'s granular path keeps FTS5. | in force |

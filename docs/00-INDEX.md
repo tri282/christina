@@ -20,6 +20,7 @@ operator and runs on hosted open-weights models. This set describes the system a
 | 06 | [`06-evaluation.md`](06-evaluation.md) | Evaluation method: rules, metrics, harnesses, question sets, tests |
 | 09 | [`09-results.md`](09-results.md) | What the measurements found, phase by phase |
 | 10 | [`10-decisions.md`](10-decisions.md) | What was decided, what was refused, and the register every `D###` id resolves in |
+| 11 | [`11-limitations-and-roadmap.md`](11-limitations-and-roadmap.md) | What it does not do well yet, and what comes next |
 | | [`EVIDENCE.md`](EVIDENCE.md) | Every number, `E1`-`E300`, with unit, denominator, date, producer and provenance |
 | | [`RUNBOOK.md`](RUNBOOK.md) | Operating it: install, commands, Claude Code registration, cost controls, troubleshooting |
 
