@@ -153,9 +153,8 @@ def _batch(pid, repeat, items, voided=False):
 
 
 def test_a_quota_row_voids_the_repeat_and_keeps_it_out_of_the_metrics():
-    assert h.is_voided([{"error": "quota: HTTP 429 from api.openalex.org"}], [])
-    assert h.is_voided([], [{"class": "quota"}])
-    assert not h.is_voided([{"error": "transport: HTTP 503"}], [{"class": "ok"}])
+    assert h.is_voided([{"error": "quota: HTTP 429 from api.openalex.org"}])
+    assert not h.is_voided([{"error": "transport: HTTP 503"}])
     hit = [item(a, s, [prop("2501.00001")]) for a in ("memory", "lookup/openalex") for s in ("new", "classic")]
     report = h.score_batches([_batch("p1", "r1", hit, voided=True), _batch("p2", "r2", hit)])
     assert report["voided"] == [{"parent_run_id": "p1", "repeat": "r1", "label": "voided"}]

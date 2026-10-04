@@ -254,9 +254,10 @@ def cost(steps: Sequence[Mapping[str, Any]], walls: Sequence[float]) -> dict[str
     }
 
 
-def is_voided(steps: Sequence[Mapping[str, Any]], attempts: Sequence[Mapping[str, Any]]) -> bool:
-    """D209 (iii): one `quota` row (or a harness-side `quota` on resolution) voids the batch's repeat."""
-    return any(str(s["error"] or "").startswith("quota") for s in steps) or any(a["class"] == "quota" for a in attempts)
+def is_voided(steps: Sequence[Mapping[str, Any]]) -> bool:
+    """D209 (iii): one `quota` row inside an arm's run voids the batch's repeat. A failed resolution
+    does not: it runs after the arm, spends no credits and is resumable (P9-F23, ruling 2026-10-03)."""
+    return any(str(s["error"] or "").startswith("quota") for s in steps)
 
 
 @dataclass(frozen=True)
@@ -754,7 +755,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             )
             cls = classify_item(ex.steps)
         except LookupFailed as exc:
-            cls, error = ("quota" if exc.error_class == "quota" else "resolve_failed"), str(exc)
+            cls, error = "resolve_failed", str(exc)
         except CallFailed as exc:
             cls, error = "model_unavailable", str(exc)
         wall_s = round(time.monotonic() - started, 3)
@@ -853,7 +854,7 @@ def load_batch(conn: sqlite3.Connection, out_dir: Path) -> Batch:
         run = get_run(conn, entry["run_id"])
         assert run is not None
         items.append(json.loads(run["output_json"]) | {"steps": [dict(s) for s in get_steps(conn, entry["run_id"])]})
-    return Batch(parent, stamps, items, voided=is_voided(all_steps, attempts))
+    return Batch(parent, stamps, items, voided=is_voided(all_steps))
 
 
 def cmd_score(args: argparse.Namespace) -> int:
