@@ -92,7 +92,7 @@ def test_no_package_imports_mediation(package):
 
 
 def test_consult_never_imports_a_hub_write_function():
-    """design.md §V.2: consult is read-only against the spine by construction. `src.hub.write` is
+    """docs/03-security-model.md §V: consult is read-only against the spine by construction. `src.hub.write` is
     the one module that can insert spine rows; `src/consult/` never reaches it, directly or through
     the trace writer (`src.hub.runs`, a different module - importing it is fine, it only ever
     appends `run`/`run_step` rows)."""

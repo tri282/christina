@@ -1,8 +1,7 @@
-"""Types threaded through the consult pipeline (design.md §V.2).
+"""Types threaded through the consult pipeline (docs/08-consult.md §II).
 
 Citation and assertion ids are model output, scored by `src.consult.scorer`, never trusted as a tool
-argument (D109, docs/03-security-model.md §V). See `plans/christina/05-impl/phase-3.md` for why this
-is a plain async pipeline rather than a compiled `StateGraph`.
+argument (D109, docs/03-security-model.md §V).
 """
 
 from __future__ import annotations

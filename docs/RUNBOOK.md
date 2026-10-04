@@ -117,7 +117,7 @@ christina ingest 2401.12345 \
   --max-tokens "$CHRISTINA_INGEST_MAX_TOKENS" --max-usd "$CHRISTINA_INGEST_MAX_USD"
 ```
 
-The target may be an arXiv id or a local file path. Naming it is the egress approval (`D115`). `--dry-run` uses a fake adapter: no network, no spend.
+The target may be an arXiv id or a local file path. Naming it is the egress approval (`D115`). `--dry-run` uses a fake adapter, fake embedding vectors included: no network, no spend. After `persist`, ingest embeds the paper's rows (`D217`), so `low` mode can answer from it at once; `--no-embed` skips that step. The embed step adds about 45 s of provider latency per paper ([E301](EVIDENCE.md#E301)).
 
 **Verify:**  
 
@@ -130,12 +130,12 @@ christina audit 1
 
 ### 3. Embed
 
-`low` mode retrieves densely, which needs an embedding row per span and claim. `embed` fills every missing or stale row, is idempotent, and requires `CHRISTINA_RETRIEVER=dense` in the shell:
+`low` mode retrieves densely, which needs an embedding row per span and claim. Ingest embeds each new paper itself. `embed` is the backfill and model-change tool, and the retry after an `EMBED FAILED` ingest: it fills every missing or stale row and is idempotent. It needs only the `CHRISTINA_EMBED_*` values, no retriever binding:
 
 **Embed the hub (reaches OpenRouter, spends):**  
 
 ```bash
-CHRISTINA_RETRIEVER=dense christina embed \
+christina embed \
   --max-steps 200 --max-wall-s 600 --max-tokens 2000000 --max-usd 0.05
 ```
 
@@ -165,9 +165,9 @@ All commands read their configuration from the environment. "Network" means beyo
 
 | command | what it does | spends | network | TTY / operator-only | key flags |
 |---|---|---|---|---|---|
-| `ingest <target>` | one paper into the hub: fetch (arXiv) or read (file), parse, screen, extract, consolidate, persist | yes | yes (arXiv fetch, provider, screen) | operator-only: never allow-listed, never over MCP | `--max-steps`, `--max-wall-s`, `--max-tokens` (required), `--max-usd`, `--replace`, `--resume RUN_ID`, `--from-cache`, `--skip-consolidate`, `--dry-run` |
+| `ingest <target>` | one paper into the hub: fetch (arXiv) or read (file), parse, screen, extract, consolidate, persist, embed | yes | yes (arXiv fetch, provider, screen) | operator-only: never allow-listed, never over MCP | `--max-steps`, `--max-wall-s`, `--max-tokens` (required), `--max-usd`, `--replace`, `--resume RUN_ID`, `--from-cache`, `--skip-consolidate`, `--no-embed`, `--dry-run` |
 | `consolidate <paper_id>` | re-enters the ingest graph at consolidate for a persisted paper | yes | provider | no | `--kind ingest\|eval` (required), ceilings (required), `--dry-run` |
-| `embed` | fills missing or stale embedding rows | yes | OpenRouter | no | ceilings (required), needs `CHRISTINA_RETRIEVER=dense` |
+| `embed` | backfill or model change: fills missing or stale embedding rows | yes | OpenRouter | no | ceilings (required); needs `CHRISTINA_EMBED_*` |
 | `ask <question>` | one consult, printed as JSON | yes | provider, lookup hosts (OpenAlex, arXiv metadata) | no | `--mode low\|medium` |
 | `approve <run_id>` | y/n per proposed paper of a suspended consult; spawns an `ingest` per approved target | yes | yes (fetch, provider) | TTY only, no `--yes`, no target flag; operator-only | none |
 | `review [paper_id]` | release or drop each open hold | no | no | TTY only; operator-only | `--context N` |
@@ -296,8 +296,9 @@ Measured cost: ingest per paper in [E261](EVIDENCE.md#E261); embedding a hub in 
 | `hub is untagged: christina migrate <backup-path> tags it ...` | existing non-empty file with no role tag | `christina migrate <backup>` under the intended role |
 | `hub at vN, code expects vM: christina migrate <backup-path>` | schema older than the code | `christina migrate <backup>`; `serve` reports `hub_unavailable` until you do |
 | `missing environment variables: ...` | a provider or hub file not sourced, or a required value absent | `christina status` lists the names; source both env files |
-| `CHRISTINA_RETRIEVER=dense is required to run christina embed` | `embed` run in a default (`fts5`) shell | prefix the command with `CHRISTINA_RETRIEVER=dense` |
-| `ask --mode low` answers with a GAP that names an embedding gap | spans or claims lack embedding rows (new paper not embedded) | `christina embed` as in section II; coverage then resolves |
+| `christina embed requires CHRISTINA_EMBED_...` | the embed settings are unset in this shell | source a provider file that sets them; Baseten and OpenRouter examples both do |
+| `EMBED FAILED: ...; the run is partial` at the end of `ingest` | the embed call failed (provider, quota or budget); the paper is committed and `complete`, but not fully covered | run the printed `christina embed --max-steps ...` command; the retry is idempotent |
+| `ask --mode low` answers with a GAP that names an embedding gap | spans or claims lack embedding rows (`--no-embed`, unset embed settings, an `EMBED FAILED` ingest, or a paper ingested before the hook) | `christina embed` as in section II; coverage then resolves |
 | `mode_unavailable` on `approve`, or `ask_hub` refuses `low` | `low` binds the dense retriever, so the `CHRISTINA_EMBED_*` values are required | source a provider file that sets them; Baseten and OpenRouter examples both do |
 | lookup reports `quota` and results come from arXiv | OpenAlex returned 429 or its daily rpd is spent; code fails over to arXiv search (`D204`) | none needed; raise `CHRISTINA_LOOKUP_RPD_OPENALEX` or wait for UTC rollover. `by_id` resolution always uses arXiv |
 | 429 from the model provider | provider rate limit, not the local limiter | rerun after a pause. A local `QuotaExhausted` is a different error: raise the `CHRISTINA_RPD_*` value deliberately |

@@ -91,7 +91,7 @@ ANSWER_AFFECTING_INGEST = _ANSWER_AFFECTING_SHARED | frozenset(
 )
 
 #: Knobs that can change a consult answer. Stamped as config_version("consult") on every consult run
-#: (D111). The sub-question cap is a hard truncation in code (design.md §V.2), so a change to it
+#: (D111). The sub-question cap is a hard truncation in code (docs/08-consult.md §II), so a change to it
 #: changes what a consult can even attempt. `max_output_tokens`/`consolidate_max_output_tokens` are
 #: reused from the ingest set (plan/worker/judge and synthesize's own output ceilings respectively):
 #: the consult graph reads both, so both are answer-affecting here too.
@@ -228,18 +228,18 @@ class Settings(BaseModel):
     #: as the rate-limit and budget ceilings: every caller states its own.
     fanout_limit: int
 
-    #: The plan node's sub-question cap: a hard truncation in code, not a prompt request (design.md
-    #: §V.2). No default (values in `env.baseten.example.sh`, annotated there).
+    #: The plan node's sub-question cap: a hard truncation in code, not a prompt request
+    #: (docs/08-consult.md §II). No default (values in `env.baseten.example.sh`, annotated there).
     consult_subquestion_cap: int
     #: The plan-driven arm's per-sub-question query cap (P8-D2): `retrieve` truncates
     #: `sub_question.queries` to this many, in code, same rule as `consult_subquestion_cap`.
     consult_plan_query_cap: int
-    #: The per-worker-trajectory repeat-memo threshold, `decide()` step 4 (design.md §VI.4).
+    #: The per-worker-trajectory repeat-memo threshold, `decide()` step 4 (docs/03-security-model.md §II).
     consult_loop_n: int
     #: The worker tool loop's turn bound (D114), the second terminator beside `consult_loop_n`:
     #: `loop_n` ends a worker that repeats itself, this ends one that neither repeats nor stops.
     consult_worker_max_turns: int
-    #: `propose`'s cap on proposals per consult (design.md §V.2 node 4b).
+    #: `propose`'s cap on proposals per consult (docs/08-consult.md §V).
     consult_max_proposals: int
     #: Worker fan-out concurrency bound (OPERATIONAL: it bounds *how* the answer is computed, not
     #: what it says).

@@ -7,6 +7,7 @@ section text verbatim, which is what "no span, no row" requires of a real model.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
@@ -60,13 +61,16 @@ class FakeProvider:
         return 0.0
 
     async def embed(self, texts: list[str], *, routing: dict[str, object] | None = None) -> Embeddings:
-        """D155: dense retrieval is consult-only; `--dry-run` is ingest-only, so this is never
-        called. Present only so `isinstance(FakeProvider(), ModelProvider)` still holds structurally.
-        """
-        raise NotImplementedError("FakeProvider never embeds: dense retrieval has no dry-run arm")
+        """Deterministic vectors from each text's digest, so a dry run's ingest-time embed (D217)
+        exercises the real write path with no network."""
+        self.calls += 1
+        vectors = [[b / 255 for b in hashlib.sha256(t.encode("utf-8")).digest()[:8]] for t in texts]
+        return Embeddings(
+            vectors=vectors, usage=self._usage("".join(texts), ""), upstream=None,
+        )
 
     def estimate_notional_embed(self, texts: list[str]) -> float | None:
-        raise NotImplementedError("FakeProvider never embeds: dense retrieval has no dry-run arm")
+        return 0.0
 
     async def decide(self, state: str, questions: dict[str, object]) -> Decisions:
         """A dry run's screen (D185): every `noul` question answers 0.0, so the paper passes."""

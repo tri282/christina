@@ -1,6 +1,6 @@
 """arXiv acquisition: stdlib urllib, one GET per format tried, no client library (D19).
 
-Format order is §V.0's and the winner becomes `paper.source_format`. See docs/01-architecture.md §III.
+The format order is fixed and the winner becomes `paper.source_format`. See docs/07-ingest.md §I.
 """
 
 from __future__ import annotations

@@ -34,7 +34,7 @@ GROQ_CAPS = Capabilities(
 #: Baseten Model API. `rate_limit_signal` is `reset_header`: x-ratelimit-limit/remaining-{requests,
 #: tokens} are documented, `retry-after` is not, so the adapter's fixed 429 wait is the normal path
 #: here rather than the exception. Every field marked PENDING is verified by
-#: `plans/christina/04-plan/phase-1/probe_baseten.py` before anything is bound on it.
+#: a live probe before anything is bound on it (docs/02-provider-seam.md §II).
 BASETEN_CAPS = Capabilities(
     structured_output="native",  # PENDING: strict json_schema conformance unread in their docs
     tool_calling="native",  # PENDING

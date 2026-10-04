@@ -1,6 +1,6 @@
 """`run_consult`: a compiled, checkpointed LangGraph `StateGraph` - plan -> Send fan-out to workers
 -> reduce -> judge -> synthesize | propose -> discover -> pick | finalize -> finalize -> END, or ->
-approve (interrupt) -> spawn -> END (design.md §V.2, D112, D116, D197, D199). `thread_id` is the
+approve (interrupt) -> spawn -> END (docs/08-consult.md §II, D112, D116, D197, D199). `thread_id` is the
 consult's run id (D119).
 
 Read-only against the spine by construction: every model and tool call goes through `executor`, and

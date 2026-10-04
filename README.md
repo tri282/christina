@@ -106,11 +106,11 @@ The CLI is the `christina` command (equivalent: `python -m src.cli`). Run it fro
 the venv active, since hub paths are relative. Every command that calls a model takes explicit ceilings.
 
 ```bash
-# add a paper (spends model tokens, fetches from arXiv)
+# add a paper and embed its rows (spends model tokens, fetches from arXiv; --no-embed skips the embed)
 christina ingest 2106.09685 --max-steps 100 --max-wall-s 1000 --max-tokens 225000
 
-# compute embeddings for low mode (embedding calls go through OpenRouter)
-CHRISTINA_RETRIEVER=dense christina embed --max-steps 50 --max-wall-s 600 --max-tokens 200000
+# backfill or model change only: ingest already embeds each new paper (embedding calls go through OpenRouter)
+christina embed --max-steps 50 --max-wall-s 600 --max-tokens 200000
 
 # ask a question
 christina ask "What rank does LoRA use on GPT-3, and why is it enough?" --mode medium

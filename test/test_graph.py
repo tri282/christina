@@ -577,3 +577,100 @@ def test_a_score_at_hold_at_holds_the_paper_with_no_second_look(conn):
     assert (hold["paper_id"], hold["reason"], hold["decision"]) == (state.paper_id, "score", None)
     # Held is routing to the operator: the paper and its spans are kept (no span, no row holds).
     assert conn.execute("SELECT count(*) FROM span WHERE paper_id = ?", (state.paper_id,)).fetchone()[0] == len(state.spans)
+
+
+# --- ingest-time embedding (D217) -----------------------------------------
+
+EMBED_MODEL = "qwen/qwen3-embedding-8b"
+
+
+def embed_ingest(tmp_path, conn, *, run_id, embed, mode="on", thread_id=None, provider=None, resumed_from=None):
+    path = paper_html(tmp_path)
+    provider = provider or OrderedFake([0.0])
+    providers = {"cheap": provider, "deep": provider, "decide": FakeProvider(authority_role="system")}
+    if embed is not None:
+        providers["embed"] = embed
+    executor = Executor(run_id=run_id, providers=providers, ledger=BudgetLedger(BUDGET, process=SpendCeiling(100.0)))
+    start_run(conn, run_id=run_id, kind="ingest", target=str(path), config_version="c1",
+              prompt_set_version="p1", code_rev="abc", rate_card="2026-09-15", resumed_from=resumed_from)
+    state = RunState(run_id=run_id, target=str(path), source="local", source_format="html",
+                     thread_id=thread_id or run_id)
+    final = asyncio.run(
+        run_ingest(state, conn, executor, path=path, checkpoint_path=tmp_path / "checkpoints.db",
+                   char_floor=200, char_ceiling=5_000, temperature=0.0, max_output_tokens=512,
+                   fanout_limit=SECTIONS, consolidate_max_output_tokens=1024, look_at=0.1, hold_at=0.5,
+                   embed_model=EMBED_MODEL, embed_mode=mode)
+    )
+    return final, executor, provider
+
+
+def embedded_papers(conn) -> set[int]:
+    return {r[0] for r in conn.execute("SELECT DISTINCT paper_id FROM embedding")}
+
+
+def test_ingest_embeds_only_the_new_papers_rows(tmp_path, resume_hub):
+    from src.hub.write import persist
+    from test.test_executor_embed import FakeEmbedProvider
+    from test.test_write import ingest_run, record
+
+    persist(resume_hub, record(), run_id=ingest_run(resume_hub))
+    embed = FakeEmbedProvider()
+
+    state, executor, _ = embed_ingest(tmp_path, resume_hub, run_id="run-e", embed=embed)
+
+    assert embedded_papers(resume_hub) == {state.paper_id}
+    covered = resume_hub.execute("SELECT count(*) FROM embedding").fetchone()[0]
+    assert state.embed_filled == covered == resume_hub.execute(
+        "SELECT count(*) FROM spine_fts WHERE paper_id = ?", (state.paper_id,)).fetchone()[0]
+    embed_steps = [s for s in executor.steps if s.tier == "embed"]
+    assert embed_steps and {(s.node, s.tool) for s in embed_steps} == {("ingest.embed", "model.embed")}
+
+
+def test_an_embed_failure_leaves_the_paper_complete_and_records_the_cause(tmp_path, resume_hub):
+    from test.test_executor_embed import FakeEmbedProvider
+
+    state, executor, _ = embed_ingest(
+        tmp_path, resume_hub, run_id="run-f", embed=FakeEmbedProvider(fail=ProviderError("upstream 500", status=500)))
+
+    assert state.embed_error and "embed_unavailable" in state.embed_error
+    assert state.status == "complete"
+    assert resume_hub.execute("SELECT status FROM paper").fetchone()["status"] == "complete"
+    assert embedded_papers(resume_hub) == set()
+    assert [s.error is not None for s in executor.steps if s.tier == "embed"] == [True]
+
+
+def test_unconfigured_embed_notes_the_skip_and_writes_nothing(tmp_path, resume_hub):
+    state, executor, _ = embed_ingest(tmp_path, resume_hub, run_id="run-u", embed=None, mode="unconfigured")
+
+    assert state.embed_skipped == "unconfigured" and state.embed_error is None
+    assert [s.tool for s in executor.steps if s.node == "ingest.embed"] == ["skip:embed_unconfigured"]
+    assert embedded_papers(resume_hub) == set()
+
+
+def test_no_embed_writes_nothing(tmp_path, resume_hub):
+    from test.test_executor_embed import FakeEmbedProvider
+
+    embed = FakeEmbedProvider()
+    state, executor, _ = embed_ingest(tmp_path, resume_hub, run_id="run-n", embed=embed, mode="off")
+
+    assert embed.calls == 0 and state.embed_filled is None
+    assert not [s for s in executor.steps if s.node == "ingest.embed"]
+    assert embedded_papers(resume_hub) == set()
+
+
+def test_a_run_checkpointed_after_persist_resumes_into_embed_only(tmp_path, resume_hub):
+    from test.test_executor_embed import FakeEmbedProvider
+
+    with pytest.raises(RuntimeError):
+        embed_ingest(tmp_path, resume_hub, run_id="run-a", embed=FakeEmbedProvider(fail=RuntimeError("killed in embed")))
+    assert resume_hub.execute("SELECT count(*) FROM paper").fetchone()[0] == 1
+    extract = OrderedFake([0.0])
+    embed = FakeEmbedProvider()
+
+    state, executor, _ = embed_ingest(tmp_path, resume_hub, run_id="run-b", thread_id="run-a", embed=embed,
+                                      provider=extract, resumed_from="run-a")
+
+    assert extract.calls == 0
+    assert embed.calls > 0 and state.embed_error is None
+    assert embedded_papers(resume_hub) == {state.paper_id}
+    assert {s.node for s in executor.steps} == {"ingest.embed"}

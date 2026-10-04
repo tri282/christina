@@ -74,7 +74,7 @@ Two SQLite files per hub: `hub.db` (spine, prose, FTS5, every operational table)
 | `run` | every graph, `serve`, `embed`, `approve` | One row per run, with token, cost and version stamps. |
 | `run_step` | `Executor` (every tool and model call) | The trace: one row per call, with the `decide()` outcome. |
 | `ingest_section` | `persist` | Queryable face of the resume unit. |
-| `embedding` | `christina embed` | Dense vectors for claim, method, prose. |
+| `embedding` | ingest (`ingest.embed`, the new paper's rows); `christina embed` (backfill, model change) | Dense vectors for claim, method, prose. |
 
 ### 1. Extraction quality: `rejects`, `suspect_span`
 
@@ -114,7 +114,7 @@ paper_hold(id, paper_id, paper_sha256, run_id, reason, created_at, decision, dec
 
 | columns | meaning |
 |---|---|
-| `run_id`, `seq`, `node`, `tool`, `worker_idx` | Identity. `worker_idx` is the fan-out section index, NULL for a linear node. A model call is a step too (`tool = 'model.complete'`, `'model.embed'` on the dense arm). |
+| `run_id`, `seq`, `node`, `tool`, `worker_idx` | Identity. `worker_idx` is the fan-out section index, NULL for a linear node. A model call is a step too (`tool = 'model.complete'`, `'model.embed'` on the dense arm and the ingest `embed` node). |
 | `decision` | `allow`, `allow:memo`, `deny:<reason>`, `needs_approval`, `approved`, `rejected`. `allow:memo` is a repeated worker call served from its memo; `deny:loop` ends the worker with partial findings; `approved`/`rejected` are an `ingest.spawn` decided against the operator's approved set. |
 | `decide_version`, `checks_applied` | Which `decide()` steps were live. `checks_applied` is the literal string of checks that ran, so a reader never infers what a stamp covered (`D24`). |
 | `tier`, `model`, `prompt_id`, `prompt_version`, `prompt_tokens`, `completion_tokens` | Model-call attribution. `tier` includes `embed`. |
@@ -158,7 +158,7 @@ embedding(model, kind, paper_id, ref_id, content_sha256, doc_template, dims, vec
    -- PK (model, kind, paper_id, ref_id) ; kind: claim | method | prose ; paper_id ON DELETE CASCADE
 ```
 
-Filled by `christina embed` (an `embed` run). Cosine similarity runs over rows checked at connect time; no SQLite extension is loaded (`D157`). `ref_id` alone collides for prose across papers, hence `paper_id` in the key. A base and a working hub receive one fill and an operator `ATTACH` + `INSERT ... SELECT` copy, never two independent fills, since two fills produce different `vector` bytes and `created_at` (`D158`). `spine_hash()` (`eval/ab_set.py`) hashes every table except `run`, `run_step` and `%_fts%`, so `embedding`, `span_screen` and `paper_hold` all enter it: they change retrieval output.
+Filled by the ingest `embed` node for the paper just persisted (`D217`) and by `christina embed` (an `embed` run) for any gap. Cosine similarity runs over rows checked at connect time; no SQLite extension is loaded (`D157`). `ref_id` alone collides for prose across papers, hence `paper_id` in the key. A base and a working hub receive one fill and an operator `ATTACH` + `INSERT ... SELECT` copy, never two independent fills, since two fills produce different `vector` bytes and `created_at` (`D158`). `spine_hash()` (`eval/ab_set.py`) hashes every table except `run`, `run_step` and `%_fts%`, so `embedding`, `span_screen` and `paper_hold` all enter it: they change retrieval output.
 
 **Not tables:** a `citation` table (a consult's tagged assertions live in `run.output_json`) and an `author` table (no requirement references authors).
 

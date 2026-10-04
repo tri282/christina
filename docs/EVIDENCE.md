@@ -1,7 +1,7 @@
 # Evidence Log
 
 Every number the project published, one row each, frozen at the close of the build (code revision
-`7d18bea`, 2026-10-04). Other docs state a figure only by pointing at its `E` anchor here. The rows were
+`7d18bea`, 2026-10-04); rows after `E300` are later additions, appended, never renumbered. Other docs state a figure only by pointing at its `E` anchor here. The rows were
 measured phase by phase; this file is the single sweep over what survived (`D31`). A number that a later
 phase superseded keeps its row, marked `superseded by E#`, so the history of a figure stays visible.
 
@@ -483,6 +483,16 @@ is deferred.
 | <a id="E298"></a>E298 | R4 / R5 before-after report | - | - | 2026-10-04 | - | - | P9-F22 | absent because declined by `D202` (stamped by code revision only) | |
 | <a id="E299"></a>E299 | P9 spend >= $5.7101 `usd_actual`: dev ingest $0.4666 + screen eval $0.0339 + main ingest $0.6868 + embed $0.00145 + tuning $0.000015 + smoke $0.044954 + resume test $0.038 + failed start $0.00001 + grid $3.154769 + raised follow-up $1.0853 + availability check $0.00000009 + P9a eval $0.1862 + e2e asks $0.01213 | USD | phase | 2026-10-04 | sum of finding lines | [computed] | P9-F4, P9-F7, P9-F8, P9-F10, P9-F23 | survived (lower bound) | Not recorded in findings: screen smoke ingests on dev, resume-test sessions 1-2. Lookup probes were keyless ($0). |
 | <a id="E300"></a>E300 | P5-P9 spend: $16.12 `usd_actual` = P5 $0.53351 + P6 $0.001017 + P7 $0 + P8 $9.87499 + P9 >= $5.7101; plus $2.758 `usd_notional` (P5 arm B on subscription) | USD | 5 phases | 2026-10-04 | sum of E185, E206, E215, E250, E299 | [computed] | P5-F6, P6-F15, P7-F10, P8-X, P9 rows above | survived (lower bound) | The merge adds P-1..P4 from fragment W1-a1 for the project total. No findings file records a project total. |
+
+## Post-close addition: ingest-time embedding
+
+Appended after the P10 sweep, under append-and-supersede. Question: does a paper become retrievable in `low` mode the moment its ingest finishes, with no separate `christina embed`?
+Yes: the ingest's own `embed` node covered every row of the new paper, and a `low` consult right after
+answered from it. The embed step is cheap in tokens but added about 45 s of provider latency to the ingest.
+
+| E | number | unit | n | date | producer | provenance | source | verdict | note |
+|---|---|---|---|---|---|---|---|---|---|
+| <a id="E301"></a>E301 | paper 39 (arXiv 1503.02531): 82 / 82 rows embedded by 3 `ingest.embed` calls, 4,575 tokens, $0.0000458 `usd_actual`; embed wall 45.0 s (7.1 / 28.1 / 9.8 s per call) of a ~2 min ingest costing $0.0233 in all; hub coverage 2,272 / 2,272 after ingest; `low` consult straight after: rung `FULL`, 5 citations all from paper 39, $0.00188, 68.9 s | rows, tokens, USD, s | 1 ingest, 1 consult (dev hub) | 2026-10-04 | `christina ingest 1503.02531` (run `58478bf3`), `christina ask --mode low` (run `37352a43`), `run_step` via `sqlite3 -readonly` | [measured] | ingest-embed hook, live check | survived | Before the check, one `christina embed` backfill closed the dev hub's existing gap: 1,773 rows, 101,992 tokens, $0.00102 (run `3abc7d86`). Supersedes the manual-embed step `D159` described; see `D217`. |
 
 ## Finding index
 

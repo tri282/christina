@@ -80,7 +80,7 @@ Nodes name a tier, never a model. The executor resolves `(tier, node) -> adapter
 |---|---|---|---|
 | `cheap` | `CHRISTINA_TIER_CHEAP_MODEL` | `summarize`, `plan`, `worker`, `judge`, `audit.llm`, `screen.second` | none |
 | `deep` | `CHRISTINA_TIER_DEEP_MODEL` | `extract` (`D39`), `consolidate`, `synthesize`, `propose`, `pick` | `synthesize` only, retried on `cheap` after a non-fatal deep failure (`CHEAP_SYNTH`, `05-failure-and-recovery.md` §II) |
-| `embed` | `CHRISTINA_EMBED_MODEL` | `retrieve.embed` (dense and `low` mode) | none; fails closed |
+| `embed` | `CHRISTINA_EMBED_MODEL` | `retrieve.embed` (dense and `low` mode), `ingest.embed` (the new paper's rows, `D217`) | none; fails closed at query time, partial run at ingest |
 | `decide` | `CHRISTINA_SCREEN_MODEL` | `screen`, `audit.jev` | none; the ingest stops at `screen` |
 
 `extract` sits on the deep tier because the cheap model produced no valid strict-schema JSON under the extract prompt (`D39`).
@@ -134,7 +134,7 @@ A binding with authority role `user` degrades rather than failing startup: the i
 |---|---|
 | `CHRISTINA_RPD_CHEAP`, `CHRISTINA_RPD_DEEP` | requests/day for the cheap and deep scopes; one scope when both tiers share a model, so the two values must then be equal (`D174`) |
 | `CHRISTINA_DECIDE_RPD` | the screen model's scope |
-| `CHRISTINA_EMBED_RPD` | the embed scope; required only when a bound retriever or default mode needs dense |
+| `CHRISTINA_EMBED_RPD` | the embed scope; required when a bound retriever or default mode needs dense; ingest embeds only when the embed settings are all set (`D217`) |
 | `CHRISTINA_LOOKUP_RPD_OPENALEX`, `CHRISTINA_LOOKUP_RPD_ARXIV` | per lookup host; required only when `CHRISTINA_PAPER_LOOKUP=on` (`D208`) |
 
 Operator-chosen values are `[estimate]`: 2,000 rpd per model scope on the operator shell ([E252](EVIDENCE.md#E252)).
@@ -154,7 +154,7 @@ Retrieval sits behind a `Retriever` Protocol (`src/hub/retriever.py`) so the cho
 | retriever | where | what | availability |
 |---|---|---|---|
 | `Fts5Retriever` | `src/hub/retriever.py` | FTS5 over `spine_fts` in `hub.db`; no embeddings, no extra dependency | default; the `serve` and `medium` path |
-| `DenseRetriever` | `src/hub/retriever.py`, `src/hub/embed.py` | stdlib cosine over `embedding` rows cached at construction; no extension on the shared connection (`D157`) | `low` mode and `CHRISTINA_RETRIEVER=dense` |
+| `DenseRetriever` | `src/hub/retriever.py`, `src/hub/embed.py` | stdlib cosine over `embedding` rows cached at construction; no extension on the shared connection (`D157`) | `low` mode and a `dense` retriever binding |
 | `HybridRetriever` | `src/hub/retriever.py` | rank-based RRF over both halves (`rrf_k`, `hybrid_pool`), ties by `(kind, ref_id)`, held papers excluded before fusion (`D183`, `D187`) | eval only; no mode binds it |
 | `VecRetriever` | `src/hub/retriever.py` | `sqlite-vec` KNN over a prebuilt index file; queries pre-embedded | eval only (bakeoff) |
 

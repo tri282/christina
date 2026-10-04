@@ -1,4 +1,4 @@
-"""The consult degradation ladder: a pure function over a readiness snapshot (design.md §VIII.2).
+"""The consult degradation ladder: a pure function over a readiness snapshot (docs/05-failure-and-recovery.md §II).
 
 Same construction as `../mitya/src/gateway/ladder.py`, different rungs. The rung is written to the
 response and to `run.degradation_rung` - never inferred from the answer's shape (D24 precedent: an

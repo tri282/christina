@@ -1,4 +1,4 @@
--- P8-D5 / operator ruling (Gap 1, plans/christina/04-plan/phase-8-retrieval-architecture.md):
+-- P8-D5 (docs/04-data-model.md §IV):
 -- `run.kind` gains 'embed' for `christina embed` fill runs. A CHECK cannot be altered in place, so
 -- this rebuilds `run` a second time (007's shape, 007_session_kind.sql). `run_step` gains three
 -- nullable columns via plain ALTER (no FK, no rebuild needed) plus the new `embedding` table.

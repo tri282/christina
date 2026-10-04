@@ -1,7 +1,7 @@
 """The screen cascade's pure routing: Jev scores to a paper route, the second look to a hold (D186).
 
-No I/O; the `screen` node in `src/ingest/nodes.py` makes the calls. See
-plans/christina/02-decide/d174-p9b-tiers-cascade.md (D185-D187).
+No I/O; the `screen` node in `src/ingest/nodes.py` makes the calls. See D185-D187 and
+docs/07-ingest.md §III.
 """
 
 from __future__ import annotations

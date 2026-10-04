@@ -113,10 +113,13 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     "propose": frozenset({"model.complete:deep"}),
     "approve": frozenset({"approve"}),
     "spawn": frozenset({"ingest.spawn"}),
-    # D155/D156: the only holder of model.embed. Code-chosen, never a model-driven node (worker,
+    # D155/D156: a holder of model.embed (with ingest.embed below). Code-chosen, never a model-driven node (worker,
     # retrieve, mcp.granular, plan, judge, synthesize, propose never hold it) - decide() step 1
     # denies any of them by capability alone if one ever asked.
     "retrieve.embed": frozenset({"model.embed"}),
+    # D217: the ingest-time fill of the new paper's rows; the same code-chosen rule, its own row so
+    # a trace tells an ingest fill from a consult's query embed.
+    "ingest.embed": frozenset({"model.embed"}),
     # D173: the eval-only decision-model auditor, report-only like `audit.llm`.
     "audit.jev": frozenset({"model.decide"}),
     # D185 (D173 amended): the ingest screen. Jev per span, then the cheap-tier second look; the

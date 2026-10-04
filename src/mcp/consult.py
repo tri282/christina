@@ -1,5 +1,5 @@
 """`ask_hub`'s handler: opens a `kind='consult'` run, drives `src.consult.graph.run_consult`, and
-assembles the trace shape (design.md §V.3, D106, D109, D115). Bound to `Executor.consult_handler`
+assembles the trace shape (docs/08-consult.md §VI, D106, D109, D115). Bound to `Executor.consult_handler`
 (`src/mediation/executor.py`) at `serve` boot, so `src/mcp/server.py` stays error-mapping only.
 """
 

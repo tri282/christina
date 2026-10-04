@@ -79,13 +79,14 @@ class _FakeCallExecutor:
     """Stands in for `Executor.call`: no mediation import (`src/hub/` invariant), records every
     batch it was asked to embed and can fail partway through, like a budget trip would."""
 
-    def __init__(self, *, fail_after: int | None = None) -> None:
+    def __init__(self, *, fail_after: int | None = None, node: str = "retrieve.embed") -> None:
+        self.node = node
         self.calls = 0
         self.batches: list[int] = []
         self._fail_after = fail_after
 
     async def call(self, node: str, tool: str, args: dict[str, Any], *, worker_idx: int | None = None) -> Any:
-        assert (node, tool) == ("retrieve.embed", "model.embed")
+        assert (node, tool) == (self.node, "model.embed")
         self.calls += 1
         if self._fail_after is not None and self.calls > self._fail_after:
             raise RuntimeError("budget tripped")
@@ -95,29 +96,51 @@ class _FakeCallExecutor:
 
 def test_embed_missing_fills_every_row(conn):
     ex = _FakeCallExecutor()
-    filled = asyncio.run(embed_missing(conn, ex, MODEL))
+    filled = asyncio.run(embed_missing(conn, ex, MODEL, node="retrieve.embed"))
     assert filled == 3
     assert ex.calls == 1  # 3 rows fit in one default-sized batch
     assert missing_or_stale(conn, MODEL, doc_template_for(MODEL)) == []
 
 
 def test_a_second_invocation_makes_zero_embed_calls(conn):
-    asyncio.run(embed_missing(conn, _FakeCallExecutor(), MODEL))
+    asyncio.run(embed_missing(conn, _FakeCallExecutor(), MODEL, node="retrieve.embed"))
     ex2 = _FakeCallExecutor()
-    filled = asyncio.run(embed_missing(conn, ex2, MODEL))
+    filled = asyncio.run(embed_missing(conn, ex2, MODEL, node="retrieve.embed"))
     assert filled == 0
     assert ex2.calls == 0
 
 
 def test_batches_respect_batch_size(conn):
     ex = _FakeCallExecutor()
-    asyncio.run(embed_missing(conn, ex, MODEL, batch_size=1))
+    asyncio.run(embed_missing(conn, ex, MODEL, node="retrieve.embed", batch_size=1))
     assert ex.batches == [1, 1, 1]
 
 
 def test_a_failure_mid_fill_leaves_earlier_batches_committed(conn):
     ex = _FakeCallExecutor(fail_after=1)
     with pytest.raises(RuntimeError, match="budget tripped"):
-        asyncio.run(embed_missing(conn, ex, MODEL, batch_size=1))
+        asyncio.run(embed_missing(conn, ex, MODEL, node="retrieve.embed", batch_size=1))
     remaining = missing_or_stale(conn, MODEL, doc_template_for(MODEL))
     assert 0 < len(remaining) < 3  # the first batch committed; the rest is still there to retry
+
+
+def _second_paper(conn) -> int:
+    return persist(conn, record(sha256="b" * 64), run_id=ingest_run(conn, "run-2"))
+
+
+def test_the_paper_filter_returns_only_that_papers_rows(conn):
+    second = _second_paper(conn)
+    template = doc_template_for(MODEL)
+    assert len(missing_or_stale(conn, MODEL, template)) == 6
+    only = missing_or_stale(conn, MODEL, template, second)
+    assert len(only) == 3 and {r.paper_id for r in only} == {second}
+
+
+def test_embed_missing_with_a_paper_id_fills_that_paper_under_its_own_node(conn):
+    second = _second_paper(conn)
+    ex = _FakeCallExecutor(node="ingest.embed")
+    filled = asyncio.run(embed_missing(conn, ex, MODEL, node="ingest.embed", paper_id=second))
+    assert filled == 3
+    template = doc_template_for(MODEL)
+    assert missing_or_stale(conn, MODEL, template, second) == []
+    assert len(missing_or_stale(conn, MODEL, template)) == 3

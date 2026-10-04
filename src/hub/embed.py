@@ -44,10 +44,12 @@ class StaleRow(NamedTuple):
     content_sha256: str
 
 
-def missing_or_stale(conn: sqlite3.Connection, model: str, doc_template: str) -> list[StaleRow]:
+def missing_or_stale(
+    conn: sqlite3.Connection, model: str, doc_template: str, paper_id: int | None = None,
+) -> list[StaleRow]:
     """Spine rows with no embedding row for `(model, doc_template)`, or whose `content_sha256` no
     longer matches the spine text - stale or missing only, so a fill is idempotent (D158). SQLite
-    has no builtin sha256, so the comparison runs in Python."""
+    has no builtin sha256, so the comparison runs in Python. `paper_id` narrows to one paper (D217)."""
     rows = conn.execute(
         """
         SELECT f.kind, f.ref_id, f.paper_id, f.text, e.content_sha256 AS existing_sha
@@ -55,8 +57,9 @@ def missing_or_stale(conn: sqlite3.Connection, model: str, doc_template: str) ->
         LEFT JOIN embedding e
           ON e.model = :model AND e.kind = f.kind AND e.paper_id = f.paper_id
          AND e.ref_id = CAST(f.ref_id AS TEXT) AND e.doc_template = :doc_template
+        WHERE :paper_id IS NULL OR f.paper_id = :paper_id
         """,
-        {"model": model, "doc_template": doc_template},
+        {"model": model, "doc_template": doc_template, "paper_id": paper_id},
     ).fetchall()
     stale = []
     for r in rows:
@@ -113,18 +116,20 @@ _BATCH_SIZE = 32
 
 
 async def embed_missing(
-    conn: sqlite3.Connection, executor: EmbedExecutor, model: str, *, batch_size: int = _BATCH_SIZE,
+    conn: sqlite3.Connection, executor: EmbedExecutor, model: str, *, node: str,
+    paper_id: int | None = None, batch_size: int = _BATCH_SIZE,
 ) -> int:
-    """Fill every spine row missing or stale for `model` (D158): one committed `upsert_embeddings`
-    batch per `retrieve.embed` call, so a budget trip or an interrupt leaves the batches already
+    """Fill every spine row (or one paper's, D217) missing or stale for `model` (D158): one committed
+    `upsert_embeddings` batch per `model.embed` call issued as `node`, which names the caller's own
+    capability row, so a budget trip or an interrupt leaves the batches already
     committed in place and the rest missing for the next, idempotent invocation."""
     template = doc_template_for(model)
-    rows = missing_or_stale(conn, model, template)
+    rows = missing_or_stale(conn, model, template, paper_id)
     filled = 0
     for i in range(0, len(rows), batch_size):
         batch = rows[i : i + batch_size]
         texts = [template + row.text for row in batch]
-        vectors = await executor.call("retrieve.embed", "model.embed", {"texts": texts})
+        vectors = await executor.call(node, "model.embed", {"texts": texts})
         upsert_embeddings(conn, model, template, batch, [array.array("f", v) for v in vectors])
         filled += len(batch)
     return filled

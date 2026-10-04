@@ -59,6 +59,7 @@ mode; node names are chosen by code, never by a model.
 | ingest | `extract` | `model.complete:deep` | per section |
 | ingest | `summarize` | `model.complete:cheap` | per section |
 | ingest | `consolidate` | `model.complete:deep` | every ingest |
+| ingest | `embed` (node `ingest.embed`) | `model.embed` | every ingest unless `--no-embed` or embed settings unset (`D217`) |
 | ingest | `dedupe`, `parse`, `split`, `reduce`, `entity_link`, `scan`, `validate`, `persist` | none (code) | every ingest |
 | consult | `plan` | `model.complete:cheap` | `medium` (sub-questions), `low` (`plan_queries`) |
 | consult | `worker` | `model.complete:cheap`, `search_hub`, `get_span`, `get_claim`, `get_digest` | `medium` |
@@ -134,7 +135,7 @@ held --> persist writes the paper + paper_hold row --> excluded from every read 
 |---|---|---|---|---|---|
 | chat provider (`model.complete:<tier>`) | every model call in either graph | `provider_base_url`, a stamped `Settings` field, never a tool argument | trajectory budget, process ceiling, limiter per quota scope; routing keys limited to `order`/`allow_fallbacks`/`zdr`/`only`, no `:online` slug (`D200`) | none: the sanctioned destination of paper text (`D129`) | `run_step` per call with tier, tokens, USD |
 | screen model (`model.decide`) | every span at ingest | `screen_base_url`, ZDR routing required | ingest budget | the operator, by starting the ingest | `run_step` + `span_screen` |
-| embeddings (`model.embed`) | dense `search_hub` query; `christina embed` index fill | `embed_base_url`: OpenRouter to DeepInfra, `zdr`, no fallback (`D169`) | query at most 1,000 chars (`D160`); `embed_rpd` | none: same data class as the chat provider | `run_step` on `retrieve.embed` |
+| embeddings (`model.embed`) | dense `search_hub` query; the ingest `embed` node (this paper's rows); `christina embed` backfill | `embed_base_url`: OpenRouter to DeepInfra, `zdr`, no fallback (`D169`) | query at most 1,000 chars (`D160`); `embed_rpd`; ingest and backfill texts are chosen by code from `spine_fts`, never by a model (`D217`) | none: same data class as the chat provider; the ingest process reaches this route through `decide()` | `run_step` on `retrieve.embed` or `ingest.embed` |
 | metadata search (`paper.lookup`) | `discover` after an `insufficient` judge verdict; operator `n`/`q`/`s` in `approve` | `api.openalex.org/works` (`lookup_engine`); `export.arxiv.org/api/query` on OpenAlex transport or quota failure (`D204`) | at most `consult_max_lookups` queries; printable ASCII, 3..120 chars; HTTPS, redirects refused, 512 KiB read cap, 3 s per host, `rpd` per host, keyless (`D193`, `D208`) | none before approval (`D191`) | `run_step` per call; engine and failover in `args_json` |
 | id resolution (`by_id`) | a lookup query that is a bare arXiv id | `export.arxiv.org` `id_list`, always | `_ID`-validated ids only (`D205`) | none | `run_step` |
 | enrichment (`paper.enrich`) | the `approve` loop displaying a candidate | `api.openalex.org` DOI path, then title search | sends the arXiv id, then the paper's own arXiv title (ASCII, 120 chars), never model text (`D207`) | operator-driven: `approve.lookup` only | `run_step` with `{arxiv_id, path}` |

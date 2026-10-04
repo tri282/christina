@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 #: The fan-out node. Named once because the resume decision below tests for it by name.
 FANOUT_NODE = "extract_section"
+#: The post-persist embed node (D217). A run checkpointed before it resumes into it alone.
+EMBED_NODE = "embed"
 
 
 def build_graph(
@@ -51,6 +53,8 @@ def build_graph(
     look_at: float,
     hold_at: float,
     reasoning_effort: str | None = None,
+    embed_model: str | None = None,
+    embed_mode: str = "off",
 ) -> Any:
     """Compile the ingest graph. Node extras are closed over; a node takes state and returns state.
 
@@ -117,6 +121,11 @@ def build_graph(
             )
         return state
 
+    async def embed_node(state: RunState) -> RunState:
+        with scope(node="ingest.embed"):
+            await nodes.embed(state, conn, executor, model=embed_model, mode=embed_mode)
+        return state
+
     def dispatch_entry(state: RunState) -> str:
         # D47 option B: a consolidate-entry run skips fetch..validate entirely; RunState already
         # carries the persisted spine's claims (`nodes.load_consolidate_entry`).
@@ -162,7 +171,9 @@ def build_graph(
         ("consolidate", "persist"),
     ):
         graph.add_edge(source, target)
-    graph.add_edge("persist", END)
+    graph.add_node(EMBED_NODE, embed_node)
+    graph.add_edge("persist", EMBED_NODE)
+    graph.add_edge(EMBED_NODE, END)
 
     return graph.compile(checkpointer=checkpointer)
 
@@ -186,6 +197,8 @@ async def run_ingest(
     replace: bool = False,
     wordlist: frozenset[str] | None = None,
     reasoning_effort: str | None = None,
+    embed_model: str | None = None,
+    embed_mode: str = "off",
 ) -> RunState:
     """Run the graph on `state.thread_id`. `ainvoke` returns a dict of state fields, rebuilt into
     `RunState`.
@@ -215,10 +228,13 @@ async def run_ingest(
             look_at=look_at,
             hold_at=hold_at,
             reasoning_effort=reasoning_effort,
+            embed_model=embed_model,
+            embed_mode=embed_mode,
         )
         config = {"configurable": {"thread_id": state.thread_id}}
         # An **interrupted fan-out** is continued (`None`); every other thread is re-entered with the
-        # input state. A fan-out's completed workers live in the superstep's pending writes until it
+        # input state; so is a thread checkpointed after `persist`, which re-entry from START would
+        # end at `dedupe` without embedding (D217). A fan-out's completed workers live in the superstep's pending writes until it
         # finishes, and a re-entry starts a fresh superstep from START and throws them away, re-paying
         # for every section (`P1-F16`, measured live at a cost). Once the fan-out is past, re-entry is
         # the right move: it is what re-dispatches a held section (§VIII.4). The test is which node is
@@ -230,7 +246,7 @@ async def run_ingest(
         if checkpointed_sha256:
             state.expected_sha256 = checkpointed_sha256
         result = await app.ainvoke(
-            None if FANOUT_NODE in (snapshot.next or ()) else state, config=config
+            None if {FANOUT_NODE, EMBED_NODE} & set(snapshot.next or ()) else state, config=config
         )
     final = RunState(**result) if isinstance(result, dict) else result
     # Read off the ledger rather than threaded through the nodes: the ceiling belongs to the run, and

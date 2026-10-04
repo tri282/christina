@@ -1,4 +1,4 @@
-"""Offline tests for the consult pipeline (design.md §V.2): plan truncation, worker
+"""Offline tests for the consult pipeline (docs/08-consult.md §II): plan truncation, worker
 denial-as-observation, judge fail-closed, the untrusted-content boundary's nonce, the ladder's
 reachable rungs, and the citation scorer."""
 
@@ -230,7 +230,7 @@ def test_plan_drops_a_sub_question_whose_evidence_kind_is_not_in_the_schema():
 
 def test_plan_truncates_to_the_cap_in_code():
     """A model asked for at most N sub-questions returns more often enough that the cap must be
-    code, not a prompt request (design.md §V.2)."""
+    code, not a prompt request (docs/08-consult.md §II)."""
     parsed = {"sub_questions": [{"text": f"q{i}", "expected_evidence": "claim"} for i in range(7)]}
     provider = ScriptedProvider([_response(parsed=parsed)])
     ex = _executor(provider)
@@ -554,8 +554,8 @@ def test_single_pass_skips_plan_and_judge_and_always_synthesizes(hub):
 # --- plan-driven arm (P8-D2, D171) --------------------------------------------------------------
 
 def test_plan_queries_truncates_to_cap_and_drops_items_with_no_queries():
-    """Both caps are hard truncations in code, not a prompt request (design.md §V.2's `plan` rule,
-    carried over): a sub-question the model returned with no usable query is dropped before the
+    """Both caps are hard truncations in code, not a prompt request (the `plan` rule,
+    docs/08-consult.md §II): a sub-question the model returned with no usable query is dropped before the
     `cap` truncation, same as `plan`'s `expected_evidence` filter."""
     parsed = {
         "sub_questions": [

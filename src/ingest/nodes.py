@@ -17,6 +17,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from src.hub.embed import embed_missing
 from src.hub.models import (
     ClaimInput,
     MentionInput,
@@ -700,6 +701,28 @@ def persist(state: RunState, conn, *, replace: bool = False) -> RunState:
     )
     state.new_entities = new_entities_out[0]
     _write_side_tables(state, conn)
+    return state
+
+
+async def embed(state: RunState, conn, executor: Executor, *, model: str | None, mode: str) -> RunState:
+    """D217: embed this paper's spine rows after `persist`. `mode` is `on`, `off` (opted out, or a
+    run that never embeds) or `unconfigured`. A provider, quota or budget failure is recorded on the
+    state for the run to end partial; the committed paper is untouched."""
+    if mode == "unconfigured":
+        logger.warning("embed settings unset; skipping ingest-time embedding (run christina embed later)")
+        executor.note("ingest.embed", "skip:embed_unconfigured")
+        state.embed_skipped = "unconfigured"
+        return state
+    if mode == "off" or state.paper_id is None or model is None:
+        return state
+    try:
+        state.embed_filled = await embed_missing(
+            conn, executor, model, node="ingest.embed", paper_id=state.paper_id,
+        )
+    except (CallFailed, Denied) as exc:
+        logger.error("ingest-time embedding failed for paper %s: %s", state.paper_id, exc)
+        # CallFailed's text ends with the consult's mode hint, which means nothing to an ingest.
+        state.embed_error = str(exc).partition("; retry with mode")[0]
     return state
 
 

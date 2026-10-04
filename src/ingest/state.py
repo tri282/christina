@@ -166,6 +166,11 @@ class RunState:
     #: a reject). Keyed by the finding's position in `findings`, for the run's report only.
     polarity_drift: dict[int, frozenset[str]] = field(default_factory=dict)
 
+    #: D217: the `embed` node's outcome. Rows written, the failure's cause, or the skip reason.
+    embed_filled: int | None = None
+    embed_error: str | None = None
+    embed_skipped: str | None = None
+
     def count_proposed(self, kind: str, n: int = 1) -> None:
         self.proposed[kind] = self.proposed.get(kind, 0) + n
 

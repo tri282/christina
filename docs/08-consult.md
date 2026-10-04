@@ -22,8 +22,9 @@ Steps (`CHRISTINA_CONSULT_MAX_STEPS`) and USD (`CHRISTINA_CONSULT_MAX_USD`) ceil
 
 *Note: `low` gives up on roughly one answerable question in five (false GAP 5-7 of 30). A `GAP` under
 `low` carries a hint to retry with `mode="medium"` before concluding the hub cannot answer. `low` also
-needs every paper embedded: after an ingest without `christina embed`, its `GAP` names the coverage gap
-instead ([E293](EVIDENCE.md#E293)).*
+needs every paper embedded. Ingest embeds each new paper (`D217`), so a gap appears only after `--no-embed`,
+unset embed settings, or an `EMBED FAILED` ingest; the `GAP` then names the coverage gap and the
+`christina embed` fix ([E293](EVIDENCE.md#E293)).*
 
 A mode whose retriever cannot bind (no embed settings) is refused as `mode_unavailable`, never silently
 downgraded. Any other mode name is `deny:schema` at `decide()` step 2. `christina ask --graph

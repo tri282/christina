@@ -47,6 +47,7 @@ Two rules across the whole matrix: a failed section never fails the paper, and a
 | migration fails midway | `migrate()` raises | transaction rolled back per script; restore the `.backup` file | stderr, backup file |
 | dense coverage gap | per-`search_hub` check | `hub_unavailable: embedding coverage n/m`, fails closed, never a silent FTS5 fallback (`D157`) | `run_step.error` on the `search_hub` row |
 | embed route down | `CallFailed` on `retrieve.embed` | `embed_unavailable`, fail closed; `low` mode answers `GAP` with a hint naming `medium` (`D183`) | `run_step.error` |
+| embed fails during ingest | `CallFailed`, `Denied` (quota, budget) on the `ingest.embed` node | the run ends `partial`; the paper stays committed with `paper.status = 'complete'`; the CLI prints an `EMBED FAILED` block with cause, rows covered n/m and the `christina embed --max-steps ...` retry command; `low` keeps answering the coverage `GAP` until the retry succeeds (`D217`) | `run.partial`, failed `run_step` on `ingest.embed`, log line |
 | mode needs unset embed fields | `ask_hub` mode check | `mode_unavailable` before any run opens (`D211`) | none (no run) |
 
 ### 4. Screen, review and lookup
@@ -169,7 +170,7 @@ Accepted consequences: the checkpoint can only be behind the hub, never ahead; a
 
 `christina ingest <target> --resume <run_id>` restores graph state from `checkpoints.db`. Sections with `status='extracted'` are not re-run. Sections with `status='held'` are retried (the failure may have been transient); a section that holds twice stays held and the paper commits `partial`. Prior egress approvals are not carried forward. A resume is a new `run` row with `resumed_from` set, so its token columns are its own and "resume pays nothing twice" is a column read, not a subtraction.
 
-**Measured:** a resume after the fix paid for only the 5 incomplete sections: 10 steps vs 16 cold, 0 tokens for 3 finished sections ([E86](EVIDENCE.md#E86)). Before the fix, completed fan-out workers sat in pending writes and the resume re-paid the whole paper ([E85](EVIDENCE.md#E85)). A crash after commit resumes as a no-op ([E87](EVIDENCE.md#E87)).
+**Measured:** a resume after the fix paid for only the 5 incomplete sections: 10 steps vs 16 cold, 0 tokens for 3 finished sections ([E86](EVIDENCE.md#E86)). Before the fix, completed fan-out workers sat in pending writes and the resume re-paid the whole paper ([E85](EVIDENCE.md#E85)). A crash after commit resumes as a no-op ([E87](EVIDENCE.md#E87)). A run checkpointed after `persist` resumes into `embed` alone: no extract call is repeated, and the fill is idempotent by `content_sha256` (`D217`).
 
 **A `--resume` refuses before any network call when the target does not match.** The CLI compares `args.resume`'s stored `run.target` to the invoked `<target>` and exits 2 before `start_run` on a mismatch (`D149`).
 
@@ -208,7 +209,7 @@ Readiness reports each dependency separately, not a rolled-up boolean, so "hub m
 
 ## VII. Dense fill and hub migration
 
-* **`christina embed` is idempotent.** It fills stale-or-missing `embedding` rows only. A row whose `content_sha256` no longer matches the spine (an updated claim after `--replace`) is refreshed; re-running against a fully covered hub writes nothing. It takes the same required `--max-steps`/`--max-wall-s`/`--max-tokens` (and optional `--max-usd`) as `ingest` and `consolidate`. Measured: 605/605 spine rows for $0.00031734 ([E224](EVIDENCE.md#E224)), 2,483/2,483 rows for $0.00145 on the main hub ([E262](EVIDENCE.md#E262)).
+* **`christina embed` is idempotent.** Ingest embeds each new paper itself (`D217`); this command is the backfill and model-change tool and the retry after an `EMBED FAILED` ingest. It fills stale-or-missing `embedding` rows only. A row whose `content_sha256` no longer matches the spine (an updated claim after `--replace`) is refreshed; re-running against a fully covered hub writes nothing. It takes the same required `--max-steps`/`--max-wall-s`/`--max-tokens` (and optional `--max-usd`) as `ingest` and `consolidate`. Measured: 605/605 spine rows for $0.00031734 ([E224](EVIDENCE.md#E224)), 2,483/2,483 rows for $0.00145 on the main hub ([E262](EVIDENCE.md#E262)).
 * **`christina migrate <backup-path>` is the only migrator** (`D178`). It takes a `.backup` first, always, applies pending numbered scripts (current `EXPECTED_USER_VERSION` is 11) one transaction per script, and tags an untagged file. A tag that differs from `CHRISTINA_HUB_ROLE` is refused before anything is written. A migration of one dev hub left every table's row count unchanged and integrity `ok` ([E253](EVIDENCE.md#E253)).
 * **A stale hub is never migrated implicitly.** `open_hub` refuses a file not at the expected version, so a migration cannot run unplanned and unbacked-up at the first `serve` or `ask`.
 * **Fill target and working hub are never the same file mid-fill.** Embedding rows copy into the working hub by `ATTACH` and `INSERT INTO embedding SELECT *`, never by a second independent fill (`D158`; `04-data-model.md`).

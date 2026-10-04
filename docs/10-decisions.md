@@ -61,6 +61,7 @@ Each table: what was decided, what was chosen and rejected, the reason in one li
 |---|---|---|---|---|---|
 | `D23` | retrieval architecture | a `Retriever` protocol in `src/hub/retriever.py`; arms compared behind it on one hub snapshot | an external vector store (Milvus, Chroma, Pinecone, Qdrant) | the hub is two orders below where a store earns its keep; the store did not matter (`P6-F15`) | [E205](EVIDENCE.md#E205), [E187](EVIDENCE.md#E187) |
 | `D155`, `D157` | dense search | the query embedding is a mediated call on an internal `retrieve.embed` node; `DenseRetriever` is a stdlib dot product over vectors in the `embedding` table, coverage checked per call, fail closed | a loaded SQLite extension on the hub connection | `src/hub/` stays model-free; a stale index refuses instead of misranking | [E224](EVIDENCE.md#E224), [E244](EVIDENCE.md#E244) |
+| `D217` | ingest-time embedding | an `embed` node after `persist` (capability node `ingest.embed`, holds only `model.embed`) embeds the new paper's rows, held papers included; a failure ends the run `partial` while `paper.status` stays `complete`; `--no-embed` opts out; `christina embed` remains the backfill and model-change tool | deferral (`D159`); embedding inside `persist`; a hub-wide fill on every ingest; a paper-level `partial` | a paper is retrievable in `low` mode when its ingest ends; the spine commits first, so a network failure cannot roll back a valid paper | [E301](EVIDENCE.md#E301) |
 | `D183` | hybrid retrieval | `HybridRetriever` (rank-based RRF over FTS5 and dense) kept as an eval-only option | binding it to a mode | not separated from the raised `medium` at higher cost | [E274](EVIDENCE.md#E274), [E278](EVIDENCE.md#E278) |
 
 ### 7. Evaluation discipline
@@ -107,7 +108,6 @@ Each table: what was decided, what was chosen and rejected, the reason in one li
 | findings-first retrieval, MMR (`P8-D10`) | remedies for the cross-paper diversity gap | deferred | trigger not fired (P8-F11) | finding reach or cross-paper false GAP crosses its threshold |
 | loop weak-spot fixes (`P8-D11`) | tune the loop worker on known misses | deferred | tuning on test items; trigger not fired (P8-F11) | cross-paper false GAP on the loop-dense column fires |
 | LLM audit as a gate (`D128`, `P8-D9`) | an LLM auditor that blocks content | refused | LLM-judge metrics report only; an auditor reading adversarial text is injectable | n/a; stays report-only |
-| ingest-time embedding hook (`D159`) | embed new spans during ingest | deferred | `christina embed` fills the index as its own run | the ingest path needs dense coverage without a separate step |
 | checkpoint pruning (`D152`, `D180`) | prune `checkpoints.db` | deferred | size is small | checkpoint bytes under `data/hub/` exceed 1 GB |
 | entity name case-fold (`D128`) | merge entities differing only in case | deferred | changes entity identity; needs its own stamp | with R6 |
 | enlarged screen attack corpus (`D189`) | 40+ payload-reachable attack items | not built | drafting stopped; operator declined; thresholds 0.1 / 0.5 frozen untuned (P9-F10) | a threshold change, by operator ruling only |
@@ -256,7 +256,7 @@ One row per publicly cited id. Status: `in force`, `amended by X`, `superseded b
 | `D156` | `model.embed` leases a step like any paid call. | in force |
 | `D157` | `DenseRetriever`: stdlib dot product over cached vectors; coverage checked per call; fail closed. | in force |
 | `D158` | The embedding index is filled once and copied, never refilled, so both hubs reach one hash. | closed |
-| `D159` | Ingest-time embedding hook deferred; `christina embed` fills the index. | deferred |
+| `D159` | Ingest-time embedding hook deferred; `christina embed` fills the index. | superseded by `D217` |
 | `D160` | Migration `010`: `args_json` and `result_refs` on allowed granular rows; query length bounded at 1,000. | in force |
 | `D161` | OpenRouter binding with per-model limits read from its catalogue; refusal on an unknown model. | in force |
 | `D162` | Grid consult USD ceiling 0.50 so the token ceiling binds first. | closed |
@@ -311,6 +311,7 @@ One row per publicly cited id. Status: `in force`, `amended by X`, `superseded b
 | `D214` | Pre-registered mode verdicts (M-low, M-high). | closed (two operator overrides, P9-F9) |
 | `D215` | Grid spend estimate, tokens first. | closed |
 | `D216` | If `medium` trips its ceilings on >= 5/40 items, its ceilings are re-ruled from a raised column. | in force (fired; 240,000 tokens / 360 s) |
+| `D217` | Ingest embeds the new paper's rows in an `ingest.embed` node after `persist`; failure is run-level `partial`; `--no-embed` opts out. | in force |
 | `P0-D1` | Text before the first heading (abstract, front matter) is extracted as its own section. | in force |
 | `P0-D3` | NFKC fold in `normalize_with_map` so math-italic characters do not cause false rejects. | in force |
 | `P0-D5` | Claims proposed per run are persisted as the reject-rate denominator. | in force |

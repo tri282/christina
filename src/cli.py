@@ -39,7 +39,7 @@ from src.hub.db import (
     open_hub,
     user_version,
 )
-from src.hub.embed import embed_missing
+from src.hub.embed import StaleRow, doc_template_for, embed_missing, missing_or_stale
 from src.hub.models import RunStep
 from src.hub.read import AliasError, hub_arxiv_ids
 from src.hub.retriever import Fts5Retriever
@@ -81,6 +81,7 @@ from src.mediation.wiring import (
     bind_retriever,
     build_decide_provider,
     build_embed_provider,
+    build_fake_embed_provider,
     is_arxiv_target,
     parse_target,
     spend_ceiling,
@@ -88,7 +89,7 @@ from src.mediation.wiring import (
 from src.mediation.wiring import build as build_wiring
 from src.prompts.registry import prompt_set_version
 from src.readiness import readiness
-from src.settings import MODES, Settings
+from src.settings import EMBED_FIELDS, MODES, Settings
 from src.telemetry import configure_logging, new_run_id, scope
 
 logger = logging.getLogger(__name__)
@@ -158,6 +159,9 @@ def ingest(args: argparse.Namespace) -> int:
             api_key=settings.screen_api_key.get_secret_value(), routing=settings.screen_routing,
             rpd=settings.decide_rpd, rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
         )
+    embed_mode = "off" if args.no_embed else ("unconfigured" if _missing_embed_env(settings) else "on")
+    if embed_mode == "on":
+        _bind_embed(executor, settings, dry_run=args.dry_run)
     # Written once, before the graph starts, and immutable thereafter: `decide()` allows a fetch
     # only when the tool's target is byte-identical to this (docs/03-security-model.md §IV).
     executor.operator_target = target
@@ -221,6 +225,7 @@ def ingest(args: argparse.Namespace) -> int:
                     consolidate_max_output_tokens=settings.consolidate_max_output_tokens,
                     look_at=settings.look_at, hold_at=settings.hold_at,
                     reasoning_effort=settings.reasoning_effort or None,
+                    embed_model=settings.embed_model, embed_mode=embed_mode,
                 )
             )
             status = state.status
@@ -237,14 +242,68 @@ def ingest(args: argparse.Namespace) -> int:
                 if state.paper_id is not None else None
             finish_run(
                 conn, run_id, status=status, totals=totals_from_steps(executor.steps),
-                partial=bool(state.holes) or state.tripped_ceiling is not None,
+                partial=bool(state.holes) or state.tripped_ceiling is not None or state.embed_error is not None,
                 proposed=state.proposed,
                 output_json=json.dumps(audit) if audit is not None else None,
             )
 
-    _report(state, executor, run_id, status, audit)
+    _report(
+        state, executor, run_id, status, audit,
+        embed_lines=_embed_lines(state, conn, settings.embed_model, no_embed=args.no_embed),
+    )
     conn.close()
     return 0 if status != "failed" else 1
+
+
+def _missing_embed_env(settings: Settings) -> list[str]:
+    """Env names of the embed settings left unset (D217); empty when embedding is configured."""
+    return [f"CHRISTINA_{n.upper()}" for n in sorted(EMBED_FIELDS) if getattr(settings, n) is None]
+
+
+def _bind_embed(executor: Executor, settings: Settings, *, dry_run: bool) -> None:
+    """Bind the `embed` provider and its limiter (D174) on `executor`; shared by `ingest` and
+    `embed`. A dry run binds the fake: no network."""
+    if dry_run:
+        executor.providers["embed"] = build_fake_embed_provider()
+        return
+    assert settings.embed_model is not None and settings.embed_base_url is not None
+    assert settings.embed_routing is not None and settings.embed_api_key is not None
+    assert settings.embed_rpd is not None
+    executor.providers["embed"] = build_embed_provider(
+        embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,
+        embed_api_key=settings.embed_api_key.get_secret_value(), rpd=settings.embed_rpd,
+        rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
+    )
+    executor.embed_routing = json.loads(settings.embed_routing)
+
+
+def _embed_retry(rows: list[StaleRow], batch_size: int = 32) -> str:
+    """The exact `christina embed` command that closes `rows`, ceilings sized to the gap."""
+    steps = max(1, -(-len(rows) // batch_size))
+    tokens = max(1_000, 2 * sum(len(r.text) // 4 for r in rows))
+    return f"christina embed --max-steps {steps} --max-wall-s {max(60, 5 * steps)} --max-tokens {tokens}"
+
+
+def _embed_lines(
+    state: RunState, conn: sqlite3.Connection, model: str | None, *, no_embed: bool,
+) -> list[str]:
+    """The ingest report's embed section (D217)."""
+    if state.embed_error is not None and model is not None and state.paper_id is not None:
+        template = doc_template_for(model)
+        total = conn.execute(
+            "SELECT count(*) FROM spine_fts WHERE paper_id = ?", (state.paper_id,)
+        ).fetchone()[0]
+        gap = len(missing_or_stale(conn, model, template, state.paper_id))
+        return [
+            f"  EMBED FAILED: {state.embed_error}; the run is partial",
+            f"  embed      : {total - gap}/{total} rows covered for paper {state.paper_id}",
+            f"  retry      : {_embed_retry(missing_or_stale(conn, model, template))}",
+        ]
+    if state.embed_skipped == "unconfigured":
+        return ["  embed      : skipped, embed settings unset; set CHRISTINA_EMBED_* then run christina embed"]
+    if state.embed_filled is not None:
+        return [f"  embed      : {state.embed_filled} row(s) embedded for paper {state.paper_id}"]
+    return ["  embed      : skipped (--no-embed)"] if no_embed else []
 
 
 def _cached_source(paper_id: str) -> Path | None:
@@ -348,13 +407,11 @@ def embed(args: argparse.Namespace) -> int:
     calls. Spends and reaches the network: [RUN - needs approval], not operator-only."""
     configure_logging(logging.INFO)
     settings = Settings.from_env()
-    if settings.retriever != "dense":
-        logger.error("CHRISTINA_RETRIEVER=dense is required to run christina embed")
+    missing = _missing_embed_env(settings)
+    if missing:
+        logger.error("christina embed requires %s", ", ".join(missing))
         return 2
-    # Settings._dense_requires_embed_settings already refused a dense Settings missing any of these.
-    assert settings.embed_model is not None and settings.embed_base_url is not None
-    assert settings.embed_routing is not None and settings.embed_api_key is not None
-    assert settings.embed_rpd is not None
+    assert settings.embed_model is not None
 
     budget = TrajectoryBudget(
         max_steps=args.max_steps, max_wall_s=args.max_wall_s,
@@ -374,12 +431,7 @@ def embed(args: argparse.Namespace) -> int:
     executor = wiring.executor
     # The only provider this run ever calls; cheap/deep are wired but never dispatched (D155: no
     # node this run touches holds model.complete*).
-    executor.providers["embed"] = build_embed_provider(
-        embed_model=settings.embed_model, embed_base_url=settings.embed_base_url,
-        embed_api_key=settings.embed_api_key.get_secret_value(), rpd=settings.embed_rpd,
-        rate_card_path=settings.rate_card_path, user_agent=settings.user_agent,
-    )
-    executor.embed_routing = json.loads(settings.embed_routing)
+    _bind_embed(executor, settings, dry_run=False)
 
     conn = open_hub(settings.hub_path, busy_timeout_ms=settings.busy_timeout_ms, role=settings.hub_role)
     status = "failed"
@@ -397,7 +449,7 @@ def embed(args: argparse.Namespace) -> int:
 
         executor.on_step = persist_step
         try:
-            filled = asyncio.run(embed_missing(conn, executor, settings.embed_model))
+            filled = asyncio.run(embed_missing(conn, executor, settings.embed_model, node="retrieve.embed"))
             status = "completed"
         except Exception:
             logger.exception("embed failed")
@@ -422,6 +474,7 @@ def embed(args: argparse.Namespace) -> int:
 
 def _report(
     state: RunState, executor: Executor, run_id: str, status: str, audit: dict[str, Any] | None = None,
+    embed_lines: list[str] | None = None,
 ) -> None:
     totals = totals_from_steps(executor.steps)
     notional = "None (poisoned)" if totals.usd_notional is None else f"{totals.usd_notional:.6f}"
@@ -446,6 +499,8 @@ def _report(
         print(f"  hold       : {verdict}, {max_p}")
     print(f"  usd_actual : {totals.usd_actual}   usd_notional: {notional}")
     print(f"  findings   : {len(state.findings)} ({len(state.polarity_drift)} with polarity drift)")
+    for line in embed_lines or []:
+        print(line)
     if audit is not None:
         _print_audit(audit)
 
@@ -1271,6 +1326,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--dry-run", action="store_true", help="fake adapter: no network, no spend")
     run.add_argument("--from-cache", action="store_true",
                      help="arXiv target only: ingest data/arxiv/<id>.html (else .pdf), no fetch, source stays 'arxiv'")
+    run.add_argument("--no-embed", action="store_true",
+                     help="skip the ingest-time embedding of this paper's rows (D217)")
     run.add_argument("--skip-consolidate", action="store_true",
                      help="extract only: no digest or merge calls, no findings (D86)")
     run.add_argument("--resume", metavar="RUN_ID", default=None,

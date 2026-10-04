@@ -1,4 +1,4 @@
-"""The citation-validity scorer (design.md §V.2, D109). Mechanical, Tier 1 - no judge involved.
+"""The citation-validity scorer (docs/08-consult.md §III, D109). Mechanical, Tier 1 - no judge involved.
 
 Four terms per citation: `resolves` (the span id names a real row), `issued` (that id was actually
 returned to *this* consult run - checked by re-reading it through the run's own `ToolProxy`, so an

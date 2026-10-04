@@ -123,19 +123,33 @@ integrity is in `03-security-model.md` §V.
 
 ---
 
-## VI. Consolidate, persist, audit, embed
+## VI. Consolidate, persist, embed, audit
 
 | step | what it does | writes |
 |---|---|---|
 | `consolidate` | one `digest` call per paper (deep) groups claims into 8-14 findings a reader needs; one `merge` call per synthesized finding. Mechanical guards reject a finding whose support, numbers or polarity do not hold (`D52`, `D60`, `D67`) | nothing; findings go in state |
 | `persist` | one transaction: `paper`, `doc_text`, spans, claims, methods, mentions, prose, findings, `span_screen`, `paper_hold`; then `rejects`, `suspect_span`, `ingest_section` (`D2`, `D5`) | the only spine writer |
+| `embed` | after `persist`: embeds the new paper's `spine_fts` rows (held papers included, since dense coverage counts them) with `CHRISTINA_EMBED_MODEL`; idempotent by `content_sha256` (`D217`) | `embedding` |
 | audit | `audit_paper` (`src/hub/audit.py`), a pure read over the new rows, stored in `run.output_json`; reprint with `christina audit <paper_id>`. Report only (`D126`) | `run.output_json` |
-| embed | not part of ingest. `christina embed` fills every missing or stale `embedding` row for `CHRISTINA_EMBED_MODEL` (`D159`) | `embedding` |
 
 `--skip-consolidate` runs extraction only (`D86`). `christina consolidate <paper_id>` re-enters the graph
-at `consolidate` over a persisted paper (`D47`). A paper ingested after the last `christina embed` is
-invisible to dense search, so `low` mode answers `GAP` with a hint naming the gap
-([E293](EVIDENCE.md#E293)).
+at `consolidate` over a persisted paper (`D47`).
+
+**Embed behaviour (`D217`):**  
+
+| case | outcome |
+|---|---|
+| embed settings set | the paper is covered when ingest ends; `low` mode answers from it with no `christina embed` in between |
+| provider, quota or budget failure | the run ends `partial`; `paper.status` stays `complete`, since paper `partial` means extraction holes. The CLI prints an `EMBED FAILED` block: cause, rows covered n/m for the paper, and the `christina embed --max-steps ...` retry command. A successful `christina embed` is the fix |
+| `CHRISTINA_EMBED_*` unset | `embed` is skipped with a hint and a `skip:embed_unconfigured` step note; the run is not partial |
+| `--no-embed` | skipped; a skip line is printed |
+| `--dry-run` | fake vectors under the real embed model |
+| resume after `persist` | only `embed` runs (`05-failure-and-recovery.md` §V) |
+
+Embed spend counts against the ingest run's budget and the process ceiling. Measured on one paper: 82 of
+82 rows in 3 calls, 4,575 tokens, $0.0000458, 45.0 s of embed wall time (provider latency, 7.1 to 28.1 s
+per call) inside a roughly 2 minute ingest ([E301](EVIDENCE.md#E301)). `christina embed` remains the
+backfill and model-change tool.
 
 ---
 
@@ -152,6 +166,7 @@ invisible to dense search, so `low` mode answers `GAP` with a hint naming the ga
 | `reduce`, `entity_link`, `scan`, `validate` | none | none | merged, linked, flagged, anchored rows; rejects |
 | `consolidate` | deep | `model.complete:deep` | findings |
 | `persist` | none | hub write (no tool) | committed paper |
+| `embed` | embed | `ingest.embed`: `model.embed` only | `embedding` rows for the paper |
 
 ```txt
 target
@@ -160,7 +175,8 @@ target
   -> split -> FAN-OUT extract_section x N  (extract deep + summarize cheap)
   -> reduce -> entity_link -> scan -> validate (no span, no row)
   -> consolidate (digest + merge) -> persist (one transaction)
-  -> audit (report only)                    later: christina embed
+  -> embed (this paper's rows; failure = run partial)
+  -> audit (report only)
 ```
 
 ---
@@ -172,5 +188,6 @@ target
 | cost per paper | mean $0.0343 and 144,488 tokens, range $0.0214-$0.0956, n=20 ([E261](EVIDENCE.md#E261)) |
 | 20-paper main re-ingest | 19 complete, 1 partial; 2,889,761 tokens; $0.6868 ([E260](EVIDENCE.md#E260)) |
 | resulting hub | 20 papers, 1,898 claims, 257 findings; 2,483 rows embedded for $0.00145 ([E262](EVIDENCE.md#E262)) |
+| embed per ingested paper | 82 rows, 4,575 tokens, $0.0000458, 45.0 s ([E301](EVIDENCE.md#E301)) |
 | wall-clock, 16-section paper | 73.5-81.0 s at 4 workers vs 218.2-227.1 s at 1 ([E90](EVIDENCE.md#E90)) |
 | step ceiling | a 28-section paper needs 99 steps ([E264](EVIDENCE.md#E264)) |

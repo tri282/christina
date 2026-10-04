@@ -99,6 +99,12 @@ def test_capabilities_declares_retrieve_embed_only():
         assert "model.embed" not in CAPABILITIES.get(node, frozenset())
 
 
+def test_ingest_embed_holds_model_embed_only_and_no_ingest_model_node_gains_it():
+    assert CAPABILITIES["ingest.embed"] == frozenset({"model.embed"})
+    holders = sorted(n for n, caps in CAPABILITIES.items() if "model.embed" in caps)
+    assert holders == ["ingest.embed", "retrieve.embed"]
+
+
 def test_a_dense_search_hub_writes_an_embed_row_then_a_search_row(conn):
     ex, provider = dense_executor(conn)
     result = asyncio.run(ex.call("mcp.granular", "search_hub", {"query": "attention"}, worker_idx=2))

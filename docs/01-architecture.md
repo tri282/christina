@@ -64,7 +64,7 @@ never picks from a global tool pool: each graph node holds a fixed capability se
 
 | component | owns | may not | path |
 |---|---|---|---|
-| Ingest graph | fetch, parse to `doc_text` + spans, screen, section split, per-section fan-out, reduce, entity link, scan, validate, consolidate, the persist transaction | choose its next node (edges are fixed), hold a prompt, authorize a tool, pick a model | `src/ingest/` |
+| Ingest graph | fetch, parse to `doc_text` + spans, screen, section split, per-section fan-out, reduce, entity link, scan, validate, consolidate, the persist transaction, the embed of the new paper's rows | choose its next node (edges are fixed), hold a prompt, authorize a tool, pick a model | `src/ingest/` |
 | Consult graph | plan, worker or `retrieve`, judge, synthesize, finalize (ladder), propose / discover / pick, approve, spawn | write the spine; its only writes are trace rows | `src/consult/` |
 | Hub | schema, migrations, read/write APIs, FTS5, embeddings table, span resolution, audit | make a model call, a network call, or a policy decision | `src/hub/` |
 | MCP server | tool schemas, argument models, stdio transport, error mapping | hold business logic: a tool body is one executor call | `src/mcp/` |
@@ -93,7 +93,7 @@ Nodes name a tier, never a model. Bound models below are the shipped env example
 |---|---|---|
 | `cheap` | `deepseek-ai/DeepSeek-V4-Flash-0731` | `summarize`, `plan`, `worker`, `judge`, `screen.second`, `synthesize` fallback |
 | `deep` | `openai/gpt-oss-120b` | `extract` (`D39`), `consolidate`, `synthesize`, `propose`, `pick` |
-| `embed` | `qwen/qwen3-embedding-8b` | `retrieve.embed` (dense search, `low` mode), `christina embed` |
+| `embed` | `qwen/qwen3-embedding-8b` | `retrieve.embed` (dense search, `low` mode), `ingest.embed` (the new paper's rows), `christina embed` (backfill) |
 | `decide` | `typesafe/jev-1.13` | the ingest `screen` (`D185`) |
 
 ---

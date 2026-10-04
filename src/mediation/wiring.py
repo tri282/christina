@@ -267,6 +267,11 @@ def build_embed_provider(
     )
 
 
+def build_fake_embed_provider() -> ModelProvider:
+    """The dry run's `embed` binding (D217): deterministic vectors, no network."""
+    return FakeProvider(authority_role="system")
+
+
 def build_decide_provider(
     *,
     model: str,

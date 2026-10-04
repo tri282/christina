@@ -1,5 +1,5 @@
-"""The consult nodes: `plan`, `worker`, `judge`, `synthesize`, `propose`, `discover`, `pick` (design.md
-§V.2, D197).
+"""The consult nodes: `plan`, `worker`, `judge`, `synthesize`, `propose`, `discover`, `pick`
+(docs/08-consult.md §II, D197).
 
 Every model call goes through the executor exactly like an ingest node's - no direct provider access
 (invariant 1). `judge` fails closed; `propose` never fetches and never interrupts (D6).
@@ -241,7 +241,7 @@ async def plan(
     ]
     if not items:
         return [SubQuestion(idx=0, text=question, expected_evidence="claim")]
-    #: The cap is a hard truncation in code, not a prompt request (design.md §V.2): a model asked
+    #: The cap is a hard truncation in code, not a prompt request (docs/08-consult.md §II): a model asked
     #: for "at most N" returns more often enough that the cap must be enforced here.
     truncated = items[:cap]
     return [
@@ -257,8 +257,8 @@ async def plan_queries(
     """The plan-driven arm's planner (P8-D2, D129): emits search queries from the question alone -
     it never sees any hub text, so it holds no tool and no hub-reading capability at all
     (`D171`). `query_cap` is rendered into the instruction half only to shape the model's output; the
-    hard truncation still happens in code, here and in `retrieve` (design.md §V.2's rule for `plan`,
-    carried over)."""
+    hard truncation still happens in code, here and in `retrieve` (same rule as `plan`,
+    docs/08-consult.md §II)."""
     prompt = get_prompt("plan_queries")
     with scope(node="plan"):
         try:
@@ -453,7 +453,7 @@ async def judge(
     unparseable response is `failed`, never folded into `insufficient` (F11) - failing open into
     `sufficient` would synthesize on evidence nobody checked, and folding a failure into
     `insufficient` would route a parse failure to `propose` beside a verdict the model actually
-    produced (design.md §V.2)."""
+    produced (docs/08-consult.md §III)."""
     prompt = get_prompt("judge")
     evidence = "\n\n".join(r.evidence_text() for r in results)
     with scope(node="judge"):

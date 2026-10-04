@@ -1,4 +1,4 @@
--- hub.db schema, version 8. See docs/04-data-model.md.
+-- hub.db schema, version 11. See docs/04-data-model.md.
 -- citation, author and embedding tables are out of scope by decision, not omission.
 
 PRAGMA user_version = 11;

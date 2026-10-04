@@ -1,7 +1,7 @@
 """Paper metadata lookup: OpenAlex search (arXiv search on its failure), arXiv id resolution, OpenAlex
 enrichment. Two hosts fixed in code, HTTPS only, no redirect, capped reads, hardened parsing.
 
-See D193, D204-D208 in plans/christina/02-decide/d191-p9a-research-surface.md.
+See D193, D204-D208 and docs/02-provider-seam.md §VII.
 """
 
 from __future__ import annotations

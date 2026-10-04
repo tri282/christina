@@ -76,7 +76,7 @@ GRANULAR_SCHEMAS: dict[str, type[BaseModel]] = {
     "hub_status": HubStatusArgs,
 }
 
-#: D106. `approve_fetch`'s schema arrives with `propose`/`approve`.
+#: D106, D115. Approval is operator-only on a TTY, so no approve schema is exposed over MCP.
 CONSULT_SCHEMAS: dict[str, type[BaseModel]] = {
     "ask_hub": AskHubArgs,
 }
