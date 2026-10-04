@@ -15,12 +15,12 @@ def test_every_prompt_loads():
     prompts = load_all()
     assert set(prompts) == {
         "extract", "summarize", "digest", "merge", "plan", "plan_queries", "worker", "judge",
-        "synthesize", "propose", "propose_memory", "pick", "instruction", "suspect", "screen_question",
+        "synthesize", "propose", "pick", "instruction", "suspect", "screen_question",
     }
     assert {p.prompt_id: p.tier for p in prompts.values()} == {
         "extract": "deep", "summarize": "cheap", "digest": "deep", "merge": "deep",
         "plan": "cheap", "plan_queries": "cheap", "worker": "cheap", "judge": "cheap",
-        "synthesize": "deep", "propose": "deep", "propose_memory": "deep", "pick": "deep",
+        "synthesize": "deep", "propose": "deep", "pick": "deep",
         "instruction": "external", "suspect": "cheap",
         "screen_question": "decide",
     }
@@ -29,7 +29,7 @@ def test_every_prompt_loads():
 def test_load_all_scopes_to_one_graph():
     assert set(load_all("ingest")) == {"extract", "summarize", "digest", "merge", "suspect", "screen_question"}
     assert set(load_all("consult")) == {
-        "plan", "plan_queries", "worker", "judge", "synthesize", "propose", "propose_memory", "pick",
+        "plan", "plan_queries", "worker", "judge", "synthesize", "propose", "pick",
     }
     assert set(load_all("audit")) == set()
 

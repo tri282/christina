@@ -27,7 +27,6 @@ from src.consult.nodes import (
     plan,
     plan_queries,
     propose,
-    propose_memory,
     retrieve,
     synthesize,
     worker,
@@ -1168,26 +1167,6 @@ def test_propose_v3_folds_queries_to_the_ascii_the_lookup_schema_accepts():
     assert [o["query"] for o in out] == ['"verifier" rewards - naive RL\'s', "", "x" * 120]
 
 
-def test_propose_memory_truncates_nulls_non_arxiv_ids_and_normalizes_the_rest():
-    provider = ScriptedProvider([_response(parsed={"proposals": [
-        {"title": "a", "why": "w", "arxiv_id": "arxiv:1706.03762"},
-        {"title": "b", "why": "w", "arxiv_id": "/home/op/.ssh/id_rsa"},
-        {"title": "c", "why": "w", "arxiv_id": "--replace"},
-        {"title": "d", "why": "w", "arxiv_id": "1706.03762"},  # duplicate target
-        {"title": "e", "why": "w"},  # malformed: dropped
-        {"title": "f", "why": "w", "arxiv_id": "2403.00001"},
-        {"title": "g", "why": "w", "arxiv_id": "2403.00002"},  # past the cap
-    ]})])
-    out = asyncio.run(propose_memory("q", ["gap"], _executor(provider), temperature=0.0,
-                                     max_output_tokens=200, cap=6))
-    assert out == [
-        {"title": "a", "why": "w", "arxiv_id": "1706.03762"},
-        {"title": "b", "why": "w", "arxiv_id": None},
-        {"title": "c", "why": "w", "arxiv_id": None},
-        {"title": "f", "why": "w", "arxiv_id": "2403.00001"},
-    ]
-
-
 def test_propose_and_pick_hold_only_the_deep_tier_and_discover_only_the_lookup():
     assert CAPABILITIES["propose"] == CAPABILITIES["pick"] == frozenset({"model.complete:deep"})
     assert CAPABILITIES["discover"] == frozenset({"paper.lookup"})
@@ -1362,24 +1341,6 @@ def test_lookup_off_leaves_unresolved_suggestions_and_ends(hub):
     assert result.suspended is False and result.proposals == []
     assert [lk["query"] for lk in result.lookups] == ["attention transformer"]
     assert not any(s.node in ("discover", "pick") for s in ex.steps)
-
-
-def test_the_memory_arm_proposes_model_ids_that_never_become_fetchable(hub):
-    """P9a-C11, D199: no memory id survives as a fetchable proposal; no lookup is made."""
-    conn, *_ = hub
-    provider = ScriptedProvider([
-        _response(parsed={"sub_questions": [{"text": "q", "expected_evidence": "claim"}]}),
-        _response(text="found nothing"),
-        _response(parsed={"verdict": "insufficient", "gaps": ["no paper on this"]}),
-        _response(parsed={"proposals": [{"title": "Attention", "why": "w", "arxiv_id": "1706.03762"}]}),
-    ])
-    client = FakeLookup()
-    ex = _lookup_executor(provider, client)
-    result = _consult(ex, conn, propose_mode="memory")
-    assert [p["arxiv_id"] for p in result.proposals] == ["1706.03762"]
-    assert result.suspended is False and client.calls == [] and "arxiv" not in ex.issued_ids
-    propose_rows = [s for s in ex.steps if s.node == "propose"]
-    assert propose_rows[0].prompt_id == "propose_memory"
 
 
 def _resume_executor(tmp_path, approved: set[str]) -> tuple[Executor, ScriptedProvider, list]:

@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -180,7 +180,6 @@ def build_graph(
     single_pass: bool = False,
     plan_driven: bool = False,
     plan_query_cap: int = 0,
-    propose_mode: Literal["lookup", "memory"] = "lookup",
 ) -> Any:
     """Compile the consult graph. `single_pass` is the eval-only arm (O5): no `plan` call (the raw
     question is the one sub-question) and no `judge` (always synthesize, so never `propose`).
@@ -191,9 +190,8 @@ def build_graph(
     not state - one executor per consult run, same as the earlier plain pipeline. `avail` is the
     deep/cheap outage snapshot `finalize` reads (D113): it starts `configured` and only
     `synthesize_node` ever flips an entry, on a non-fatal failure at call time - the ladder never
-    probes readiness or calls a provider itself. `propose_mode="memory"` is the eval-only W4 baseline
-    (P9a-C11, like `plan_driven`): `propose_memory` v1, no lookup, never fetchable. `hub_arxiv_ids` is
-    read once by the caller and dropped from `discover`'s candidates (D195).
+    probes readiness or calls a provider itself. `hub_arxiv_ids` is read once by the caller and
+    dropped from `discover`'s candidates (D195).
     """
     fanout = asyncio.Semaphore(fanout_limit)
 
@@ -271,12 +269,6 @@ def build_graph(
         return "finalize"
 
     async def propose_node(state: ConsultState) -> dict[str, Any]:
-        if propose_mode == "memory":
-            proposals = await nodes.propose_memory(
-                state["question"], state["judge_gaps"], executor,
-                temperature=temperature, max_output_tokens=propose_max_output_tokens, cap=max_proposals,
-            )
-            return {"proposals": proposals}
         lookups = await nodes.propose(
             state["question"], state["judge_gaps"], executor,
             temperature=temperature, max_output_tokens=propose_max_output_tokens, cap=max_lookups,
@@ -284,16 +276,12 @@ def build_graph(
         return {"lookups": lookups}
 
     async def discover_node(state: ConsultState) -> dict[str, Any]:
-        if propose_mode == "memory":
-            return {}
         candidates, lookups, counts = await nodes.discover(
             state.get("lookups") or [], executor, hub_ids=hub_arxiv_ids,
         )
         return {"candidates": candidates, "lookups": lookups, "lookup_counts": counts}
 
     async def pick_node(state: ConsultState) -> dict[str, Any]:
-        if propose_mode == "memory":
-            return {}
         proposals, dropped = await nodes.pick(
             state["question"], state["judge_gaps"], state.get("candidates") or [], executor,
             temperature=temperature, max_output_tokens=propose_max_output_tokens, cap=max_proposals,
@@ -480,7 +468,6 @@ async def run_consult(
     single_pass: bool = False,
     plan_driven: bool = False,
     plan_query_cap: int = 0,
-    propose_mode: Literal["lookup", "memory"] = "lookup",
 ) -> ConsultResult:
     if not readiness.hub_readable:
         return ConsultResult(rung="UNAVAILABLE", question=question)
@@ -494,7 +481,7 @@ async def run_consult(
         propose_max_output_tokens=propose_max_output_tokens, max_proposals=max_proposals,
         max_lookups=max_lookups, hub_arxiv_ids=hub_arxiv_ids,
         checkpointer=checkpointer, single_pass=single_pass, plan_driven=plan_driven,
-        plan_query_cap=plan_query_cap, propose_mode=propose_mode,
+        plan_query_cap=plan_query_cap,
     )
     try:
         final = await app.ainvoke({"question": question}, _thread(executor.run_id))

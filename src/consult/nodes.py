@@ -12,8 +12,6 @@ import logging
 import unicodedata
 from typing import Any
 
-from pydantic import BaseModel, ValidationError
-
 from src.consult.state import (
     Assertion,
     Citation,
@@ -22,7 +20,6 @@ from src.consult.state import (
     WorkerResult,
 )
 from src.mediation.executor import CallFailed, Denied, Executor
-from src.mediation.wiring import is_arxiv_target, parse_target
 from src.prompts.registry import TOOL_RESULT_FENCE
 from src.prompts.registry import get as get_prompt
 from src.telemetry import scope
@@ -142,28 +139,6 @@ PROPOSE_SCHEMA = {
     "required": ["lookups"],
 }
 
-#: The eval-only memory arm's shape (`propose_memory` v1, W4's baseline).
-PROPOSE_MEMORY_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "properties": {
-        "proposals": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "title": {"type": "string"},
-                    "why": {"type": "string"},
-                    "arxiv_id": {"type": ["string", "null"]},
-                },
-                "required": ["title", "why", "arxiv_id"],
-            },
-        },
-    },
-    "required": ["proposals"],
-}
-
 PICK_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -185,14 +160,6 @@ PICK_SCHEMA = {
 MAX_CANDIDATES = 30
 #: D197 field caps on what `pick` sees.
 TITLE_CAP, AUTHOR_CAP, ABSTRACT_CAP = 300, 80, 600
-
-
-class Proposal(BaseModel):
-    """One `propose` item as the model returned it; `title`/`why` are untrusted prose (D115)."""
-
-    title: str
-    why: str
-    arxiv_id: str | None
 
 
 #: The worker's tools, as OpenAI-style function definitions (D39: native tool_calling is PENDING on
@@ -591,33 +558,6 @@ def _ascii_query(text: str) -> str:
     punctuation mapped, anything left dropped, whitespace folded, cut to 120."""
     folded = unicodedata.normalize("NFKD", _clip(text, 10_000).translate(_PUNCT_TO_ASCII))
     return " ".join("".join(ch for ch in folded if " " <= ch <= "~").split())[:120].strip()
-
-
-async def propose_memory(
-    question: str, gaps: list[str], executor: Executor, *, temperature: float,
-    max_output_tokens: int, cap: int,
-) -> list[dict[str, Any]]:
-    """The eval-only memory arm (`propose_mode="memory"`, P9a-C11): v2's `{title, why, arxiv_id |
-    null}` from the model's own recall. An id here is never issued, so it is never fetchable (D199)."""
-    prompt = get_prompt("propose_memory")
-    parsed = await _deep_json(
-        executor, "propose", prompt, {"cap": cap},
-        {"question": question, "gaps": "\n".join(f"- {g}" for g in gaps)},
-        PROPOSE_MEMORY_SCHEMA, temperature=temperature, max_output_tokens=max_output_tokens,
-    )
-    out: list[dict[str, Any]] = []
-    for item in (parsed.get("proposals") or [])[:cap]:
-        try:
-            proposal = Proposal.model_validate(item)
-        except ValidationError as exc:
-            logger.warning("dropping a malformed proposal: %s", exc)
-            continue
-        raw = proposal.arxiv_id
-        arxiv_id = parse_target(raw) if raw is not None and is_arxiv_target(raw) else None
-        if arxiv_id is not None and any(p["arxiv_id"] == arxiv_id for p in out):
-            continue  # one target, one approval, one spawn
-        out.append({"title": proposal.title, "why": proposal.why, "arxiv_id": arxiv_id})
-    return out
 
 
 async def _deep_json(

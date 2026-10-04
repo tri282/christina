@@ -185,8 +185,8 @@ def test_agree_and_beyond_are_n_a_on_zero_picks():
 
 
 def test_arm_labels_carry_the_engine_and_lookup_arms_pin_it_with_failover_off(tmp_path):
-    assert h.ARMS == ("memory", "lookup/openalex", "lookup/arxiv")
-    assert h.SCHEDULE["r2"] == ("memory", "lookup/openalex")
+    assert h.ARMS == ("lookup/openalex", "lookup/arxiv")
+    assert h.SCHEDULE["r2"] == ("lookup/openalex",)
     for arm in ("lookup/openalex", "lookup/arxiv"):
         s = h.arm_settings(arm, ENV, hub_path="hub.db", rate_card_path="pricing/2026-09-15.json",
                            checkpoint_path="c.db", process_max_usd=1.0)
@@ -194,10 +194,6 @@ def test_arm_labels_carry_the_engine_and_lookup_arms_pin_it_with_failover_off(tm
         assert arm.endswith(kw["lookup_engine"]) and s.lookup_engine == kw["lookup_engine"]
         assert kw["lookup_failover"] is False
         assert (s.lookup_rpd_openalex, s.lookup_rpd_arxiv, s.hub_role) == (100, 1000, "dev")
-    mem = h.arm_settings("memory", ENV, hub_path="hub.db", rate_card_path="pricing/2026-09-15.json",
-                         checkpoint_path="c.db", process_max_usd=1.0)
-    assert h.lookup_kwargs("memory", mem) == {"paper_lookup": "off"}
-    assert h.arm_config_version("memory", mem) != mem.config_version("consult")
 
 
 class _Down503(h.CannedLookup):
@@ -254,15 +250,6 @@ def test_lookup_arm_over_canned_fixtures_resolves_every_pick_by_arxiv_id():
     assert [p["arxiv_id"] for p in record["proposals"]] == ["1409.3215"] == seen
     assert record["proposals"][0]["issued"] is True and record["proposals"][0]["resolves"] is True
     assert {s.upstream for s in ex.steps if s.tool == "paper.lookup"} == {ARXIV_HOST}
-
-
-def test_memory_arm_makes_no_lookup_and_resolves_after_the_run():
-    ex = _executor()
-    record = asyncio.run(h.run_item(rows()[14], "memory", ex, resolve=_resolve_none(), hub_ids=frozenset(),
-                                    temperature=0.0, max_output_tokens=100, max_proposals=3, max_lookups=3))
-    assert not [s for s in ex.steps if s.tool == "paper.lookup"]
-    assert record["proposals"][0]["arxiv_id"] == "1706.03762" and record["proposals"][0]["resolves"] is False
-    assert record["proposals"][0]["issued"] is False
 
 
 def _headers(remaining):
@@ -378,12 +365,12 @@ def test_dry_run_plans_every_item_over_fakes_and_both_fixture_sets(tmp_path):
             "--dry-run"]
     assert h.main(argv) == 0
     dry = json.loads((out / "dry-run.json").read_text())
-    assert len(dry["planned"]) == 90 and dry["schedule_item_runs"]["total"] == 150
+    assert len(dry["planned"]) == 60 and dry["schedule_item_runs"]["total"] == 90
     assert dry["lookup_upstreams"] == sorted([ARXIV_HOST, OPENALEX_HOST])
     assert dry["process_max_usd_recommended"] == pytest.approx(1.25 * dry["estimate"]["usd"], abs=1e-6)
     assert dry["stamps"]["decide_version"] == "p3.3" and dry["stamps"]["set_version"]
     assert set(dry["stamps"]["eval_arm_config"]) == set(h.ARMS)
-    assert dry["classes"] == {"ok": 90}
+    assert dry["classes"] == {"ok": 60}
     assert not (out / "parent.json").exists()
 
 

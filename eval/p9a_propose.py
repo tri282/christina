@@ -1,6 +1,7 @@
-"""P9a W4 propose eval: fixed `(question, gaps)` pairs through `propose_memory` (memory arm) or
-`propose` -> `discover` -> `pick` (lookup arms, engine pinned, failover off) on the dev hub; the
-scorer and verdict, and the approve-time `agree`/`beyond` reporter. See
+"""P9a W4 propose eval: fixed `(question, gaps)` pairs through `propose` -> `discover` -> `pick`
+(lookup arms, engine pinned, failover off) on the dev hub; the scorer and verdict, and the
+approve-time `agree`/`beyond` reporter. The memory arm was deleted at 9m step 8 (P9-F19); its scored
+batches stay readable. See
 plans/christina/04-plan/phase-9m-propose-eval.md (step 4; D201, D209; index gap rulings P2, P5).
 """
 
@@ -58,16 +59,14 @@ from src.telemetry import new_run_id
 
 logger = logging.getLogger(__name__)
 
-Arm = Literal["memory", "lookup/openalex", "lookup/arxiv"]
-ARMS: tuple[Arm, ...] = ("memory", "lookup/openalex", "lookup/arxiv")
-#: D209: `eval_arm` carries the engine; the memory arm binds no lookup and its pin never varies.
-ENGINE: dict[str, Literal["openalex", "arxiv"]] = {
-    "memory": "openalex", "lookup/openalex": "openalex", "lookup/arxiv": "arxiv",
-}
+Arm = Literal["lookup/openalex", "lookup/arxiv"]
+ARMS: tuple[Arm, ...] = ("lookup/openalex", "lookup/arxiv")
+#: D209: `eval_arm` carries the engine.
+ENGINE: dict[str, Literal["openalex", "arxiv"]] = {"lookup/openalex": "openalex", "lookup/arxiv": "arxiv"}
 VERDICT_ARM, BASELINE_ARM = "lookup/openalex", "memory"
 REPEATS = ("smoke", "r1", "r2")
 #: D209: `lookup/arxiv` is report-only, r1 only.
-SCHEDULE: dict[str, tuple[Arm, ...]] = {"r1": ARMS, "r2": ("memory", "lookup/openalex")}
+SCHEDULE: dict[str, tuple[Arm, ...]] = {"r1": ARMS, "r2": ("lookup/openalex",)}
 SLICE_COUNTS = {"new": 14, "classic": 10, "inhub": 6}
 REQUIRED_FIELDS = ("id", "slice", "question", "gaps", "acceptable_ids", "label_source")
 POST_CUTOFF_YYMM = 2407
@@ -78,11 +77,9 @@ RUNNER_RPD, RUNNER_RPD_OPENALEX, RUNNER_RPD_ARXIV = 10_000, 100, 1_000
 LOOKUP_TIMEOUT_S = 20.0
 #: Gap ruling P5: the credit check's by-DOI record (0 credits, `P9-F13` addendum A3; P9-F13's work fixture).
 CREDIT_CHECK_ID = "2501.07458"
-#: Per item-run `(tokens, usd)`, `[estimate]`: memory 75k / 60 at $0.000395 (`P9a-G1`); lookup
-#: ~310k / 60 at the top of $0.06-0.09 (D201 (v)); arxiv ~0.16M / 30 at $0.045 (D209).
-PRIORS: dict[str, tuple[int, float]] = {
-    "memory": (1_250, 0.000395), "lookup/openalex": (5_200, 0.0015), "lookup/arxiv": (5_300, 0.0015),
-}
+#: Per item-run `(tokens, usd)`, `[estimate]`: lookup ~310k / 60 at the top of $0.06-0.09 (D201 (v));
+#: arxiv ~0.16M / 30 at $0.045 (D209).
+PRIORS: dict[str, tuple[int, float]] = {"lookup/openalex": (5_200, 0.0015), "lookup/arxiv": (5_300, 0.0015)}
 FIXTURES = Path(__file__).resolve().parent.parent / "test" / "fixtures" / "lookup"
 
 
@@ -383,26 +380,20 @@ async def run_item(
     row: Mapping[str, Any], arm: Arm, executor: Executor, *, resolve: Resolver, hub_ids: frozenset[str],
     temperature: float, max_output_tokens: int, max_proposals: int, max_lookups: int,
 ) -> dict[str, Any]:
-    """The propose chain alone (P9a-C17): memory `propose_memory`; lookup `propose` -> `discover` ->
-    `pick`. Every proposal id is then resolved by arXiv `by_id` (D205, 0 credits), outside the agent
+    """The propose chain alone (P9a-C17): `propose` -> `discover` -> `pick`. Every proposal id is then resolved by arXiv `by_id` (D205, 0 credits), outside the agent
     path. Raises `LookupFailed` when a resolution fails (the item is retried on `--resume`)."""
     question, gaps = row["question"], list(row["gaps"])
     lookups: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
-    if arm == "memory":
-        proposals = await nodes.propose_memory(
-            question, gaps, executor, temperature=temperature, max_output_tokens=max_output_tokens, cap=max_proposals,
-        )
-    else:
-        queries = await nodes.propose(
-            question, gaps, executor, temperature=temperature, max_output_tokens=max_output_tokens, cap=max_lookups,
-        )
-        candidates, lookups, counts = await nodes.discover(queries, executor, hub_ids=hub_ids)
-        proposals, dropped = await nodes.pick(
-            question, gaps, candidates, executor, temperature=temperature, max_output_tokens=max_output_tokens,
-            cap=max_proposals,
-        )
-        counts = counts | {"pick_dropped": dropped, "candidates": len(candidates)}
+    queries = await nodes.propose(
+        question, gaps, executor, temperature=temperature, max_output_tokens=max_output_tokens, cap=max_lookups,
+    )
+    candidates, lookups, counts = await nodes.discover(queries, executor, hub_ids=hub_ids)
+    proposals, dropped = await nodes.pick(
+        question, gaps, candidates, executor, temperature=temperature, max_output_tokens=max_output_tokens,
+        cap=max_proposals,
+    )
+    counts = counts | {"pick_dropped": dropped, "candidates": len(candidates)}
     issued = executor.issued_ids.get("arxiv", set())
     out = []
     for p in proposals:
@@ -484,14 +475,11 @@ def arm_settings(arm: Arm, env: Mapping[str, str], *, hub_path: str, rate_card_p
 
 
 def arm_config_version(arm: Arm, settings: Settings) -> str:
-    return settings.config_version("consult", **({"propose_mode": "memory"} if arm == "memory" else {}))
+    return settings.config_version("consult")
 
 
 def lookup_kwargs(arm: Arm, settings: Settings) -> dict[str, Any]:
-    """`build()`'s lookup keywords: lookup arms pin the engine with failover off (gap ruling P2); the
-    memory arm binds no client at all."""
-    if arm == "memory":
-        return {"paper_lookup": "off"}
+    """`build()`'s lookup keywords: the engine pinned, failover off (gap ruling P2)."""
     return {
         "paper_lookup": "on", "lookup_engine": ENGINE[arm], "lookup_rpd_openalex": settings.lookup_rpd_openalex,
         "lookup_rpd_arxiv": settings.lookup_rpd_arxiv, "lookup_results_per_query": settings.lookup_results_per_query,
@@ -523,8 +511,8 @@ def credit_check(*, threshold: int, user_agent: str, read: ReadFn = lookup_mod._
 
 
 class DryRunProvider(FakeProvider):
-    """Scripted per output schema, so the dry run walks `propose` -> `discover` -> `pick` and the
-    memory arm over canned fixtures; tokens are the fake's prompt-length estimate."""
+    """Scripted per output schema, so the dry run walks `propose` -> `discover` -> `pick` over canned
+    fixtures; tokens are the fake's prompt-length estimate."""
 
     async def complete(self, req: Request) -> Response:
         self.calls += 1
@@ -532,8 +520,6 @@ class DryRunProvider(FakeProvider):
         prompt = "\n".join(m.content or "" for m in req.messages)
         if "lookups" in props:
             parsed: dict[str, Any] = {"lookups": [{"query": "attention is all you need", "why": "dry run"}]}
-        elif "proposals" in props:
-            parsed = {"proposals": [{"title": "Attention Is All You Need", "why": "dry run", "arxiv_id": "1706.03762"}]}
         else:
             parsed = {"choices": [{"index": 0, "why": "dry run"}]}
         text = json.dumps(parsed)
@@ -671,8 +657,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     stamps: dict[str, Any] = {
         "set_version": qset.set_version, "set_path": str(qset.path), "rules_file_sha256": snapshot_hash(args.rules),
         "repeat": args.repeat, "arms": list(arms), "only": args.only,
-        "eval_arm_config": {arm: {"eval_arm": arm, "lookup_engine": ENGINE[arm] if arm != "memory" else None,
-                                  "lookup_failover": False if arm != "memory" else None,
+        "eval_arm_config": {arm: {"eval_arm": arm, "lookup_engine": ENGINE[arm], "lookup_failover": False,
                                   "config_version": arm_config_version(arm, settings[arm])} for arm in arms},
         "rate_card": args.rate_card, "code_rev": rev, "decide_version": DECIDE_VERSION,
         "prompt_set_version": prompt_set_version("consult"), "tier_deep_model": any_s.tier_deep_model,
@@ -803,8 +788,7 @@ async def _dry_run(plan: Sequence[tuple[dict[str, Any], Arm]], settings: Mapping
         )
         ex = wiring.executor
         ex.providers["deep"] = DryRunProvider(authority_role=s.tier_deep_authority_role)
-        if arm != "memory":
-            ex.lookup = canned_lookup(ENGINE[arm], s.lookup_results_per_query)
+        ex.lookup = canned_lookup(ENGINE[arm], s.lookup_results_per_query)
         record = await run_item(row, arm, ex, resolve=resolve, hub_ids=hub_ids, temperature=s.temperature,
                                 max_output_tokens=s.consolidate_max_output_tokens,
                                 max_proposals=s.consult_max_proposals, max_lookups=s.consult_max_lookups)
