@@ -293,7 +293,7 @@ def test_credit_check_refuses_below_the_threshold(remaining, threshold, ok):
 # --- batch, score, dry run (temp dev hub, no network) --------------------------------------------------
 
 
-def test_run_batch_halts_on_quota_and_resume_skips_done_items():
+def test_run_batch_halts_on_quota_resumably_and_resume_skips_done_items():
     plan = h.planned(rows()[:2], ["memory", "lookup/openalex"])
     calls, log = [], []
 
@@ -302,7 +302,7 @@ def test_run_batch_halts_on_quota_and_resume_skips_done_items():
         return {"qid": row["id"], "arm": arm, "class": "quota" if (row["id"], arm) == ("n0", "lookup/openalex") else "ok"}
 
     halted = asyncio.run(h.run_batch(plan, run_one=run_one, log=log.append, prior=[]))
-    assert "voided" in halted and calls == [("n0", "memory"), ("n0", "lookup/openalex")]
+    assert "quota" in halted and "voided" not in halted and calls == [("n0", "memory"), ("n0", "lookup/openalex")]
     calls.clear()
     assert asyncio.run(h.run_batch(plan, run_one=run_one, log=log.append,
                                    prior=[{"qid": "n0", "arm": "memory", "class": "ok"}])) is not None
@@ -351,7 +351,7 @@ def test_score_refuses_a_set_whose_sha_moved_since_the_batch(tmp_path):
     assert not (tmp_path / "r.json").exists()
 
 
-def test_score_labels_a_quota_batch_voided_from_its_rows(tmp_path):
+def test_score_leaves_a_quota_item_out_without_voiding_the_batch(tmp_path):
     set_path, rules = write_set(tmp_path / "set.json"), tmp_path / "rules.md"
     rules.write_text("rules")
     hub, out = _db_batch(tmp_path, h.load_set(set_path).set_version, h.snapshot_hash(rules),
@@ -360,8 +360,8 @@ def test_score_labels_a_quota_batch_voided_from_its_rows(tmp_path):
     assert h.main(["score", "--hub", str(hub), "--set", str(set_path), "--rules", str(rules), "--batch", str(out),
                    "--out", str(report_path)]) == 0
     report = json.loads(report_path.read_text())
-    assert report["voided"][0]["label"] == "voided" and report["repeats"] == {}
-    assert report["batches"][0]["voided"] is True and report["non_matching_lookup_proposals"] == []
+    assert report["voided"] == [] and report["batches"][0]["voided"] is False
+    assert report["non_matching_lookup_proposals"] == []
 
 
 def test_dry_run_plans_every_item_over_fakes_and_both_fixture_sets(tmp_path):

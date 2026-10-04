@@ -41,9 +41,10 @@ ARXIV_PATH = "/api/query"
 
 CAP_BYTES = 512 * 1024
 #: Seconds between two requests to one host: arXiv 3.0 (P9-F13), OpenAlex 1.0 [estimate] (D208).
-MIN_INTERVAL_S: dict[str, float] = {OPENALEX_HOST: 1.0, ARXIV_HOST: 3.0}
+#: OpenAlex 3.0: searches ~1 s apart drew 429s with credits left (P9-F23, ruling 2026-10-03).
+MIN_INTERVAL_S: dict[str, float] = {OPENALEX_HOST: 3.0, ARXIV_HOST: 3.0}
 #: Per-host requests/minute, the interval's own ceiling; one request is one tpm unit (D194).
-RPM: dict[str, int] = {OPENALEX_HOST: 60, ARXIV_HOST: 20}
+RPM: dict[str, int] = {OPENALEX_HOST: 20, ARXIV_HOST: 20}
 
 #: arXiv search form F-A, chosen by the pre-registered form probe (P9-F13 addendum 2).
 ARXIV_SEARCH_FORM = 'ti:"{query}"'

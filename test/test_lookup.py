@@ -409,7 +409,7 @@ def test_the_gate_spaces_requests_per_host_across_clients(monkeypatch):
     assert clock.slept == []
     run(first.lookup("attention"))
     run(second.lookup("attention"))
-    assert clock.slept == [1.0, 2.0]  # OpenAlex 1.0 s; arXiv 3.0 s, of which 1.0 s already passed
+    assert clock.slept == [3.0]  # OpenAlex 3.0 s; arXiv's 3.0 s passed during it
 
 
 def test_two_clients_share_the_two_host_scopes(monkeypatch):

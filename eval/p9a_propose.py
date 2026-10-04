@@ -255,8 +255,8 @@ def cost(steps: Sequence[Mapping[str, Any]], walls: Sequence[float]) -> dict[str
 
 
 def is_voided(steps: Sequence[Mapping[str, Any]]) -> bool:
-    """D209 (iii): one `quota` row inside an arm's run voids the batch's repeat. A failed resolution
-    does not: it runs after the arm, spends no credits and is resumable (P9-F23, ruling 2026-10-03)."""
+    """D209 (iii) as ruled 2026-10-03 (P9-F23): a `quota` row voids only if a scored item carries it. A
+    `quota` item halts the batch resumably and is rerun whole; the credit check guards every resume."""
     return any(str(s["error"] or "").startswith("quota") for s in steps)
 
 
@@ -586,8 +586,8 @@ RunOne = Callable[[dict[str, Any], Arm], Awaitable[dict[str, Any]]]
 
 async def run_batch(plan: Sequence[tuple[dict[str, Any], Arm]], *, run_one: RunOne,
                     log: Callable[[dict[str, Any]], None], prior: Sequence[Mapping[str, Any]]) -> str | None:
-    """Runs every planned item not already `ok`; returns the halt reason or None. A `quota` halts at
-    once: the repeat is void and reruns whole on a later UTC day (D209 (iii))."""
+    """Runs every planned item not already `ok`; returns the halt reason or None. Any other class halts
+    at once; `--resume` reruns that item whole (P9-F23, ruling 2026-10-03)."""
     done = done_from_attempts(prior)
     try:
         for row, arm in plan:
@@ -595,9 +595,6 @@ async def run_batch(plan: Sequence[tuple[dict[str, Any], Arm]], *, run_one: RunO
                 continue
             entry = await run_one(row, arm)
             log(entry)
-            if entry["class"] == "quota":
-                raise Halt(f"{row['id']} {arm}: quota; this repeat is voided, rerun it whole on a later UTC day "
-                           "with a fresh --out")
             if entry["class"] != "ok":
                 raise Halt(f"{row['id']} {arm}: {entry['class']}: {entry.get('error')}")
     except Halt as exc:
@@ -843,9 +840,6 @@ def load_batch(conn: sqlite3.Connection, out_dir: Path) -> Batch:
     stamps = json.loads(row["output_json"])
     log_path = out_dir / "attempts.jsonl"
     attempts = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x] if log_path.exists() else []
-    all_steps = conn.execute(
-        "SELECT s.error FROM run_step s JOIN run r ON r.id = s.run_id WHERE r.parent_run_id = ?", (parent,),
-    ).fetchall()
     items = []
     last = {(e["qid"], e["arm"]): e for e in attempts}
     for entry in last.values():
@@ -854,7 +848,7 @@ def load_batch(conn: sqlite3.Connection, out_dir: Path) -> Batch:
         run = get_run(conn, entry["run_id"])
         assert run is not None
         items.append(json.loads(run["output_json"]) | {"steps": [dict(s) for s in get_steps(conn, entry["run_id"])]})
-    return Batch(parent, stamps, items, voided=is_voided(all_steps))
+    return Batch(parent, stamps, items, voided=is_voided([s for i in items for s in i["steps"]]))
 
 
 def cmd_score(args: argparse.Namespace) -> int:
