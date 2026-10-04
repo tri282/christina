@@ -167,6 +167,8 @@ class Hit:
     locator: str | None
     locator_kind: str | None
     score: float
+    #: R5 (D202): the claim's own kind on a claim hit; None for method and prose hits.
+    claim_kind: str | None = None
 
     @property
     def citable(self) -> bool:
@@ -287,11 +289,14 @@ class HitDetail:
     locator_kind: str | None
     score: float
     suspect: bool
+    claim_kind: str | None = None
 
 
 @dataclass(frozen=True)
 class SupportClaim:
     claim_id: int
+    text: str
+    kind: str
     span_id: int
     char_start: int | None
     char_end: int | None

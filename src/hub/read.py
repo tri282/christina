@@ -173,14 +173,14 @@ def get_digest(conn: sqlite3.Connection, paper_id: int) -> list[DigestFinding]:
     findings = []
     for r in rows:
         support_rows = conn.execute(
-            "SELECT fc.claim_id, c.span_id, c.char_start, c.char_end, s.locator "
+            "SELECT fc.claim_id, c.text, c.kind, c.span_id, c.char_start, c.char_end, s.locator "
             "FROM finding_claim fc JOIN claim c ON c.id = fc.claim_id JOIN span s ON s.id = c.span_id "
             "WHERE fc.finding_id = ? ORDER BY c.char_start",
             (r["id"],),
         ).fetchall()
         support = [
             SupportClaim(
-                claim_id=sr["claim_id"], span_id=sr["span_id"], char_start=sr["char_start"],
+                claim_id=sr["claim_id"], text=sr["text"], kind=sr["kind"], span_id=sr["span_id"], char_start=sr["char_start"],
                 char_end=sr["char_end"], locator=sr["locator"], suspect=is_suspect(conn, sr["span_id"]),
             )
             for sr in support_rows

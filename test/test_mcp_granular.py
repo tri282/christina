@@ -98,6 +98,8 @@ def test_get_digest_returns_the_finding_with_its_support(hub):
     assert len(findings) == 1
     assert findings[0].canonical_claim_id == claim_id
     assert [s.claim_id for s in findings[0].support] == [claim_id]
+    row = conn.execute("SELECT text, kind FROM claim WHERE id = ?", (claim_id,)).fetchone()
+    assert (findings[0].support[0].text, findings[0].support[0].kind) == (row["text"], row["kind"])  # R4 (D202)
 
 
 # --- executor: step 1/2/3 end to end, through the real dispatch --------------

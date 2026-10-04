@@ -43,7 +43,7 @@ WITH hits AS (
     LIMIT :limit
 )
 SELECT h.kind, h.ref_id, h.paper_id, h.text, h.score,
-       s.id AS span_id, s.locator, s.locator_kind
+       s.id AS span_id, s.locator, s.locator_kind, c.kind AS claim_kind
 FROM hits h
 LEFT JOIN claim  c ON h.kind = 'claim'  AND c.id = CAST(h.ref_id AS INTEGER)
 LEFT JOIN method m ON h.kind = 'method' AND m.id = CAST(h.ref_id AS INTEGER)
@@ -99,6 +99,7 @@ class Fts5Retriever:
                 locator=r["locator"],
                 locator_kind=r["locator_kind"],
                 score=r["score"],
+                claim_kind=r["claim_kind"],
             )
             for r in rows
         ]
@@ -112,7 +113,7 @@ WITH knn AS (
     SELECT rowid, distance FROM doc_vec WHERE embedding MATCH :vec AND k = :n
 )
 SELECT d.kind, d.ref_id, d.paper_id, d.text, knn.distance AS score,
-       s.id AS span_id, s.locator, s.locator_kind
+       s.id AS span_id, s.locator, s.locator_kind, c.kind AS claim_kind
 FROM knn
 JOIN doc d ON d.rowid = knn.rowid
 LEFT JOIN hub.claim  c ON d.kind = 'claim'  AND c.id = CAST(d.ref_id AS INTEGER)
@@ -154,6 +155,7 @@ class VecRetriever:
             Hit(
                 kind=r["kind"], ref_id=str(r["ref_id"]), paper_id=r["paper_id"], span_id=r["span_id"],
                 text=r["text"], locator=r["locator"], locator_kind=r["locator_kind"], score=r["score"],
+                claim_kind=r["claim_kind"],
             )
             for r in rows
         ]
@@ -167,7 +169,7 @@ class HubUnavailable(RuntimeError):
 _DENSE_ROWS = """
 SELECT e.kind, e.ref_id, e.paper_id, e.content_sha256, e.vector, e.dims,
        f.text AS text,
-       s.id AS span_id, s.locator, s.locator_kind
+       s.id AS span_id, s.locator, s.locator_kind, c.kind AS claim_kind
 FROM embedding e
 JOIN spine_fts f ON f.kind = e.kind AND f.paper_id = e.paper_id AND CAST(f.ref_id AS TEXT) = e.ref_id
 LEFT JOIN claim  c ON e.kind = 'claim'  AND c.id = CAST(e.ref_id AS INTEGER)
@@ -178,7 +180,7 @@ WHERE e.model = :model AND e.doc_template = :doc_template
 
 
 class _DenseRow:
-    __slots__ = ("kind", "locator", "locator_kind", "paper_id", "ref_id", "sha", "span_id", "text", "vec")
+    __slots__ = ("claim_kind", "kind", "locator", "locator_kind", "paper_id", "ref_id", "sha", "span_id", "text", "vec")
 
     def __init__(self, r: sqlite3.Row, vec: array.array) -> None:
         self.kind = r["kind"]
@@ -190,6 +192,7 @@ class _DenseRow:
         self.span_id = r["span_id"]
         self.locator = r["locator"]
         self.locator_kind = r["locator_kind"]
+        self.claim_kind = r["claim_kind"]
 
 
 class DenseRetriever:
@@ -264,7 +267,7 @@ class DenseRetriever:
         return [
             Hit(
                 kind=r.kind, ref_id=r.ref_id, paper_id=r.paper_id, span_id=r.span_id, text=r.text,
-                locator=r.locator, locator_kind=r.locator_kind, score=score,
+                locator=r.locator, locator_kind=r.locator_kind, score=score, claim_kind=r.claim_kind,
             )
             for score, r in scored[:limit]
         ]

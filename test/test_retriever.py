@@ -84,6 +84,14 @@ def test_a_claim_hit_is_citable_and_carries_its_locator(retriever):
     assert (hit.locator, hit.locator_kind) == ("p. 1", "page")
 
 
+def test_a_claim_hit_carries_its_claim_kind_and_a_prose_hit_none(retriever):
+    """R5 (D202)."""
+    r, conn = retriever
+    claim = r.search("attention", kind="claim")[0]
+    assert claim.claim_kind == conn.execute("SELECT kind FROM claim WHERE id = ?", (int(claim.ref_id),)).fetchone()[0]
+    assert r.search("summary", kind="prose")[0].claim_kind is None
+
+
 def test_a_prose_hit_is_never_citable(retriever):
     r, _ = retriever
     hits = r.search("summary", kind="prose")
@@ -225,6 +233,16 @@ def test_hybrid_kind_and_paper_id_filters_apply_on_a_real_hub(hybrid_hub):
     vec = array.array("f", [1.0, 0.0, 0.0])
     assert {h.kind for h in r.search_fused("attention", vec, kind="claim", limit=10, paper_id=None)} == {"claim"}
     assert r.search_fused("attention", vec, kind=None, limit=10, paper_id=999) == []
+
+
+def test_dense_claim_hits_carry_their_claim_kind_too(hybrid_hub):
+    """R5 (D202): the dense half fills `claim_kind` like FTS5; non-claim hits carry None."""
+    _r, conn = hybrid_hub
+    dense = DenseRetriever(conn, EMBED_MODEL, doc_template_for(EMBED_MODEL))
+    hits = dense.search_vector(array.array("f", [1.0, 0.0, 0.0]), None, 10, None)
+    kinds = dict(conn.execute("SELECT CAST(id AS TEXT), kind FROM claim").fetchall())
+    assert any(h.kind == "claim" for h in hits)
+    assert all(h.claim_kind == (kinds[h.ref_id] if h.kind == "claim" else None) for h in hits)
 
 
 @pytest.mark.parametrize(("decision", "visible"), [(None, False), ("release", True), ("drop", False)])
