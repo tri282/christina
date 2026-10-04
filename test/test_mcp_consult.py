@@ -673,6 +673,39 @@ def test_only_a_low_gap_carries_the_retry_with_medium_hint(monkeypatch, hub, mod
     assert ('mode="medium"' in response.get("hint", "")) is hinted
 
 
+def _search_step(error):
+    from src.hub.models import RunStep
+    return RunStep(run_id="r", seq=1, node="retrieve", tool="search_hub", args_hash="h", decision="allow",
+                   decide_version="p3.3", checks_applied="capability", error=error)
+
+
+COVERAGE_ERROR = "hub_unavailable: embedding coverage 417/2190, 0 deleted since load"
+
+
+@pytest.mark.parametrize(("errors", "detail"), [
+    ([COVERAGE_ERROR] * 3, "embedding coverage 417/2190, 0 deleted since load"),
+    ([COVERAGE_ERROR, None], None),  # one search worked
+    ([], None),  # no search made
+])
+def test_coverage_failure_needs_every_search_to_fail_on_coverage(errors, detail):
+    """P9-F23: only an all-coverage-failed GAP is relabelled."""
+    assert mcp_consult.coverage_failure([_search_step(e) for e in errors]) == detail
+
+
+def test_an_all_coverage_failed_gap_carries_the_embed_hint(monkeypatch, hub):
+    from src.consult.state import ConsultResult
+
+    async def stub(question, executor, **_kw):
+        executor.steps.append(_search_step(COVERAGE_ERROR))
+        return ConsultResult(rung="GAP", question=question)
+
+    monkeypatch.setattr(mcp_consult, "run_consult", stub)
+    _install_fake_wiring(monkeypatch, cheap=ScriptedProvider([]), deep=ScriptedProvider([]))
+    deps = mcp_consult.ConsultDeps(settings=_embed_keyed(**_EMBED), missing=[], conn=hub, session_run_id=None, code_rev="abc")
+    response = asyncio.run(mcp_consult.ask_hub({"question": "q", "mode": "low"}, deps))
+    assert "christina embed" in response["hint"] and "417/2190" in response["hint"]
+
+
 @pytest.mark.parametrize(
     ("args", "kwargs", "ceilings"),
     [

@@ -9,6 +9,7 @@ import hashlib
 import json
 import sqlite3
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,21 @@ LOW_GAP_HINT = (
     'GAP under mode="low" (plan-driven, dense retrieval); retry with mode="medium" before concluding '
     "the hub cannot answer."
 )
+
+
+#: P9-F23: a GAP whose every `search_hub` failed on dense coverage says nothing about the hub.
+COVERAGE_HINT = (
+    "GAP because dense retrieval refused every search ({detail}): papers were ingested since the "
+    'last `christina embed`. Run `christina embed`, or retry with mode="medium".'
+)
+
+
+def coverage_failure(steps: Sequence[RunStep]) -> str | None:
+    """The coverage error when the consult made searches and every one failed on dense coverage."""
+    errors = [s.error or "" for s in steps if s.tool == "search_hub"]
+    if errors and all("embedding coverage" in e for e in errors):
+        return errors[-1].removeprefix("hub_unavailable: ")
+    return None
 
 
 def mode_unbindable(settings: Settings, mode: str) -> list[str]:
@@ -343,7 +359,10 @@ async def ask_hub(
             "out_of_scope_attempts": out_of_scope,
         },
     }
-    if mode == "low" and result.rung == "GAP":
+    coverage = coverage_failure(executor.steps) if result.rung == "GAP" else None
+    if coverage is not None:
+        response["hint"] = COVERAGE_HINT.format(detail=coverage)
+    elif mode == "low" and result.rung == "GAP":
         response["hint"] = LOW_GAP_HINT
     if result.suspended:
         # D115: composed from the minted id and a literal only, never from model or paper text.

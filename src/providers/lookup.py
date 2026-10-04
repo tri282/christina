@@ -412,11 +412,12 @@ class HttpLookupClient:
         check_query(query)
         if page < 1 or (sort is not None and (sort != OPENALEX_SORT or engine != "openalex")):
             raise ValueError("page >= 1; sort is OPENALEX_SORT on a pinned OpenAlex request")
-        if re.fullmatch(_ID, query) is not None:
-            # A bare id is resolved, not searched (ruling 2 on the D204 addendum).
+        bare = re.fullmatch(rf"(?:(?i:arxiv):\s*)?({_ID})", query)
+        if bare is not None:
+            # A bare id, `arXiv:`-prefixed or not, is resolved, not searched (ruling 2 on the D204 addendum).
             started = self.clock()
             try:
-                found = await self.by_id(query)
+                found = await self.by_id(bare.group(1))
             except LookupFailed as exc:
                 exc.attempts = [Attempt(ARXIV_HOST, _ms(self.clock() - started), str(exc))]
                 raise

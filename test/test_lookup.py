@@ -272,6 +272,13 @@ def test_a_bare_id_query_resolves_through_by_id(monkeypatch):
     assert (result.engine, result.failover) == ("arxiv", False)
 
 
+@pytest.mark.parametrize("query", ["arXiv:1409.3215", "arxiv: 1409.3215", "ARXIV:1409.3215v2"])
+def test_an_arxiv_prefixed_id_query_resolves_through_by_id(monkeypatch, query):
+    net = FakeNet(arxiv=[ok(ATOM)])
+    run(client(monkeypatch, net).lookup(query))
+    assert net.hosts == [ARXIV_HOST] and net.query(0) == {"id_list": ["1409.3215"]}
+
+
 # --- enrichment (D207) ----------------------------------------------------------------------------------
 
 
