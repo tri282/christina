@@ -689,6 +689,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     if parent_path.exists() != args.resume:
         logger.error("%s: a new batch needs a fresh --out, a resumed one its own", out_dir)
         return 2
+    if "lookup/openalex" in arms:
+        # A resume runs the check too: credits may have gone since the batch opened.
+        try:
+            stamps["credit_check"] = credit_check(threshold=args.min_credits, user_agent=any_s.user_agent)
+        except (ValueError, urllib.error.URLError, OSError) as exc:
+            logger.error("%s", exc)
+            return 2
     conn = open_hub(hub, busy_timeout_ms=any_s.busy_timeout_ms, role="dev")
     prior: list[dict[str, Any]] = []
     if args.resume:
@@ -705,12 +712,6 @@ def cmd_run(args: argparse.Namespace) -> int:
         lines = log_path.read_text(encoding="utf-8").splitlines() if log_path.exists() else []
         prior = [json.loads(line) for line in lines if line]
     else:
-        if "lookup/openalex" in arms:
-            try:
-                stamps["credit_check"] = credit_check(threshold=args.min_credits, user_agent=any_s.user_agent)
-            except (ValueError, urllib.error.URLError, OSError) as exc:
-                logger.error("%s", exc)
-                return 2
         parent = open_batch_run(conn, stamps=stamps, code_rev=rev)
         parent_path.write_text(json.dumps({"parent_run_id": parent}), encoding="utf-8")
 
