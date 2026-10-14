@@ -122,11 +122,12 @@ The target may be an arXiv id or a local file path. Naming it is the egress appr
 **Verify:**  
 
 ```bash
-christina status
+sqlite3 -readonly "$CHRISTINA_HUB_PATH" "select id, source_id, status from paper;"
 christina audit 1
 ```
 
-`status` shows the paper count; `audit <paper_id>` prints the mechanical post-ingest audit as JSON. A complete paper has `status` `complete`; see section VII for `partial` and section V for holds. Per-paper cost is in [E261](EVIDENCE.md#E261).
+The query lists the papers with their status (no CLI command counts papers; `christina status` reports
+readiness only); `audit <paper_id>` prints the mechanical post-ingest audit as JSON. A complete paper has `status` `complete`; see section VII for `partial` and section V for holds. Per-paper cost is in [E261](EVIDENCE.md#E261).
 
 ### 3. Embed
 
@@ -245,7 +246,7 @@ christina approve <RUN_ID>
 
 `approve` needs a TTY, takes no target and has no `--yes`: the approved set is typed by the operator. Each "y" spawns a real `ingest` under the `CHRISTINA_INGEST_MAX_*` ceilings. Approving needs the same shell env as `ingest`, including the screen and provider keys. Spawn logs land in `<hub dir>/spawn-logs/`.
 
-**Verify:** `list_papers` (or `christina status`) shows the new papers once their ingests finish.
+**Verify:** `list_papers` over MCP (or the `sqlite3` query in §II.2) shows the new papers once their ingests finish.
 
 ---
 

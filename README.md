@@ -158,8 +158,19 @@ Full operator guide (every command and flag, cost controls, holds and review, tr
 
 Christina is a learning vehicle for agent engineering: agentic loops, tool use, graph orchestration
 (LangGraph), MCP on both sides, structured output, parallel decomposition, trajectory evaluation,
-cost-aware routing and runtime guardrails. It is built for one operator. Out of scope by decision:
+cost-aware routing and runtime guardrails. v1 is built for one operator. Out of scope by decision:
 retrieval internals beyond the FTS5 / dense switch, multi-tenancy, fine-tuning, local model serving,
 any UI.
+
+## VII. Versions
+
+| version | state | question |
+|---|---|---|
+| v1 | shipped 2026-10-04, `9ba5a3b` | one operator, an agentic loop over a page-anchored hub, one chokepoint; this README |
+| v2 | in design, nothing measured | the same guarantees for a small research group sharing one hub on one server |
+
+What changed in each, and what v2 sets out to address: [`CHANGELOG.md`](CHANGELOG.md).
+
+---
 
 *The name is a Steins;Gate reference.*
