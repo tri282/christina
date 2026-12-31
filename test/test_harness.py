@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -14,6 +15,7 @@ from pydantic import ValidationError
 from eval.harness.bindings import BINDINGS, Bindings
 from eval.harness.model import SuiteRow, load_workload
 from eval.harness.suites import SUITES, Suite, mismatches, run
+from src import cli
 from test.test_settings import ENV as SETTINGS_ENV
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -27,7 +29,7 @@ def _run(suites: tuple[Suite, ...], profile: str) -> list[SuiteRow]:
     ))
 
 
-# --- stamps (AC14) -------------------------------------------------------------------------------
+# --- stamps ---------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("left_out", sorted(STAMPS))
 def test_a_row_without_one_of_its_stamps_is_an_error(left_out):
@@ -72,7 +74,7 @@ def test_a_workload_file_must_carry_its_own_id(tmp_path):
         load_workload("wl-v2-2", directory=tmp_path)
 
 
-# --- the registry and the verdict (AC12) ---------------------------------------------------------
+# --- the registry and the verdict -----------------------------------------------------------------
 
 def test_the_registry_is_the_seven_suites_with_their_fixed_conditions():
     assert {s.name: s.pass_condition for s in SUITES} == {
@@ -120,7 +122,7 @@ def test_the_command_prints_empty_seven_times_per_profile_and_passes_nothing():
     assert "PASS" not in out.stdout
 
 
-# --- solo against team (AC13) --------------------------------------------------------------------
+# --- solo against team ----------------------------------------------------------------------------
 
 def test_the_registry_reads_the_same_under_both_profiles():
     assert mismatches(_run(SUITES, "solo"), _run(SUITES, "team")) == []
@@ -138,7 +140,13 @@ def test_a_suite_missing_from_one_side_is_a_mismatch():
     assert mismatches(_run(SUITES, "solo"), _run(SUITES[1:], "team")) == [SUITES[0].name]
 
 
-# --- the approval actors (AC15) ------------------------------------------------------------------
+def test_two_suites_with_one_name_are_refused():
+    twice = (Suite("x", "c", {"a": _holds}), Suite("x", "c", {"a": _holds}))
+    with pytest.raises(ValueError, match="x"):
+        _run(twice, "solo")
+
+
+# --- the approval actors --------------------------------------------------------------------------
 
 def test_the_solo_approval_actor_gets_past_the_terminal_check(monkeypatch, tmp_path, caplog):
     env = SETTINGS_ENV | {"CHRISTINA_HUB_PATH": str(tmp_path / "hub.db"),
@@ -146,10 +154,27 @@ def test_the_solo_approval_actor_gets_past_the_terminal_check(monkeypatch, tmp_p
     for name, value in env.items():
         monkeypatch.setenv(name, value)
 
+    monkeypatch.setattr(cli, "launch_detached", lambda argv, log_path: 0)
+    monkeypatch.setattr(cli, "build_wiring", lambda **_kwargs: SimpleNamespace(executor=SimpleNamespace()))
+
     assert BINDINGS["solo"].approval_actor("0" * 32) == 2
 
     assert "no_such_run" in caplog.text
     assert "needs a terminal" not in caplog.text
+
+
+@pytest.mark.parametrize("faked", [(), ("launch_detached",), ("build_wiring",)])
+def test_the_solo_approval_actor_never_runs_with_a_real_launcher_or_provider(faked, monkeypatch):
+    """It answers the terminal check itself, so a real launcher would fetch with no human asked (I3)."""
+    for name in faked:
+        monkeypatch.setattr(cli, name, lambda *_args, **_kwargs: None)
+    reached: list[str] = []
+    monkeypatch.setattr(cli, "approve", lambda args, **_kwargs: reached.append(args.run_id))
+
+    with pytest.raises(RuntimeError, match="fake"):
+        BINDINGS["solo"].approval_actor("0" * 32)
+
+    assert reached == []
 
 
 def test_the_team_approval_actor_refuses_everything(caplog):

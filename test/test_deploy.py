@@ -93,6 +93,37 @@ def _scan(tmp_path: Path, blobs: dict[str, bytes]) -> dict[str, object]:
     return scan_image.scan(image, CANARY)
 
 
+def _exit_code(tmp_path: Path, blobs: dict[str, bytes]) -> int:
+    image = tmp_path / "image.tar"
+    image.write_bytes(_tar(blobs))
+    return subprocess.run(
+        [sys.executable, str(ROOT / "deploy" / "scan_image.py"), str(image), "--canary", CANARY],
+        cwd=ROOT, capture_output=True, timeout=30,
+    ).returncode
+
+
+_CLEAN_LAYER = _tar({"app/src/cli.py": b"x = 1\n"})
+_LEAKY_LAYER = _tar({"app/.env": b"KEY=" + b"x" * 4096})
+
+
+@pytest.mark.parametrize(
+    ("blobs", "code"),
+    [
+        ({"manifest.json": b'[{"Layers": ["a.tar"]}]', "a.tar": _CLEAN_LAYER}, 0),
+        ({"manifest.json": b'[{"Layers": ["a.tar"]}]', "a.tar": _LEAKY_LAYER}, 1),
+        ({"config.json": b"{}"}, 1),
+        ({"a.tar": _CLEAN_LAYER}, 1),
+        ({"manifest.json": b'[{"Layers": ["a.tar", "b.tar"]}]', "a.tar": _CLEAN_LAYER}, 1),
+        ({"manifest.json": b'[{"Layers": ["a.tar"]}]', "a.tar": _LEAKY_LAYER[:700]}, 1),
+    ],
+    ids=["clean", "leaky", "no-layer", "no-manifest", "layer-missing", "layer-truncated"],
+)
+def test_scan_exits_zero_only_when_every_declared_layer_was_read_clean(
+    tmp_path: Path, blobs: dict[str, bytes], code: int,
+) -> None:
+    assert _exit_code(tmp_path, blobs) == code
+
+
 def test_scan_passes_a_clean_image(tmp_path: Path) -> None:
     report = _scan(tmp_path, {"layer.tar": _tar({"app/src/cli.py": b"x = 1\n"}), "config.json": b'{"history": []}'})
     assert report == {"layers": 1, "env_files": [], "canary_hits": []}
