@@ -1,0 +1,10 @@
+{
+  "workload_id": "smoke-1",
+  "consults_per_ingest": 3,
+  "no_ingest_baseline": false,
+  "hub_papers": [1],
+  "users": [3],
+  "consults_per_cell": 6,
+  "consult_latency": {"p50_s": 1.0, "source": "chosen for the smoke run"},
+  "ingest_latency": {"p50_s": 2.0, "source": "chosen for the smoke run"}
+}
