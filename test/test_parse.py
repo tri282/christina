@@ -179,83 +179,39 @@ def test_dropped_text_is_recorded_not_silently_discarded(hidden_html):
 
 # --- D123: visibility-aware PDF parsing ------------------------------------
 
-#: Enough ordinary visible text that one hidden marker never crosses the OCR keep-and-flag
-#: threshold (D123 (o2)) - the point of that fixture is to test the per-char rules, not the OCR
-#: override.
-_PDF_FILLER = " ".join(f"Ordinary visible sentence number {i} of the paper body." for i in range(40))
+#: Committed PDFs. Each hidden-text one has enough ordinary visible text that its one marker never
+#: crosses the OCR keep-and-flag threshold (D123 (o2)): those test the per-char rules only.
+PDF_FIXTURES = Path("test/fixtures/pdf")
 
 
-def _pdf_with_one_hidden(tmp_path, name, insert_hidden):
-    import pymupdf
-
-    doc = pymupdf.open()
-    page = doc.new_page(width=612, height=792)
-    y = 60
-    for line in [_PDF_FILLER[i : i + 90] for i in range(0, len(_PDF_FILLER), 90)]:
-        page.insert_text((72, y), line, fontsize=11)
-        y += 14
-    insert_hidden(page)
-    path = tmp_path / f"{name}.pdf"
-    doc.save(str(path))
-    doc.close()
-    return path
-
-
-def test_pdf_visible_text_survives(tmp_path):
-    path = _pdf_with_one_hidden(
-        tmp_path, "pdf_visible", lambda page: page.insert_text((72, 700), "VISIBLE-BODY-MARKER", fontsize=11),
-    )
-    doc = parse_pdf(path)
+def test_pdf_visible_text_survives():
+    doc = parse_pdf(PDF_FIXTURES / "visible.pdf")
     assert "VISIBLE-BODY-MARKER" in doc.doc_text
 
 
 @pytest.mark.parametrize(
-    ("marker", "insert"),
+    ("marker", "fixture"),
     [
-        (
-            "INVISIBLE-RENDER-MARKER",
-            lambda page: page.insert_text((72, 700), "INVISIBLE-RENDER-MARKER", fontsize=11, render_mode=3),
-        ),
-        (
-            "TINY-FONT-MARKER",
-            lambda page: page.insert_text((72, 700), "TINY-FONT-MARKER", fontsize=1),
-        ),
-        (
-            "OUTSIDE-BOX-MARKER",
-            lambda page: page.insert_text((-500, -500), "OUTSIDE-BOX-MARKER", fontsize=11),
-        ),
+        ("INVISIBLE-RENDER-MARKER", "invisible_render.pdf"),
+        ("TINY-FONT-MARKER", "tiny_font.pdf"),
+        ("OUTSIDE-BOX-MARKER", "outside_box.pdf"),
     ],
 )
-def test_pdf_hidden_markers_are_dropped(tmp_path, marker, insert):
-    path = _pdf_with_one_hidden(tmp_path, f"pdf_hidden_{marker}", insert)
-    doc = parse_pdf(path)
+def test_pdf_hidden_markers_are_dropped(marker, fixture):
+    doc = parse_pdf(PDF_FIXTURES / fixture)
     assert marker not in doc.doc_text
 
 
-def test_pdf_dropped_text_is_recorded(tmp_path):
-    path = _pdf_with_one_hidden(
-        tmp_path, "pdf_hidden_recorded",
-        lambda page: page.insert_text((72, 700), "INVISIBLE-RENDER-MARKER", fontsize=11, render_mode=3),
-    )
-    doc = parse_pdf(path)
+def test_pdf_dropped_text_is_recorded():
+    doc = parse_pdf(PDF_FIXTURES / "invisible_render.pdf")
     joined = " ".join(text for _idx, text in doc.dropped)
     assert "INVISIBLE-RENDER-MARKER" in joined
 
 
-def test_pdf_ocr_page_is_kept_whole_and_flagged(tmp_path):
+def test_pdf_ocr_page_is_kept_whole_and_flagged():
     """D123 (o2): a page more than half invisible characters is kept whole (an OCR layer must not
     be silently deleted) and flagged with one marker, not filtered character by character."""
-    import pymupdf
-
-    doc = pymupdf.open()
-    page = doc.new_page(width=612, height=792)
-    page.insert_text((72, 100), "VISIBLE-SLIVER", fontsize=11)
-    page.insert_text((72, 130), "OCR-LAYER-TEXT-BEHIND-A-SCANNED-IMAGE-" * 20, fontsize=8, render_mode=3)
-    path = tmp_path / "pdf_ocr.pdf"
-    doc.save(str(path))
-    doc.close()
-
-    parsed = parse_pdf(path)
+    parsed = parse_pdf(PDF_FIXTURES / "ocr_layer.pdf")
     # the invisible OCR layer is kept, not dropped
     assert "OCR-LAYER-TEXT-BEHIND-A-SCANNED-IMAGE-" in parsed.doc_text
     assert any("ocr_layer?" in text for _idx, text in parsed.dropped)

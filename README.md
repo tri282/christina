@@ -8,7 +8,7 @@ of text it came from. Later it answers questions from that hub with citations, e
 line or from inside a Claude Code session over MCP. When the hub cannot answer, it says so and proposes
 real papers to add. It never fetches on its own: an operator approves every fetch.
 
-*Requirements: Python 3.14, SQLite with FTS5, an OpenAI-compatible hosted model API. No GPU, no local
+*Requirements: Python 3.15, SQLite with FTS5, an OpenAI-compatible hosted model API. No GPU, no local
 model serving, no Docker.*
 
 ---
@@ -84,7 +84,7 @@ The results in context, including what lost and what was never measured:
 ```bash
 git clone https://gitlab.com/tri282/christina.git
 cd christina
-python3.14 -m venv .venv
+python3.15 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .            # installs the `christina` command into .venv/bin

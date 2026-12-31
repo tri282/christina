@@ -1,0 +1,10 @@
+{
+  "workload_id": "wl-v2-1",
+  "consults_per_ingest": 20,
+  "no_ingest_baseline": true,
+  "hub_papers": [20, 200],
+  "users": [1, 5, 15],
+  "consults_per_cell": 100,
+  "consult_latency": {"p50_s": 25.0, "source": "E277"},
+  "ingest_latency": {"p50_s": 120.0, "source": "E301"}
+}

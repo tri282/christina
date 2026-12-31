@@ -706,12 +706,17 @@ def serve(args: argparse.Namespace) -> int:
     return 0 if status != "failed" else 1
 
 
-def approve(args: argparse.Namespace) -> int:
+def _stdin_is_terminal() -> bool:
+    return sys.stdin.isatty()
+
+
+def approve(args: argparse.Namespace, *, is_terminal: Callable[[], bool] = _stdin_is_terminal) -> int:
     """`christina approve <run_id>` (D115, D117, D118): on a terminal only, y/n per checkpointed
     target, one resume. There is deliberately no target flag and no non-interactive form: the
-    approved set is typed by the operator, never composed by a model."""
+    approved set is typed by the operator, never composed by a model. `is_terminal` is bound by code
+    only (V2-K22): `main` never passes it."""
     configure_logging(logging.INFO)
-    if not sys.stdin.isatty():
+    if not is_terminal():
         logger.error("approve needs a terminal")
         return 2
     settings = Settings.from_env()
@@ -1103,11 +1108,11 @@ def _yes(prompt: str) -> bool:
             return False
 
 
-def review(args: argparse.Namespace) -> int:
+def review(args: argparse.Namespace, *, is_terminal: Callable[[], bool] = _stdin_is_terminal) -> int:
     """`christina review [paper_id] [--context N]` (D188): on a terminal only, release / drop / skip
     per open hold. Builds no provider and has no decision flag: the decision is typed by the operator."""
     configure_logging(logging.INFO)
-    if not sys.stdin.isatty():
+    if not is_terminal():
         logger.error("review needs a terminal")
         return 2
     if args.context < 0:
