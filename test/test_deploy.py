@@ -98,7 +98,7 @@ def _exit_code(tmp_path: Path, blobs: dict[str, bytes]) -> int:
     image.write_bytes(_tar(blobs))
     return subprocess.run(
         [sys.executable, str(ROOT / "deploy" / "scan_image.py"), str(image), "--canary", CANARY],
-        cwd=ROOT, capture_output=True, timeout=30,
+        cwd=ROOT, capture_output=True, timeout=30, check=False,
     ).returncode
 
 
@@ -125,8 +125,10 @@ def test_scan_exits_zero_only_when_every_declared_layer_was_read_clean(
 
 
 def test_scan_passes_a_clean_image(tmp_path: Path) -> None:
-    report = _scan(tmp_path, {"layer.tar": _tar({"app/src/cli.py": b"x = 1\n"}), "config.json": b'{"history": []}'})
-    assert report == {"layers": 1, "env_files": [], "canary_hits": []}
+    report = _scan(tmp_path, {
+        "manifest.json": b'[{"Layers": ["layer.tar"]}]', "layer.tar": _CLEAN_LAYER, "config.json": b'{"history": []}',
+    })
+    assert report == {"layers": 1, "unread_layers": [], "env_files": [], "canary_hits": []}
 
 
 @pytest.mark.parametrize("mode", ["w", "w:gz", "w:zst"])

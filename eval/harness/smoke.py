@@ -23,7 +23,7 @@ from src.providers.fake import FakeProvider, FaultProvider
 logger = logging.getLogger(__name__)
 
 BUSY_TIMEOUT_MS = 5_000
-#: Per user. The zero is the point: a call with a price trips it.
+#: Per user. `max_usd` is zero so that any priced call trips it.
 BUDGET = TrajectoryBudget(max_steps=100, max_wall_s=60.0, max_tokens=100_000, max_usd=0.0)
 
 _QUESTION = "attention"

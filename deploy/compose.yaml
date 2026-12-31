@@ -1,7 +1,7 @@
 # Runs the image built from deploy/Containerfile; compose never builds or pulls it.
 #   podman compose -p christina-p0 -f deploy/compose.yaml up -d
 #   podman compose -p christina-p0 -f deploy/compose.yaml run --rm cli              (--help)
-#   podman compose -p christina-p0 -f deploy/compose.yaml run --rm cli cli status   (any subcommand)
+# No service receives settings yet, so only commands that need none can run.
 x-image: &image
   image: localhost/christina-p0:skeleton
   pull_policy: never
@@ -19,7 +19,6 @@ services:
     command: ["worker"]
   cli:
     <<: *image
-    command: ["cli", "--help"]
     profiles: ["cli"]
 
 volumes:

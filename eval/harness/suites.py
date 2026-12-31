@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
@@ -34,6 +35,9 @@ async def run(
     suites: Iterable[Suite], *, workload: Workload, bindings: Bindings, code_rev: str, time_scale: float,
 ) -> list[SuiteRow]:
     """One row per suite. The profile stamp comes from the bindings, so a run cannot be mislabelled."""
+    suites = tuple(suites)
+    if repeated := [name for name, n in Counter(suite.name for suite in suites).items() if n > 1]:
+        raise ValueError(f"suite names used twice: {repeated}")
     rows = []
     for suite in suites:
         held = {name: await case(bindings) for name, case in suite.cases.items()}

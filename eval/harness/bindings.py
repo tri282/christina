@@ -1,5 +1,7 @@
-"""The four seams a harness run binds: identity, transport, job runner, approval actor. The team set is
-in-process stand-ins: no HTTP, no worker process, no approval."""
+"""The four seams a harness run binds: identity, transport, job runner, approval actor.
+
+ceiling: the team set is in-process stand-ins; HTTP, a worker process and approval replace them.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +13,8 @@ from typing import Any
 
 from eval.harness.model import Profile
 from src import cli
-from src.mediation.executor import Executor
+from src.mediation.executor import Executor, launch_detached
+from src.mediation.wiring import build
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +45,9 @@ async def _run_here(job: Job) -> None:
 
 
 def _operator_at_a_terminal(run_id: str) -> int:
+    """Answers the terminal check itself, so it runs only with nothing real behind `approve` (I3)."""
+    if cli.launch_detached is launch_detached or cli.build_wiring is build:
+        raise RuntimeError("the solo approval actor needs a fake launcher and a fake build_wiring on src.cli")
     return cli.approve(argparse.Namespace(run_id=run_id), is_terminal=lambda: True)
 
 
