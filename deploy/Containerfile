@@ -1,0 +1,28 @@
+# Build from the repo root, with podman:
+#   podman build -f deploy/Containerfile --build-arg CODE_REV="$(git rev-parse HEAD)" \
+#       -t localhost/christina-p0:skeleton .
+FROM docker.io/library/python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
+
+ENV PYTHONPATH=/app PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore -r requirements.txt
+
+# Run from source: pyproject.toml declares no package data, so an install would drop prompts and SQL.
+COPY src src
+COPY pricing pricing
+COPY deploy/entrypoint.py deploy/entrypoint.py
+
+# A new named volume takes its ownership from the directory it is mounted on.
+RUN useradd --uid 10001 christina \
+    && mkdir -p data/hub data/arxiv logs \
+    && chown christina data/hub data/arxiv logs
+USER christina
+
+# The image has no git: the revision is recorded as a label.
+ARG CODE_REV=unknown
+LABEL org.opencontainers.image.revision=$CODE_REV
+
+ENTRYPOINT ["python", "/app/deploy/entrypoint.py"]
+CMD ["cli", "--help"]
