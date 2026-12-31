@@ -1,0 +1,8 @@
+# Allowlist: only what deploy/Containerfile copies enters the build context.
+*
+!requirements.txt
+!src
+!pricing
+!deploy/entrypoint.py
+**/.env*
+**/__pycache__
