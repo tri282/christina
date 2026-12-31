@@ -1,7 +1,7 @@
 # Runbook
 
 Goal: install Christina, run it against a hub, wire it into Claude Code, and recover from the usual failures.  
-*Requirements: Python 3.14, a Baseten or OpenRouter key, an OpenRouter key for the screen and embeddings, `git`, `sqlite3` (optional, for read-only inspection).*  
+*Requirements: Python 3.15, a Baseten or OpenRouter key, an OpenRouter key for the screen and embeddings, `git`, `sqlite3` (optional, for read-only inspection).*  
 
 ---
 
@@ -13,7 +13,7 @@ Goal: install Christina, run it against a hub, wire it into Claude Code, and rec
 
 ```bash
 git clone <REPO_URL> christina && cd christina
-python3.14 -m venv .venv
+python3.15 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .
