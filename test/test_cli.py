@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
@@ -352,7 +353,7 @@ class _Stdin:
 
 
 @pytest.fixture
-def approval(tmp_path, monkeypatch):
+def suspended_consult(tmp_path, monkeypatch):
     """A hub with one consult suspended at `approve` by `ask_hub` (its own saver, since closed),
     the env `christina approve` reads, and fakes for the model wiring and the child launcher."""
     env = SETTINGS_ENV | {
@@ -407,9 +408,15 @@ def approval(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "build_wiring", resume_build)
     monkeypatch.setattr(cli, "launch_detached", fake_launch)
-    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
     yield conn, consult_id, launched, idle, resume_lookup
     conn.close()
+
+
+@pytest.fixture
+def approval(suspended_consult, monkeypatch):
+    """`suspended_consult` on a stdin that is a terminal."""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    return suspended_consult
 
 
 def _answer(monkeypatch, *answers: str) -> None:
@@ -1182,7 +1189,7 @@ def test_approve_title_cannot_forge_a_second_proposal_line(monkeypatch, capsys):
 
 
 @pytest.fixture
-def held_hub(tmp_path, monkeypatch):
+def held_paper(tmp_path, monkeypatch):
     """A hub with one paper held on a second look; hostile title and span text; three spans, the
     middle one flagged. `build_wiring` raises: review builds no provider."""
     import dataclasses as dc
@@ -1213,9 +1220,15 @@ def held_hub(tmp_path, monkeypatch):
         raise AssertionError("review must build no provider")
 
     monkeypatch.setattr(cli, "build_wiring", no_provider)
-    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
     yield conn, paper_id
     conn.close()
+
+
+@pytest.fixture
+def held_hub(held_paper, monkeypatch):
+    """`held_paper` on a stdin that is a terminal."""
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=True))
+    return held_paper
 
 
 def test_review_refuses_a_stdin_that_is_not_a_terminal():
@@ -1382,3 +1395,86 @@ def test_no_embed_ingest_writes_no_embedding_rows(monkeypatch, tmp_path, capsys)
     assert conn.execute("SELECT count(*) FROM embedding").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM run_step WHERE tier = 'embed'").fetchone()[0] == 0
     conn.close()
+
+
+# --- V2-K22: the terminal check of `approve` and `review` is a seam -------------------------------
+
+def test_approve_proceeds_when_the_injected_terminal_check_says_yes(suspended_consult, monkeypatch):
+    conn, consult_id, launched, *_ = suspended_consult
+    _answer(monkeypatch, "y", "n", "d")
+
+    assert cli.approve(argparse.Namespace(run_id=consult_id), is_terminal=lambda: True) == 0
+
+    assert get_run(conn, consult_id)["status"] == "completed"
+    assert [argv[1] for argv in launched] == ["1706.03762"]
+
+
+def test_approve_refuses_when_the_injected_terminal_check_says_no(approval, caplog):
+    conn, consult_id, launched, *_ = approval
+
+    assert cli.approve(argparse.Namespace(run_id=consult_id), is_terminal=lambda: False) == 2
+
+    assert "approve needs a terminal" in caplog.text
+    assert get_run(conn, consult_id)["status"] == "suspended"
+    assert launched == []
+
+
+def test_review_proceeds_when_the_injected_terminal_check_says_yes(held_paper, monkeypatch):
+    conn, paper_id = held_paper
+    _answer(monkeypatch, "r")
+
+    assert cli.review(argparse.Namespace(paper_id=paper_id, context=0), is_terminal=lambda: True) == 0
+
+    assert conn.execute("SELECT decision FROM paper_hold").fetchone()[0] == "release"
+
+
+def test_review_refuses_when_the_injected_terminal_check_says_no(held_hub, caplog):
+    conn, paper_id = held_hub
+
+    assert cli.review(argparse.Namespace(paper_id=paper_id, context=0), is_terminal=lambda: False) == 2
+
+    assert "review needs a terminal" in caplog.text
+    assert conn.execute("SELECT decision FROM paper_hold").fetchone()[0] is None
+
+
+class _EveryVariableSaysYes(dict[str, str]):
+    """An environment where any variable a command could ask for is set to "1"."""
+
+    def __missing__(self, _name: str) -> str:
+        return "1"
+
+    def get(self, name, default=None):
+        return self[name]
+
+    def __contains__(self, _name: object) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("argv", [["approve", "0" * 32], ["review"]])
+def test_no_environment_variable_can_set_the_terminal_check(argv, monkeypatch, caplog):
+    monkeypatch.setattr(sys, "stdin", _Stdin(tty=False))
+    monkeypatch.setattr(os, "environ", _EveryVariableSaysYes())
+
+    assert cli.main(argv) == 2
+
+    assert f"{argv[0]} needs a terminal" in caplog.text
+
+
+@pytest.mark.parametrize(("argv", "flags"), [
+    (["approve", "0" * 32], {"run_id"}),
+    (["review"], {"paper_id", "context"}),
+])
+def test_no_flag_can_set_the_terminal_check(argv, flags, monkeypatch):
+    """`main` hands the command its parsed flags and nothing else, and none of them is the check."""
+    received: list[tuple[tuple, dict]] = []
+
+    def capture(*args, **kwargs) -> int:
+        received.append((args, kwargs))
+        return 0
+
+    monkeypatch.setattr(cli, argv[0], capture)
+    assert cli.main(argv) == 0
+
+    (((parsed,), kwargs),) = received
+    assert kwargs == {}
+    assert set(vars(parsed)) == flags | {"command", "func"}
